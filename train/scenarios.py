@@ -108,6 +108,25 @@ EVEN_FIGHT = Scenario(
     # Stage 3: mirror match with Stim. Closest to what the ladder bot meets.
 )
 
+SLIGHT_DISADVANTAGE = Scenario(
+    name="slight_disadvantage",
+    allies=(UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2)),
+    enemies=(UnitGroup("MARINE", 9), UnitGroup("MARAUDER", 2)),
+    separation=16.0,
+    max_seconds=45.0,
+    allow_stim=True,
+    randomize_counts=True,
+    # Stage 4: one extra Marine on the other side. The intermediate rung between
+    # the mirror match and the 40% deficit below, added after the first full run.
+    #
+    # That run cleared even_fight at 1.09M steps and then spent 2M steps on
+    # outnumbered at a 0-6% win rate. The failure was fast and total: policy
+    # entropy fell from 1.0 to 0.17 within 40k steps of the promotion and never
+    # recovered, i.e. the policy collapsed onto one losing behaviour because every
+    # action it tried lost. Same shape as the stage-2 jump from 3 to 6 Zerglings
+    # that moving_targets fixed -- a step too large to find a foothold on.
+)
+
 OUTNUMBERED = Scenario(
     name="outnumbered",
     allies=(UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2)),
@@ -116,13 +135,14 @@ OUTNUMBERED = Scenario(
     max_seconds=45.0,
     allow_stim=True,
     randomize_counts=True,
-    # Stage 4: losing on paper. Forces kiting and target priority.
+    # Stage 5: losing on paper. Forces kiting and target priority.
 )
 
 CURRICULUM: tuple[Scenario, ...] = (
     EASY_ADVANTAGE,
     MOVING_TARGETS,
     EVEN_FIGHT,
+    SLIGHT_DISADVANTAGE,
     OUTNUMBERED,
 )
 

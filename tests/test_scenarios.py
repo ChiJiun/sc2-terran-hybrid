@@ -10,6 +10,7 @@ from train.scenarios import (
     EVEN_FIGHT,
     MOVING_TARGETS,
     OUTNUMBERED,
+    SLIGHT_DISADVANTAGE,
     SCENARIOS,
     Curriculum,
     CurriculumConfig,
@@ -35,6 +36,27 @@ def test_the_mirror_stage_is_symmetric():
 def test_the_outnumbered_stage_really_is_outnumbered():
     assert OUTNUMBERED.enemy_count > OUTNUMBERED.ally_count
     assert not OUTNUMBERED.is_symmetric
+
+
+def test_there_is_a_rung_between_the_mirror_match_and_outnumbered():
+    """The jump from parity straight to a 40% deficit was too large to learn.
+
+    The first full run cleared even_fight and then sat at 0-6% on outnumbered
+    for two million steps while policy entropy collapsed within 40k steps of the
+    promotion. An intermediate stage with a strictly smaller deficit is what
+    gives the agent a foothold; this pins it in place.
+    """
+    i_even = CURRICULUM.index(EVEN_FIGHT)
+    i_out = CURRICULUM.index(OUTNUMBERED)
+    assert i_out - i_even >= 2, "even_fight must not be directly followed by outnumbered"
+
+    ratio = SLIGHT_DISADVANTAGE.enemy_count / SLIGHT_DISADVANTAGE.ally_count
+    assert 1.0 < ratio < OUTNUMBERED.enemy_count / OUTNUMBERED.ally_count
+    assert SLIGHT_DISADVANTAGE.allow_stim
+    assert SLIGHT_DISADVANTAGE.randomize_counts
+    # Same army on our side as the stages around it, so the only thing that
+    # changes at the promotion is the enemy count.
+    assert SLIGHT_DISADVANTAGE.allies == EVEN_FIGHT.allies == OUTNUMBERED.allies
 
 
 def test_the_first_stage_is_winnable_with_poor_micro():

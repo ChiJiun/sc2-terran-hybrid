@@ -9,6 +9,13 @@
 #   bash wsl_train_bg.sh start [STEPS]
 #   bash wsl_train_bg.sh status
 #   bash wsl_train_bg.sh stop
+#
+# A named run keeps its own checkpoints, log and pidfile, so a new attempt never
+# overwrites the history of the one before it:
+#   RUN=v7 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.03" \
+#     bash wsl_train_bg.sh start 2000000
+#   RUN=v7 bash wsl_train_bg.sh status
+# Without RUN the original paths (checkpoints/, train_full.log) are used.
 set -u
 
 PREFIX="${SC2_PREFIX:-$HOME/sc2}"
@@ -17,9 +24,17 @@ export SC2_WSL_DETECT=0
 
 PYTHON="$PREFIX/venv/bin/python"
 PROJECT="${PROJECT_DIR:-/mnt/c/Users/USER/sc2-terran-hybrid}"
-CKPT="$PREFIX/checkpoints"
-LOG="$PREFIX/train_full.log"
-PIDFILE="$PREFIX/train.pid"
+RUN="${RUN:-}"
+if [ -n "$RUN" ]; then
+  CKPT="$PREFIX/ckpt_$RUN"
+  LOG="$PREFIX/train_$RUN.log"
+  PIDFILE="$PREFIX/train_$RUN.pid"
+else
+  CKPT="$PREFIX/checkpoints"
+  LOG="$PREFIX/train_full.log"
+  PIDFILE="$PREFIX/train.pid"
+fi
+EXTRA="${EXTRA:-}"
 
 cmd="${1:-status}"
 steps="${2:-2000000}"
@@ -40,10 +55,12 @@ case "$cmd" in
       --checkpoint-dir "$CKPT" \
       --map Flat64 \
       --export models/policy.onnx \
+      $EXTRA \
       >> "$LOG" 2>&1 &
     echo $! > "$PIDFILE"
     sleep 12
-    echo "started PID $(cat "$PIDFILE"), target ${steps} steps"
+    echo "started PID $(cat "$PIDFILE"), target ${steps} steps${RUN:+ (run $RUN)}"
+    [ -n "$EXTRA" ] && echo "extra args: $EXTRA"
     echo "log: $LOG"
     echo "--- first lines ---"
     tail -6 "$LOG"

@@ -32,14 +32,63 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--map", default="Flat64", help="empty map used for the debug scenarios")
     p.add_argument("--rollout-steps", type=int, default=2048)
     p.add_argument("--step-every", type=int, default=4, help="game steps between decisions")
-    p.add_argument("--lr-actor", type=float, default=3e-4)
-    p.add_argument("--lr-critic", type=float, default=1e-3)
-    p.add_argument("--entropy-coef", type=float, default=0.01)
+    # The three optimiser knobs default to None rather than to a number so that
+    # the script can tell "not given" from "given the default value". On a resume
+    # the checkpoint's stored config wins unless a flag was passed explicitly;
+    # before this, a flag on a resumed run was silently ignored, which is how the
+    # first full run kept training at entropy_coef=0.01 after it had collapsed.
+    p.add_argument("--lr-actor", type=float, default=None, help="default: MAPPOConfig")
+    p.add_argument("--lr-critic", type=float, default=None, help="default: MAPPOConfig")
+    p.add_argument("--entropy-coef", type=float, default=None, help="default: MAPPOConfig")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None, help="cuda / cpu; auto-detected by default")
     p.add_argument("--export", default="models/policy.onnx", help="ONNX path written each save")
     p.add_argument("--fresh", action="store_true", help="ignore existing checkpoints")
+    p.add_argument(
+        "--resume-from",
+        default=None,
+        metavar="CKPT",
+        help=(
+            "checkpoint to start from when --checkpoint-dir has none yet; lets a new "
+            "run branch off an old one (e.g. retrain a stage from the checkpoint that "
+            "cleared the previous stage). A newer checkpoint in --checkpoint-dir takes "
+            "precedence, so re-running the same command after a disconnect still resumes."
+        ),
+    )
     return p
+
+
+def config_overrides(args: argparse.Namespace) -> dict:
+    """The optimiser settings the user passed explicitly, as MAPPOConfig fields."""
+    pairs = {
+        "lr_actor": args.lr_actor,
+        "lr_critic": args.lr_critic,
+        "entropy_coef": args.entropy_coef,
+    }
+    return {k: v for k, v in pairs.items() if v is not None}
+
+
+def pick_resume_checkpoint(ckpt_dir: Path, resume_from: str | None, fresh: bool) -> Path | None:
+    """Which checkpoint, if any, this run continues from.
+
+    Order: nothing if ``--fresh``; else the newest checkpoint already in
+    ``ckpt_dir``; else ``--resume-from`` if given. The directory wins over the
+    flag so that the one command a user re-runs after a disconnect keeps
+    resuming its own progress instead of restarting from the branch point.
+    """
+    from train.mappo import MAPPO
+
+    if fresh:
+        return None
+    latest = MAPPO.latest_checkpoint(ckpt_dir)
+    if latest is not None:
+        return latest
+    if resume_from:
+        path = Path(resume_from)
+        if not path.is_file():
+            raise FileNotFoundError(f"--resume-from checkpoint not found: {path}")
+        return path
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,18 +105,13 @@ def main(argv: list[str] | None = None) -> int:
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = Path(args.metrics) if args.metrics else ckpt_dir / "metrics.jsonl"
 
-    cfg = MAPPOConfig(
-        lr_actor=args.lr_actor,
-        lr_critic=args.lr_critic,
-        entropy_coef=args.entropy_coef,
-        seed=args.seed,
-        device=device,
-    )
+    overrides = config_overrides(args)
+    cfg = MAPPOConfig(seed=args.seed, device=device, **overrides)
 
     curriculum = Curriculum()
-    resume_from = None if args.fresh else MAPPO.latest_checkpoint(ckpt_dir)
+    resume_from = pick_resume_checkpoint(ckpt_dir, args.resume_from, args.fresh)
     if resume_from is not None:
-        agent = MAPPO.from_checkpoint(resume_from, device=device)
+        agent = MAPPO.from_checkpoint(resume_from, device=device, **overrides)
         extra = agent.load(resume_from)
         if "curriculum" in extra:
             curriculum.load_state_dict(extra["curriculum"])
@@ -75,9 +119,15 @@ def main(argv: list[str] | None = None) -> int:
             f"resumed {resume_from.name} at step {agent.state.global_step:,} "
             f"stage {curriculum.index} ({curriculum.current.name})"
         )
+        if overrides:
+            print(f"config overrides: {overrides}")
     else:
         agent = MAPPO(cfg)
         print(f"fresh run on {device}")
+    print(
+        f"lr_actor={agent.cfg.lr_actor} lr_critic={agent.cfg.lr_critic} "
+        f"entropy_coef={agent.cfg.entropy_coef}"
+    )
 
     writer = None
     if args.tensorboard:

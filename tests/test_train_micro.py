@@ -1,0 +1,113 @@
+"""Tests for the training entry point's resume and override plumbing.
+
+None of these need StarCraft II. They cover the part of ``train_micro`` that
+decides *which* checkpoint a run continues from and *which* hyperparameters it
+continues with -- the two things that went wrong silently in the first full run.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from train.mappo import MAPPO, MAPPOConfig  # noqa: E402
+from train.train_micro import (  # noqa: E402
+    build_parser,
+    config_overrides,
+    pick_resume_checkpoint,
+)
+
+
+def _save(agent: MAPPO, directory, step: int):
+    agent.state.global_step = step
+    return agent.save(directory / f"ckpt_{step:09d}.pt")
+
+
+# --------------------------------------------------------------------------
+# which checkpoint
+# --------------------------------------------------------------------------
+
+
+def test_fresh_ignores_everything(tmp_path):
+    _save(MAPPO(MAPPOConfig()), tmp_path, 10)
+    assert pick_resume_checkpoint(tmp_path, str(tmp_path / "ckpt_000000010.pt"), fresh=True) is None
+
+
+def test_empty_dir_and_no_flag_means_a_fresh_run(tmp_path):
+    assert pick_resume_checkpoint(tmp_path, None, fresh=False) is None
+
+
+def test_resume_from_is_used_when_the_dir_is_empty(tmp_path):
+    src = tmp_path / "old"
+    src.mkdir()
+    branch_point = _save(MAPPO(MAPPOConfig()), src, 1_085_550)
+    new_dir = tmp_path / "new"
+    new_dir.mkdir()
+    assert pick_resume_checkpoint(new_dir, str(branch_point), fresh=False) == branch_point
+
+
+def test_the_dir_wins_over_resume_from_once_it_has_progress(tmp_path):
+    """Re-running the launch command after a disconnect must continue the new
+    run, not jump back to the branch point."""
+    src = tmp_path / "old"
+    src.mkdir()
+    branch_point = _save(MAPPO(MAPPOConfig()), src, 1_085_550)
+    new_dir = tmp_path / "new"
+    new_dir.mkdir()
+    newer = _save(MAPPO(MAPPOConfig()), new_dir, 1_200_000)
+    assert pick_resume_checkpoint(new_dir, str(branch_point), fresh=False) == newer
+
+
+def test_a_missing_resume_from_is_an_error_not_a_silent_fresh_run(tmp_path):
+    with pytest.raises(FileNotFoundError, match="resume-from"):
+        pick_resume_checkpoint(tmp_path, str(tmp_path / "nope.pt"), fresh=False)
+
+
+# --------------------------------------------------------------------------
+# which hyperparameters
+# --------------------------------------------------------------------------
+
+
+def test_no_flags_means_no_overrides():
+    args = build_parser().parse_args([])
+    assert config_overrides(args) == {}
+
+
+def test_only_explicit_flags_become_overrides():
+    args = build_parser().parse_args(["--entropy-coef", "0.03"])
+    assert config_overrides(args) == {"entropy_coef": 0.03}
+
+
+def test_passing_the_default_value_still_counts_as_explicit():
+    """A user who types the default on purpose should get it, even if the
+    checkpoint was trained with something else."""
+    d = MAPPOConfig().lr_actor
+    args = build_parser().parse_args(["--lr-actor", str(d)])
+    assert config_overrides(args) == {"lr_actor": d}
+
+
+def test_entropy_override_survives_a_resume(tmp_path):
+    """The failure this guards against: the first full run was relaunched with a
+    higher entropy coefficient and kept training at the old one, because the
+    checkpoint's stored config silently won."""
+    path = _save(MAPPO(MAPPOConfig(entropy_coef=0.01)), tmp_path, 5)
+    resumed = MAPPO.from_checkpoint(path, entropy_coef=0.03)
+    assert resumed.cfg.entropy_coef == 0.03
+
+
+def test_lr_override_reaches_the_optimizer_not_just_the_config(tmp_path):
+    """Adam stores lr in its param groups; restoring its state must not undo an
+    override that the config says is in force."""
+    path = _save(MAPPO(MAPPOConfig(lr_actor=3e-4, lr_critic=1e-3)), tmp_path, 5)
+    resumed = MAPPO.from_checkpoint(path, lr_actor=1e-4, lr_critic=5e-4)
+    assert all(g["lr"] == 1e-4 for g in resumed.actor_opt.param_groups)
+    assert all(g["lr"] == 5e-4 for g in resumed.critic_opt.param_groups)
+
+
+def test_without_overrides_the_checkpoint_config_is_kept(tmp_path):
+    path = _save(MAPPO(MAPPOConfig(entropy_coef=0.007, lr_actor=1e-4)), tmp_path, 5)
+    resumed = MAPPO.from_checkpoint(path)
+    assert resumed.cfg.entropy_coef == 0.007
+    assert resumed.cfg.lr_actor == 1e-4
+    assert all(g["lr"] == 1e-4 for g in resumed.actor_opt.param_groups)

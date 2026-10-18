@@ -55,7 +55,17 @@ class MAPPOConfig:
     you also normalise returns.
     """
 
-    entropy_coef: float = 0.01
+    entropy_coef: float = 0.03
+    """Weight of the entropy bonus in the actor loss.
+
+    Raised from the textbook 0.01 after the first full run: on promotion to a
+    stage the policy could not yet win, entropy fell from 1.0 to 0.17 within 40k
+    steps and the run spent its remaining 2M steps at a 0% win rate. 0.01 was not
+    enough to keep the policy exploring once every action it tried was punished.
+    Note that a checkpoint stores the value it was trained with; pass
+    ``--entropy-coef`` to ``train_micro`` to override it on resume.
+    """
+
     value_coef: float = 0.5
     max_grad_norm: float = 0.5
 
@@ -259,6 +269,13 @@ class MAPPO:
         self.critic.load_state_dict(payload["critic"])
         self.actor_opt.load_state_dict(payload["actor_opt"])
         self.critic_opt.load_state_dict(payload["critic_opt"])
+        # Adam's state_dict carries the learning rate in its param groups, so a
+        # plain load would quietly undo an lr passed as an override to
+        # ``from_checkpoint``. The config is the single source of truth.
+        for group in self.actor_opt.param_groups:
+            group["lr"] = self.cfg.lr_actor
+        for group in self.critic_opt.param_groups:
+            group["lr"] = self.cfg.lr_critic
         self.state = TrainState(**payload["state"])
         if restore_rng:
             torch.set_rng_state(payload["torch_rng"].cpu().to(torch.uint8))

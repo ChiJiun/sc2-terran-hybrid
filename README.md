@@ -66,16 +66,39 @@ Dealing damage outweighs avoiding it, so the agent trades instead of turtling. A
 
 ### Curriculum
 
-1. **static_targets** — enemies do not fight back. Isolates aiming; a random policy against live enemies just dies, and the death penalty swamps the signal it needs.
-2. **moving_targets** — Zerglings close the distance. Introduces the value of backing off, cheaply.
+1. **easy_advantage** — 8 Marines vs 3 Zerglings. Winnable with random micro, so the agent sees positive returns before the death penalty can swamp the signal. (SC2 units always auto-attack, so there is no such thing as a passive target; difficulty comes from numbers.)
+2. **moving_targets** — 6 Marines vs 4 Zerglings. A real fight, still at an advantage. Introduces the value of backing off, cheaply.
 3. **even_fight** — mirror match, Stim available. The distribution the ladder bot actually meets.
-4. **outnumbered** — losing on paper. Forces kiting and target priority.
+4. **slight_disadvantage** — one extra enemy Marine. The rung between parity and the stage below; see the first full run under *Status*.
+5. **outnumbered** — 40% more enemies. Forces kiting and target priority.
 
 Promotion requires a 70% win rate over 50 episodes *and* a 100-episode floor per stage, so a lucky streak cannot skip a skill the later stages assume.
 
+The entropy coefficient is 0.03 rather than the textbook 0.01. The first full run showed why: on promotion to a stage the policy could not yet win, entropy fell from 1.0 to 0.17 within 40k steps and never recovered. A checkpoint stores the coefficient it was trained with, and `--entropy-coef` on a resumed run overrides it (it used to be silently ignored).
+
 ## Status
 
-296 tests pass locally with no StarCraft II installed.
+### First full training run (2026-08-07, WSL, 3.04M steps, ~3 h)
+
+| Stage | Steps | Outcome |
+|---|---|---|
+| easy_advantage | 0 – 27k | cleared, 96% |
+| moving_targets | 27k – 49k | cleared, 88% |
+| even_fight | 49k – 1.09M | cleared at 70% (window) |
+| outnumbered | 1.09M – 3.04M | **stuck at 0–6%**; entropy collapsed 1.0 → 0.17 within 40k steps of the promotion and ended at 0.20 |
+
+Three things came out of it. The parity-to-40%-deficit jump was too big and got an intermediate stage. The entropy coefficient was too low to survive a stage of pure losses and was raised. And because `train_micro` exports `models/policy.onnx` on every save, the shipped model was the *final*, collapsed policy rather than the best one; `scripts/export_checkpoint.py` now exports a chosen checkpoint after checking PyTorch/ONNX parity, and the model in the repo is the even_fight-clearing checkpoint `ckpt_001085550.pt`.
+
+The second run branches off that checkpoint into the new stage 4:
+
+```bash
+RUN=v7 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.03"   bash scripts/wsl_train_bg.sh start 2000000
+RUN=v7 bash scripts/wsl_train_bg.sh status
+```
+
+### Offline test suite
+
+Passes with no StarCraft II installed.
 
 ```
 $ python -m pytest -q
@@ -118,6 +141,14 @@ The suite passes identically on both, which rules out a version-specific acciden
 Note the training environment deliberately uses **CPU-only torch**. Measured on this hardware a MAPPO update over 2048 transitions takes 202 ms and one decision for 10 units takes 2.0 ms, so a 2M-step run spends roughly ten minutes total inside the network. Everything else is StarCraft II simulation, which is CPU-bound — a GPU would shave minutes off a multi-hour run.
 
 ## Getting started
+
+### Export a specific checkpoint
+
+```bash
+python scripts/export_checkpoint.py ~/sc2/checkpoints/ckpt_001085550.pt
+```
+
+Prints the checkpoint's step, stage and recent win rate, exports it, and replaces `models/policy.onnx` only if the ONNX graph reproduces the PyTorch actor's greedy actions.
 
 ### Train (Colab)
 
@@ -173,9 +204,11 @@ train/                    NOT shipped — needs torch
   reward.py               pure reward shaping
   scenarios.py            curriculum definitions
   export.py               ONNX export
-  train_micro.py          training entry point
+  train_micro.py          training entry point (--resume-from branches a new run off an old checkpoint)
 evaluation/arena.py       batch matches, Wilson intervals, A/B verdicts
 scripts/package.py        ladder zip builder and validator
+scripts/export_checkpoint.py  export a chosen checkpoint to ONNX with a parity check
+scripts/wsl_*.sh          WSL training environment: setup, smoke test, background runs
 notebooks/00_setup.ipynb  Colab bootstrap
 ```
 
