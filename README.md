@@ -1,0 +1,199 @@
+# SC2 Terran Hybrid
+
+A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scripted macro, learned micro**.
+
+Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~360 KB ONNX graph that runs on CPU.
+
+## Why this split
+
+Full-game reinforcement learning is not available to us. AlphaStar used 16 TPUs for weeks and on the order of 10¹¹ steps. The budget here is a Colab session and a few million steps, so RL is spent where it buys the most per step — a 30-second engagement with a dense damage signal — and macro is written by hand, where rules are near-optimal anyway and instantly debuggable.
+
+Two hard constraints shaped every design decision:
+
+| Constraint | Consequence |
+|---|---|
+| AI Arena zip ≤ 50 MB | No torch in the bot. Policy is a 2×256 MLP (~90K params) exported to ONNX. |
+| Ladder is CPU-only with a per-step time budget | No convolutional encoder. Observation is a hand-built 83-dim egocentric vector. Measured 0.17 ms for 20 units. |
+
+## Architecture
+
+```
+                    ┌─────────────── shared, identical in both ───────────────┐
+                    │   bot/micro/encoder.py     83-dim observation           │
+                    │   bot/micro/actions.py     13 discrete actions          │
+                    └────────────────────────────────────────────────────────┘
+                              ▲                                  ▲
+   ┌──────────────────────────┴──────────┐      ┌───────────────┴─────────────────┐
+   │  TRAINING (Colab, GPU)              │      │  LADDER (AI Arena, CPU)         │
+   │                                     │      │                                 │
+   │  train/env.py      scenarios via    │      │  bot/hybrid_bot.py              │
+   │                    debug API        │      │    ├── macro/  scripted         │
+   │  train/mappo.py    PPO + centralised│      │    └── micro/  rl | scripted    │
+   │                    critic           │      │                                 │
+   │  train/reward.py   dense shaping    │ ONNX │  bot/micro/rl_policy.py         │
+   │  train/export.py ──────────────────────────▶    onnxruntime, 1 thread       │
+   └─────────────────────────────────────┘      └─────────────────────────────────┘
+```
+
+The encoder and action space are imported by **both** sides from `bot/`. That is enforced by a test, not by convention — a divergence would mean the deployed bot plays a different policy than the one whose training curve was measured, which is the kind of bug that costs a week.
+
+### Observation (83 dims)
+
+| Slice | Contents |
+|---|---|
+| `0:5` | self: health, weapon cooldown, stimmed, offset to army centroid |
+| `5:40` | 5 nearest allies × (dx, dy, health, role one-hot[4]) |
+| `40:80` | 5 nearest enemies × (dx, dy, health, role one-hot[4], targeting-me) |
+| `80:83` | own supply ratio, enemy supply ratio, engagement time |
+
+Roles are functional buckets (light ground / armoured ground / air / worker-other) rather than concrete unit ids, so one encoder describes all three enemy races. Everything is clipped to [-1, 1]; there is no normalisation layer in the network, so the encoder owns that invariant.
+
+### Actions (13)
+
+8 compass moves · attack-nearest · attack-weakest · Stim · retreat · hold.
+
+Illegal actions are masked. Movement and hold are always legal, so a mask can never be entirely false — which would produce NaNs after the softmax.
+
+### Reward
+
+```
++1.5 · damage dealt      −1.0 · damage taken       (normalised by 45 HP)
++5.0 · enemy killed      −3.0 · ally died
++20  · engagement won    −0.01 per step
+```
+
+Dealing damage outweighs avoiding it, so the agent trades instead of turtling. A kill is worth more than the damage that produced it, which is what makes focus fire emerge rather than being hardcoded. A timeout with both sides alive scores neither win nor loss, so stalling is not a viable strategy.
+
+### Curriculum
+
+1. **static_targets** — enemies do not fight back. Isolates aiming; a random policy against live enemies just dies, and the death penalty swamps the signal it needs.
+2. **moving_targets** — Zerglings close the distance. Introduces the value of backing off, cheaply.
+3. **even_fight** — mirror match, Stim available. The distribution the ladder bot actually meets.
+4. **outnumbered** — losing on paper. Forces kiting and target priority.
+
+Promotion requires a 70% win rate over 50 episodes *and* a 100-episode floor per stage, so a lucky streak cannot skip a skill the later stages assume.
+
+## Status
+
+296 tests pass locally with no StarCraft II installed.
+
+```
+$ python -m pytest -q
+296 passed in 9.41s
+```
+
+| Component | Verified locally | Notes |
+|---|---|---|
+| Observation encoder | ✅ 28 | layout, clipping, padding, determinism, shields |
+| Action space | ✅ 14 | unit-length directions, mask never empty |
+| Actor / critic | ✅ 15 | masking, size budget, export parity |
+| MAPPO | ✅ 21 | learning, **resume is bit-identical to uninterrupted** |
+| Rollout buffer / GAE | ✅ 17 | closed-form arithmetic, per-unit death handling |
+| ONNX export | ✅ 13 | PyTorch parity, dynamic batch, **0.17 ms / 20 units** |
+| Scripted micro | ✅ 31 | stutter-step, focus fire, conditional Stim |
+| Macro decisions | ✅ 42 | build order, supply, expansion, stance hysteresis |
+| Reward shaping | ✅ 22 | signs, no double-counting, timeout handling |
+| Curriculum | ✅ 25 | promotion gates, state survives disconnect |
+| Evaluation stats | ✅ 17 | Wilson intervals, refuses verdicts on noise |
+| Packaging | ✅ 18 | root entry file, 50 MB cap, no torch shipped |
+| Architecture guards | ✅ 33 | no torch in `bot/`, **train/deploy observation parity** |
+| Full-game play | ⬜ needs SC2 | run on Colab (notebook §7) |
+| Training convergence | ⬜ needs SC2 | run on Colab (notebook §8) |
+
+Measured on this machine (i5-1235U, 10 cores): actor **90,637 parameters** (354 KiB as fp32); ONNX inference p50 **0.168 ms** / p99 **0.187 ms** for 20 units, and 0.42 ms for 60. Submission zip **25.2 KiB** without a model — 0.05% of the cap. Latency is hardware-dependent; the tests assert generous ceilings (5 ms p50, 20 ms p99) rather than these exact figures.
+
+### Verified on two toolchains
+
+The suite passes identically on both, which rules out a version-specific accident:
+
+| | Windows (dev) | WSL2 Ubuntu 26.04 (training) |
+|---|---|---|
+| Python | 3.12.3 | 3.14.4 |
+| torch | 2.9.1 | 2.13.0+cpu |
+| numpy | 1.26.2 | 2.5.1 |
+| pytest | 7.4.4 | 9.1.1 |
+| Result | 296 passed | 296 passed |
+| ONNX p50, 20 units | 0.168 ms | 0.054 ms |
+
+Note the training environment deliberately uses **CPU-only torch**. Measured on this hardware a MAPPO update over 2048 transitions takes 202 ms and one decision for 10 units takes 2.0 ms, so a 2M-step run spends roughly ten minutes total inside the network. Everything else is StarCraft II simulation, which is CPU-bound — a GPU would shave minutes off a multi-hour run.
+
+## Getting started
+
+### Train (Colab)
+
+Open `notebooks/00_setup.ipynb`, select a GPU runtime, and run the cells. It downloads Blizzard's free headless Linux build of StarCraft II (no purchase or Battle.net account needed), installs the map packs, verifies the offline test suite, plays a smoke-test game, and starts training.
+
+Colab disconnects after ~12 hours. Re-run the training cell; it resumes from the newest checkpoint on Drive automatically, with no extra flag. Resume is asserted to be bit-identical to an uninterrupted run, so training curves stitched across sessions are trustworthy.
+
+### Local development
+
+No StarCraft II required for the test suite:
+
+```bash
+pip install -e ".[dev,train]"
+python -m pytest -q
+```
+
+### Play a game (needs SC2)
+
+```bash
+python run.py --local --difficulty Hard --micro scripted
+python run.py --local --difficulty Hard --micro rl
+```
+
+### Package for the ladder
+
+```bash
+python scripts/package.py --check              # validate, write nothing
+python scripts/package.py --require-model      # build dist/TerranHybrid.zip
+```
+
+Upload at <https://aiarena.net/botupload/>.
+
+## Layout
+
+```
+run.py                    ladder entry point — must be at the zip root
+ladderbot.json            AI Arena bot descriptor
+bot/
+  hybrid_bot.py           main bot; MICRO_MODE selects rl or scripted
+  common/unit_types.py    role buckets, duck-typed unit interface
+  macro/build_order.py    pure decision logic (offline-testable)
+  macro/executor.py       Intent → sc2 orders
+  micro/encoder.py        83-dim observation (shared with training)
+  micro/actions.py        13-action space (shared with training)
+  micro/scripted.py       rule-based baseline / A-B control
+  micro/rl_policy.py      onnxruntime inference (ships in the zip)
+  micro/dispatcher.py     action id → sc2 orders
+train/                    NOT shipped — needs torch
+  env.py                  scenario runner and rollout collector
+  mappo.py                PPO + centralised critic + checkpointing
+  networks.py             actor, critic, export wrapper
+  buffer.py               rollout storage, per-unit GAE
+  reward.py               pure reward shaping
+  scenarios.py            curriculum definitions
+  export.py               ONNX export
+  train_micro.py          training entry point
+evaluation/arena.py       batch matches, Wilson intervals, A/B verdicts
+scripts/package.py        ladder zip builder and validator
+notebooks/00_setup.ipynb  Colab bootstrap
+```
+
+## Notes on things that went wrong
+
+Recorded because each was found by a test and would otherwise have surfaced only on the ladder or after a wasted training run.
+
+- **`torch.where` on a bool tensor exports to an ONNX `Where` node that onnxruntime has no kernel for.** The model loaded fine in PyTorch and failed at session creation. Masking is now pure arithmetic.
+- **`OnnxPolicy` was originally in `train/`**, which is excluded from the submission zip — the bot would have crashed on the ladder. Now in `bot/`, with a test asserting `bot/` never imports `train/` or torch.
+- **`enemy_army_supply_seen` was declared, read, and never populated.** The macro executor never set it, so the encoder's relative-strength feature was pinned at 1.0 in every real game while varying normally during training — a silent train/deploy observation mismatch, which is precisely what the shared-encoder design exists to prevent. Found by an independent audit, not by me. Two static tests now assert that every `MacroState` field the bot reads is actually populated; both fail if the fix is reverted.
+- **The dynamo ONNX exporter fails on this graph** inside its own `InlinePass`. Pinned to the TorchScript exporter, with a version check so it still works on whatever torch Colab ships.
+- **Advantage normalisation zeroes a constant advantage**, and dividing by a vanishing standard deviation amplifies float noise into huge surrogate gradients. Guarded, and the behaviour is documented by a test.
+- **A latency test measured an empty interval and passed vacuously at 0.000 ms.** Now asserts the measurement is non-zero.
+
+## Expected outcome
+
+The top of the AI Arena ladder is heavily hand-tuned scripted bots, and macro quality dominates win rate. The honest target here is **a ranked bot with a measurable Elo, and a statistically separated improvement from RL micro over the scripted baseline** — not a top-ten finish, which would take months of macro work. The A/B comparison refuses to declare a winner when confidence intervals overlap, so that claim will be real when it is made.
+
+## Licence notes
+
+StarCraft II Linux builds, map packs, and replay packs are distributed by Blizzard under the [AI and Machine Learning License](http://blzdistsc2-a.akamaihd.net/AI_AND_MACHINE_LEARNING_LICENSE.html). Extracting them with the password `iagreetotheeula` constitutes agreement to that licence.

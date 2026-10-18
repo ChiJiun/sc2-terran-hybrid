@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Training artefacts -- checkpoints live in ~/sc2 on WSL, never in the repo
+checkpoints*/
+ckpt_*/
+*.pt
+*.log
+metrics.jsonl
+runs/
+tensorboard/
+
+# Stray folder created by a Windows path losing its backslashes under WSL
+C:UsersUSER/
+
+# Notebooks: keep source, drop outputs
+.ipynb_checkpoints/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

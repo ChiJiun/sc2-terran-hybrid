@@ -1,0 +1,208 @@
+"""Combat scenarios and the curriculum that orders them.
+
+Scenarios are plain data so the curriculum can be reasoned about and tested
+without a game running. ``train/env.py`` turns one of these into units on a map
+via the debug API.
+
+Why a curriculum
+----------------
+Dropping a random policy straight into an even fight gives an almost pure
+loss signal: it dies before it does anything worth reinforcing, and the gradient
+is dominated by the death penalty. Starting against targets that cannot fight
+back isolates "point at the enemy and shoot" as a learnable skill, and each
+later stage adds exactly one new difficulty. With a few million steps of budget
+this is the difference between converging and not.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class UnitGroup:
+    """A number of one unit type, and where to put them."""
+
+    unit_type: str
+    count: int
+    spread: float = 3.0
+    """Radius the group is scattered over. Zero would stack them on one point,
+    which the engine resolves by shoving them apart anyway."""
+
+
+@dataclass(frozen=True)
+class Scenario:
+    name: str
+    allies: tuple[UnitGroup, ...]
+    enemies: tuple[UnitGroup, ...]
+    separation: float = 14.0
+    """Starting distance between the two groups, in game units. Larger than
+    weapon range so the agent has to close, which is part of the task."""
+
+    max_seconds: float = 45.0
+    allow_stim: bool = False
+    randomize_counts: bool = False
+    """Vary group sizes per episode, so the policy cannot memorise one layout."""
+
+    @property
+    def ally_count(self) -> int:
+        return sum(g.count for g in self.allies)
+
+    @property
+    def enemy_count(self) -> int:
+        return sum(g.count for g in self.enemies)
+
+    @property
+    def is_symmetric(self) -> bool:
+        return self.ally_count == self.enemy_count
+
+
+# ----------------------------------------------------------------------
+# Curriculum stages
+# ----------------------------------------------------------------------
+#
+# A note on the opponent, because two earlier assumptions here were wrong.
+#
+# First, there is no way to script the enemy group: StarCraft II only accepts
+# orders for units you own, so the original ``_control_opponent`` issued commands
+# that the engine silently discarded. Second, and cutting the other way, enemy
+# units are never actually passive -- SC2 units auto-acquire and shoot anything
+# that comes into range on their own. An early stage described as "static
+# targets" was in fact a real firefight, which is why its win rate sat near 6%
+# while the reward was dominated by death penalties.
+#
+# So difficulty is expressed purely through composition and numbers, against an
+# opponent whose behaviour is the engine's default auto-attack. That is a fixed,
+# reproducible baseline, which is what the A/B comparison needs.
+
+EASY_ADVANTAGE = Scenario(
+    name="easy_advantage",
+    allies=(UnitGroup("MARINE", 8),),
+    enemies=(UnitGroup("ZERGLING", 3),),
+    separation=12.0,
+    max_seconds=30.0,
+    # Stage 1: winnable even with random micro, so the agent sees positive
+    # returns early and the damage signal is not buried under losses.
+)
+
+MOVING_TARGETS = Scenario(
+    name="moving_targets",
+    allies=(UnitGroup("MARINE", 6),),
+    enemies=(UnitGroup("ZERGLING", 4),),
+    separation=14.0,
+    max_seconds=35.0,
+    # Stage 2: melee attackers, still at an advantage but a real fight. The jump
+    # from stage 1 was originally 3 Zerglings straight to 6, and the win rate
+    # collapsed from 100% to single digits and stayed there -- too large a step
+    # for the agent to find any foothold. Four is the intermediate rung.
+)
+
+EVEN_FIGHT = Scenario(
+    name="even_fight",
+    allies=(UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2)),
+    enemies=(UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2)),
+    separation=16.0,
+    max_seconds=45.0,
+    allow_stim=True,
+    randomize_counts=True,
+    # Stage 3: mirror match with Stim. Closest to what the ladder bot meets.
+)
+
+OUTNUMBERED = Scenario(
+    name="outnumbered",
+    allies=(UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2)),
+    enemies=(UnitGroup("MARINE", 11), UnitGroup("MARAUDER", 3)),
+    separation=16.0,
+    max_seconds=45.0,
+    allow_stim=True,
+    randomize_counts=True,
+    # Stage 4: losing on paper. Forces kiting and target priority.
+)
+
+CURRICULUM: tuple[Scenario, ...] = (
+    EASY_ADVANTAGE,
+    MOVING_TARGETS,
+    EVEN_FIGHT,
+    OUTNUMBERED,
+)
+
+SCENARIOS: dict[str, Scenario] = {s.name: s for s in CURRICULUM}
+
+
+@dataclass
+class CurriculumConfig:
+    promote_win_rate: float = 0.7
+    """Advance once the agent clears this over the evaluation window."""
+
+    window: int = 50
+    """Episodes considered. Small enough to react, large enough that a lucky run
+    of five games cannot promote a policy that is not ready."""
+
+    min_episodes_per_stage: int = 100
+    """Floor on time spent per stage; prevents an early lucky streak from
+    skipping a skill the later stages assume."""
+
+
+class Curriculum:
+    """Tracks progress and decides when to advance a stage."""
+
+    def __init__(
+        self,
+        stages: tuple[Scenario, ...] = CURRICULUM,
+        config: CurriculumConfig | None = None,
+    ):
+        if not stages:
+            raise ValueError("a curriculum needs at least one stage")
+        self.stages = stages
+        self.cfg = config or CurriculumConfig()
+        self.index = 0
+        self.episodes_in_stage = 0
+        self._results: list[bool] = []
+
+    @property
+    def current(self) -> Scenario:
+        return self.stages[self.index]
+
+    @property
+    def finished(self) -> bool:
+        """True once the final stage has been cleared."""
+        return self.index >= len(self.stages) - 1 and self._cleared()
+
+    @property
+    def recent_win_rate(self) -> float:
+        if not self._results:
+            return 0.0
+        window = self._results[-self.cfg.window :]
+        return sum(window) / len(window)
+
+    def record(self, won: bool) -> bool:
+        """Log an episode result. Returns True if the stage advanced."""
+        self.episodes_in_stage += 1
+        self._results.append(bool(won))
+        if self._cleared() and self.index < len(self.stages) - 1:
+            self.index += 1
+            self.episodes_in_stage = 0
+            self._results.clear()
+            return True
+        return False
+
+    def _cleared(self) -> bool:
+        if self.episodes_in_stage < self.cfg.min_episodes_per_stage:
+            return False
+        if len(self._results) < self.cfg.window:
+            return False
+        return self.recent_win_rate >= self.cfg.promote_win_rate
+
+    def state_dict(self) -> dict:
+        return {
+            "index": self.index,
+            "episodes_in_stage": self.episodes_in_stage,
+            "results": list(self._results),
+        }
+
+    def load_state_dict(self, state: dict) -> None:
+        """Restore after a Colab disconnect, so a resumed run does not
+        restart the curriculum from stage one."""
+        self.index = int(state.get("index", 0))
+        self.episodes_in_stage = int(state.get("episodes_in_stage", 0))
+        self._results = [bool(x) for x in state.get("results", [])]

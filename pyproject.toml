@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sc2-terran-hybrid"
+version = "0.1.0"
+description = "StarCraft II Terran bot: scripted macro + RL micro, for the AI Arena ladder"
+requires-python = ">=3.9"
+
+# Runtime deps for the LADDER BOT only. Kept deliberately minimal because the
+# AI Arena submission zip is capped at 50 MB -- torch must NOT ship with the bot.
+dependencies = [
+    "burnysc2>=6.0",
+    "numpy>=1.24",
+    "onnxruntime>=1.16",
+]
+
+[project.optional-dependencies]
+# Training-only deps. These live on Colab, never in the submission zip.
+train = [
+    "torch>=2.0",
+    "gymnasium>=0.29",
+    "tensorboard>=2.14",
+    "onnx>=1.15",
+]
+dev = [
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+]
+
+[tool.setuptools.packages.find]
+include = ["bot*", "train*", "evaluation*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers"
+markers = [
+    "requires_sc2: test needs a real StarCraft II installation (skipped locally, runs on Colab)",
+    "slow: long-running test",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"

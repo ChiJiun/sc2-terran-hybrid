@@ -1,0 +1,236 @@
+"""Tests for rollout storage and GAE.
+
+GAE bugs are insidious: training still runs, rewards still move, but the agent
+learns the wrong thing. The tests below pin the arithmetic against closed-form
+values rather than just checking shapes.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from bot.micro.actions import ACTION_DIM
+from bot.micro.encoder import OBS_DIM
+from train.buffer import RolloutBuffer, Step, compute_gae
+
+
+def make_step(tags, *, reward=0.0, value=0.0, done=False) -> Step:
+    n = len(tags)
+    return Step(
+        obs=np.zeros((n, OBS_DIM), dtype=np.float32),
+        mask=np.ones((n, ACTION_DIM), dtype=bool),
+        action=np.zeros(n, dtype=np.int64),
+        log_prob=np.zeros(n, dtype=np.float32),
+        value=np.full(n, value, dtype=np.float32),
+        reward=np.full(n, reward, dtype=np.float32),
+        done=done,
+        unit_tags=np.asarray(tags, dtype=np.int64),
+    )
+
+
+# --------------------------------------------------------------------------
+# GAE arithmetic
+# --------------------------------------------------------------------------
+
+
+def test_single_terminal_step_advantage_is_reward_minus_value():
+    adv, ret = compute_gae(
+        np.array([1.0], np.float32), np.array([0.25], np.float32), np.array([True])
+    )
+    assert adv[0] == pytest.approx(0.75)
+    assert ret[0] == pytest.approx(1.0)
+
+
+def test_zero_reward_with_perfect_value_gives_zero_advantage():
+    r = np.zeros(5, np.float32)
+    v = np.zeros(5, np.float32)
+    d = np.array([False, False, False, False, True])
+    adv, ret = compute_gae(r, v, d)
+    assert np.allclose(adv, 0.0)
+    assert np.allclose(ret, 0.0)
+
+
+def test_gae_matches_hand_computed_two_step_case():
+    """Closed form for T=2, gamma=0.9, lam=0.5, terminal at t=1.
+
+        delta_1 = 2.0 + 0 - 1.0 = 1.0            (terminal: no bootstrap)
+        gae_1   = 1.0
+        delta_0 = 1.0 + 0.9*1.0 - 0.5 = 1.4
+        gae_0   = 1.4 + 0.9*0.5*1.0 = 1.85
+    """
+    adv, ret = compute_gae(
+        np.array([1.0, 2.0], np.float32),
+        np.array([0.5, 1.0], np.float32),
+        np.array([False, True]),
+        gamma=0.9,
+        lam=0.5,
+    )
+    assert adv[1] == pytest.approx(1.0)
+    assert adv[0] == pytest.approx(1.85)
+    assert ret[0] == pytest.approx(1.85 + 0.5)
+
+
+def test_terminal_flag_blocks_the_bootstrap():
+    """Reward must not leak across an episode boundary.
+
+    Same trajectory, but marking t=0 terminal cuts the future off, so its
+    advantage collapses to the immediate TD error.
+    """
+    r = np.array([1.0, 5.0], np.float32)
+    v = np.array([0.0, 0.0], np.float32)
+    leaky, _ = compute_gae(r, v, np.array([False, True]), gamma=0.99, lam=1.0)
+    cut, _ = compute_gae(r, v, np.array([True, True]), gamma=0.99, lam=1.0)
+    assert leaky[0] == pytest.approx(1.0 + 0.99 * 5.0)
+    assert cut[0] == pytest.approx(1.0)
+
+
+def test_last_value_bootstraps_a_truncated_trajectory():
+    """Cutting a rollout mid-episode must use the critic, not assume zero."""
+    r = np.zeros(1, np.float32)
+    v = np.zeros(1, np.float32)
+    adv, _ = compute_gae(r, v, np.array([False]), gamma=0.99, last_value=10.0)
+    assert adv[0] == pytest.approx(9.9)
+
+
+def test_returns_always_equal_advantage_plus_value():
+    rng = np.random.default_rng(0)
+    r = rng.normal(size=32).astype(np.float32)
+    v = rng.normal(size=32).astype(np.float32)
+    d = rng.random(32) < 0.2
+    adv, ret = compute_gae(r, v, d)
+    np.testing.assert_allclose(ret, adv + v, rtol=1e-5)
+
+
+# --------------------------------------------------------------------------
+# buffer bookkeeping
+# --------------------------------------------------------------------------
+
+
+def test_step_rejects_mismatched_row_counts():
+    """Catches a ragged batch at insertion instead of deep inside the update."""
+    with pytest.raises(ValueError, match="log_prob"):
+        Step(
+            obs=np.zeros((3, OBS_DIM), np.float32),
+            mask=np.ones((3, ACTION_DIM), bool),
+            action=np.zeros(3, np.int64),
+            log_prob=np.zeros(2, np.float32),  # wrong
+            value=np.zeros(3, np.float32),
+            reward=np.zeros(3, np.float32),
+            done=False,
+            unit_tags=np.arange(3, dtype=np.int64),
+        )
+
+
+def test_num_transitions_counts_unit_steps_not_timesteps():
+    buf = RolloutBuffer()
+    buf.add(make_step([1, 2, 3]))
+    buf.add(make_step([1, 2]))
+    assert len(buf) == 2
+    assert buf.num_transitions == 5
+
+
+def test_compute_on_empty_buffer_is_an_error():
+    with pytest.raises(ValueError, match="empty"):
+        RolloutBuffer().compute()
+
+
+def test_compute_emits_one_row_per_unit_step_with_correct_dtypes():
+    buf = RolloutBuffer()
+    buf.add(make_step([1, 2], reward=1.0))
+    buf.add(make_step([1, 2], reward=1.0, done=True))
+    out = buf.compute()
+    assert out["obs"].shape == (4, OBS_DIM)
+    assert out["mask"].shape == (4, ACTION_DIM)
+    assert out["action"].dtype == np.int64
+    assert out["mask"].dtype == bool
+    for key in ("log_prob", "value", "advantage", "returns"):
+        assert out[key].shape == (4,)
+        assert out[key].dtype == np.float32
+
+
+def test_a_dead_unit_does_not_bootstrap_past_its_death():
+    """A Marine that stops appearing has died; its trajectory must terminate.
+
+    Unit 2 is present only at t=0. Even though we deliberately hand it a large
+    ``last_value``, that value must be ignored -- there is no future for a dead
+    unit. Unit 1 survives and is the control: it does consume its bootstrap.
+    """
+    buf = RolloutBuffer(gamma=1.0, lam=1.0)
+    buf.add(make_step([1, 2], reward=0.0, value=0.0))
+    buf.add(make_step([1], reward=0.0, value=0.0, done=False))
+    out = buf.compute(last_values={1: 5.0, 2: 100.0})
+
+    tags = out["unit_tags"]
+    dead = out["advantage"][tags == 2]
+    alive = out["advantage"][tags == 1]
+
+    assert dead.size == 1
+    assert dead[0] == pytest.approx(0.0), "dead unit must ignore its last_value"
+    assert alive[-1] == pytest.approx(5.0), "surviving unit consumes its bootstrap"
+
+
+def test_unit_tags_align_row_for_row_with_the_other_outputs():
+    buf = RolloutBuffer()
+    buf.add(make_step([4, 5], reward=1.0))
+    buf.add(make_step([4], reward=1.0, done=True))
+    out = buf.compute()
+    n = out["obs"].shape[0]
+    assert out["unit_tags"].shape == (n,)
+    assert sorted(out["unit_tags"].tolist()) == [4, 4, 5]
+
+
+def test_surviving_units_bootstrap_from_their_last_value():
+    buf = RolloutBuffer(gamma=1.0, lam=1.0)
+    buf.add(make_step([7], reward=0.0, value=0.0, done=False))
+    out = buf.compute(last_values={7: 4.0})
+    assert out["advantage"][0] == pytest.approx(4.0)
+
+
+def test_units_absent_from_last_values_bootstrap_from_zero():
+    buf = RolloutBuffer(gamma=1.0, lam=1.0)
+    buf.add(make_step([7], reward=0.0, value=0.0, done=False))
+    out = buf.compute(last_values={})
+    assert out["advantage"][0] == pytest.approx(0.0)
+
+
+def test_units_are_scored_independently_of_squad_size():
+    """Per-unit GAE: unit 1's advantage must be unchanged by unit 2 existing."""
+    solo = RolloutBuffer(gamma=0.9, lam=0.9)
+    solo.add(make_step([1], reward=2.0, value=0.5))
+    solo.add(make_step([1], reward=1.0, value=0.5, done=True))
+
+    pair = RolloutBuffer(gamma=0.9, lam=0.9)
+    pair.add(make_step([1, 2], reward=2.0, value=0.5))
+    pair.add(make_step([1, 2], reward=1.0, value=0.5, done=True))
+
+    a_solo = solo.compute()["advantage"]
+    a_pair = pair.compute()["advantage"]
+    np.testing.assert_allclose(np.sort(a_solo), np.sort(np.unique(a_pair)), rtol=1e-5)
+
+
+def test_clear_resets_the_buffer():
+    buf = RolloutBuffer()
+    buf.add(make_step([1]))
+    buf.clear()
+    assert len(buf) == 0
+    assert buf.num_transitions == 0
+
+
+def test_all_outputs_are_finite_on_noisy_input():
+    rng = np.random.default_rng(7)
+    buf = RolloutBuffer()
+    for t in range(12):
+        tags = list(range(1, rng.integers(2, 6)))
+        buf.add(
+            make_step(
+                tags,
+                reward=float(rng.normal()),
+                value=float(rng.normal()),
+                done=(t == 11),
+            )
+        )
+    out = buf.compute()
+    for key, arr in out.items():
+        if arr.dtype != bool:
+            assert np.isfinite(arr).all(), f"{key} contains non-finite values"

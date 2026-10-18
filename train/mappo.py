@@ -1,0 +1,295 @@
+"""MAPPO trainer for micro control.
+
+Multi-Agent PPO with a shared actor and a centralised critic. Chosen over QMIX
+because it is markedly less sensitive to reward scaling and has fewer moving
+parts -- with a Colab budget we cannot afford a long hyperparameter search, so
+robustness beats peak performance.
+
+Checkpointing is a first-class concern, not an afterthought: Colab sessions are
+capped at roughly 12 hours and a multi-million-step run will span several. A
+checkpoint therefore stores the optimizer state and the step counter as well as
+the weights, so a resumed run is arithmetically identical to an uninterrupted
+one. ``test_mappo.py`` asserts exactly that.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+from bot.micro.actions import ACTION_DIM
+from bot.micro.encoder import OBS_DIM
+from train.networks import Actor, Critic
+
+
+@dataclass
+class MAPPOConfig:
+    """Hyperparameters. Defaults are the standard PPO recipe, lightly tuned for
+    short episodes and a small action space."""
+
+    obs_dim: int = OBS_DIM
+    action_dim: int = ACTION_DIM
+    hidden: int = 256
+
+    lr_actor: float = 3e-4
+    lr_critic: float = 1e-3
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+
+    clip_range: float = 0.2
+    value_clip: Optional[float] = None
+    """Clip on how far the critic may move per update, in *return units*.
+
+    Disabled by default, and that default matters. PPO's value clipping assumes
+    normalised returns; ours are raw and reach magnitudes around 50, so the
+    conventional 0.2 let the critic move by 0.4% of a typical target per update.
+    It could never catch up, and value loss rose monotonically for the whole run
+    while looking superficially like an unlucky initialisation. Set this only if
+    you also normalise returns.
+    """
+
+    entropy_coef: float = 0.01
+    value_coef: float = 0.5
+    max_grad_norm: float = 0.5
+
+    epochs_per_update: int = 4
+    minibatch_size: int = 1024
+    normalize_advantage: bool = True
+
+    seed: int = 0
+    device: str = "cpu"
+
+
+@dataclass
+class TrainState:
+    """Everything needed to resume a run byte-for-byte."""
+
+    global_step: int = 0
+    updates: int = 0
+    episodes: int = 0
+    wall_seconds: float = 0.0
+    best_eval_winrate: float = -1.0
+    history: list = field(default_factory=list)
+
+
+class MAPPO:
+    def __init__(self, config: Optional[MAPPOConfig] = None):
+        self.cfg = config or MAPPOConfig()
+        torch.manual_seed(self.cfg.seed)
+        np.random.seed(self.cfg.seed)
+
+        self.device = torch.device(self.cfg.device)
+        self.actor = Actor(self.cfg.obs_dim, self.cfg.action_dim, self.cfg.hidden).to(self.device)
+        self.critic = Critic(self.cfg.obs_dim, self.cfg.hidden).to(self.device)
+        self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=self.cfg.lr_actor, eps=1e-5)
+        self.critic_opt = torch.optim.Adam(
+            self.critic.parameters(), lr=self.cfg.lr_critic, eps=1e-5
+        )
+        self.state = TrainState()
+
+    # ------------------------------------------------------------------
+    # acting
+    # ------------------------------------------------------------------
+
+    @torch.no_grad()
+    def select_actions(
+        self, obs: np.ndarray, mask: np.ndarray, *, deterministic: bool = False
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Act on a batch of unit observations.
+
+        Returns ``(actions, log_probs, values)`` as numpy so the environment
+        side never needs to know about torch.
+        """
+        if obs.shape[0] == 0:
+            empty_i = np.zeros(0, dtype=np.int64)
+            empty_f = np.zeros(0, dtype=np.float32)
+            return empty_i, empty_f, empty_f
+        t_obs = torch.as_tensor(obs, dtype=torch.float32, device=self.device)
+        t_mask = torch.as_tensor(mask, dtype=torch.bool, device=self.device)
+        action, log_prob = self.actor.act(t_obs, t_mask, deterministic=deterministic)
+        value = self.critic(t_obs)
+        return (
+            action.cpu().numpy().astype(np.int64),
+            log_prob.cpu().numpy().astype(np.float32),
+            value.cpu().numpy().astype(np.float32),
+        )
+
+    # ------------------------------------------------------------------
+    # learning
+    # ------------------------------------------------------------------
+
+    def update(self, batch: dict) -> dict:
+        """One PPO update over a flat batch from ``RolloutBuffer.compute()``.
+
+        Returns scalar diagnostics. ``approx_kl`` and ``clip_fraction`` are the
+        two worth watching: a KL that climbs past ~0.05 or a clip fraction over
+        ~0.3 means the step size is too large for the current data.
+        """
+        cfg = self.cfg
+        obs = torch.as_tensor(batch["obs"], dtype=torch.float32, device=self.device)
+        mask = torch.as_tensor(batch["mask"], dtype=torch.bool, device=self.device)
+        action = torch.as_tensor(batch["action"], dtype=torch.long, device=self.device)
+        old_log_prob = torch.as_tensor(batch["log_prob"], dtype=torch.float32, device=self.device)
+        old_value = torch.as_tensor(batch["value"], dtype=torch.float32, device=self.device)
+        advantage = torch.as_tensor(batch["advantage"], dtype=torch.float32, device=self.device)
+        returns = torch.as_tensor(batch["returns"], dtype=torch.float32, device=self.device)
+
+        n = obs.shape[0]
+        if n == 0:
+            raise ValueError("cannot update on an empty batch")
+
+        if cfg.normalize_advantage and n > 1:
+            std = advantage.std()
+            # Skip normalisation when the batch carries no relative preference.
+            # Dividing a near-constant advantage by its own vanishing std turns
+            # float noise into enormous surrogate gradients; leaving it alone is
+            # both safer and semantically right, since a constant advantage
+            # expresses no preference between actions.
+            if float(std) > 1e-6:
+                advantage = (advantage - advantage.mean()) / (std + 1e-8)
+
+        stats = {
+            "policy_loss": 0.0, "value_loss": 0.0, "entropy": 0.0,
+            "approx_kl": 0.0, "clip_fraction": 0.0, "grad_norm_actor": 0.0,
+        }
+        n_minibatches = 0
+        indices = np.arange(n)
+
+        for _ in range(cfg.epochs_per_update):
+            np.random.shuffle(indices)
+            for start in range(0, n, cfg.minibatch_size):
+                mb = torch.as_tensor(
+                    indices[start : start + cfg.minibatch_size], dtype=torch.long,
+                    device=self.device,
+                )
+                log_prob, entropy = self.actor.evaluate(obs[mb], action[mb], mask[mb])
+                ratio = torch.exp(log_prob - old_log_prob[mb])
+
+                # Clipped surrogate objective.
+                unclipped = ratio * advantage[mb]
+                clipped = torch.clamp(ratio, 1 - cfg.clip_range, 1 + cfg.clip_range) * advantage[mb]
+                policy_loss = -torch.min(unclipped, clipped).mean()
+                entropy_loss = -entropy.mean()
+                actor_loss = policy_loss + cfg.entropy_coef * entropy_loss
+
+                self.actor_opt.zero_grad(set_to_none=True)
+                actor_loss.backward()
+                actor_grad = nn.utils.clip_grad_norm_(
+                    self.actor.parameters(), cfg.max_grad_norm
+                )
+                self.actor_opt.step()
+
+                # Value loss. Clipping is opt-in because it interacts badly with
+                # unnormalised returns -- see MAPPOConfig.value_clip.
+                value = self.critic(obs[mb])
+                if cfg.value_clip is None:
+                    value_loss = cfg.value_coef * ((value - returns[mb]) ** 2).mean()
+                else:
+                    v_clipped = old_value[mb] + torch.clamp(
+                        value - old_value[mb], -cfg.value_clip, cfg.value_clip
+                    )
+                    value_loss = cfg.value_coef * torch.max(
+                        (value - returns[mb]) ** 2, (v_clipped - returns[mb]) ** 2
+                    ).mean()
+
+                self.critic_opt.zero_grad(set_to_none=True)
+                value_loss.backward()
+                nn.utils.clip_grad_norm_(self.critic.parameters(), cfg.max_grad_norm)
+                self.critic_opt.step()
+
+                with torch.no_grad():
+                    stats["policy_loss"] += float(policy_loss)
+                    stats["value_loss"] += float(value_loss)
+                    stats["entropy"] += float(entropy.mean())
+                    stats["approx_kl"] += float((old_log_prob[mb] - log_prob).mean())
+                    stats["clip_fraction"] += float(
+                        ((ratio - 1.0).abs() > cfg.clip_range).float().mean()
+                    )
+                    stats["grad_norm_actor"] += float(actor_grad)
+                n_minibatches += 1
+
+        for k in stats:
+            stats[k] /= max(n_minibatches, 1)
+        self.state.updates += 1
+        self.state.global_step += n
+        return stats
+
+    # ------------------------------------------------------------------
+    # checkpointing
+    # ------------------------------------------------------------------
+
+    def save(self, path: str | Path, *, extra: Optional[dict] = None) -> Path:
+        """Atomically write a resumable checkpoint.
+
+        Written to a temporary file and then moved, because Colab disconnects
+        mid-write are exactly the situation this exists to survive -- a
+        half-flushed checkpoint would lose the whole run.
+        """
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "format_version": 1,
+            "config": asdict(self.cfg),
+            "state": asdict(self.state),
+            "actor": self.actor.state_dict(),
+            "critic": self.critic.state_dict(),
+            "actor_opt": self.actor_opt.state_dict(),
+            "critic_opt": self.critic_opt.state_dict(),
+            "torch_rng": torch.get_rng_state(),
+            "numpy_rng": np.random.get_state(),
+            "extra": extra or {},
+            "saved_at": time.time(),
+        }
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        torch.save(payload, tmp)
+        tmp.replace(path)
+        return path
+
+    def load(self, path: str | Path, *, restore_rng: bool = True) -> dict:
+        """Restore weights, optimizer state, counters and RNG."""
+        payload = torch.load(Path(path), map_location=self.device, weights_only=False)
+        self.actor.load_state_dict(payload["actor"])
+        self.critic.load_state_dict(payload["critic"])
+        self.actor_opt.load_state_dict(payload["actor_opt"])
+        self.critic_opt.load_state_dict(payload["critic_opt"])
+        self.state = TrainState(**payload["state"])
+        if restore_rng:
+            torch.set_rng_state(payload["torch_rng"].cpu().to(torch.uint8))
+            np.random.set_state(payload["numpy_rng"])
+        return payload.get("extra", {})
+
+    @classmethod
+    def from_checkpoint(cls, path: str | Path, **overrides) -> "MAPPO":
+        payload = torch.load(Path(path), map_location="cpu", weights_only=False)
+        cfg = MAPPOConfig(**{**payload["config"], **overrides})
+        agent = cls(cfg)
+        agent.load(path)
+        return agent
+
+    @staticmethod
+    def latest_checkpoint(directory: str | Path, pattern: str = "ckpt_*.pt") -> Optional[Path]:
+        """Newest checkpoint in ``directory``, or None.
+
+        Sorted by the step number embedded in the filename rather than mtime,
+        because Google Drive does not preserve mtime ordering reliably.
+        """
+        files = sorted(
+            Path(directory).glob(pattern),
+            key=lambda p: int("".join(c for c in p.stem if c.isdigit()) or 0),
+        )
+        return files[-1] if files else None
+
+    def write_metrics(self, path: str | Path, stats: dict) -> None:
+        """Append one JSON line of metrics. Survives crashes; trivially plottable."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        row = {"step": self.state.global_step, "update": self.state.updates, **stats}
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
