@@ -12,9 +12,9 @@
 #
 # A named run keeps its own checkpoints, log and pidfile, so a new attempt never
 # overwrites the history of the one before it:
-#   RUN=v7 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.03" \
+#   RUN=v8 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.015" \
 #     bash wsl_train_bg.sh start 2000000
-#   RUN=v7 bash wsl_train_bg.sh status
+#   RUN=v8 bash wsl_train_bg.sh status
 # Without RUN the original paths (checkpoints/, train_full.log) are used.
 set -u
 

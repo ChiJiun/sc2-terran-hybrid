@@ -55,15 +55,20 @@ class MAPPOConfig:
     you also normalise returns.
     """
 
-    entropy_coef: float = 0.03
-    """Weight of the entropy bonus in the actor loss.
+    entropy_coef: float = 0.015
+    """Weight of the entropy bonus in the actor loss. Bracketed from both sides:
 
-    Raised from the textbook 0.01 after the first full run: on promotion to a
-    stage the policy could not yet win, entropy fell from 1.0 to 0.17 within 40k
-    steps and the run spent its remaining 2M steps at a 0% win rate. 0.01 was not
-    enough to keep the policy exploring once every action it tried was punished.
-    Note that a checkpoint stores the value it was trained with; pass
-    ``--entropy-coef`` to ``train_micro`` to override it on resume.
+    * 0.01 (first full run): on promotion to a stage the policy could not yet
+      win, entropy fell from 1.0 to 0.17 within 40k steps and the run spent its
+      remaining 2M steps at a 0% win rate. Not enough to keep exploring once
+      every action tried was punished.
+    * 0.03 (run v7): the opposite failure. Resumed from a 64%-win checkpoint
+      into a slightly harder stage, entropy climbed to 1.9 (max for 13 actions
+      is 2.56) and the win rate slid from 50% to about 10% -- the bonus was
+      strong enough to dissolve a skill the policy already had.
+
+    A checkpoint stores the value it was trained with; pass ``--entropy-coef``
+    to ``train_micro`` to override it on resume.
     """
 
     value_coef: float = 0.5

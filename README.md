@@ -74,7 +74,7 @@ Dealing damage outweighs avoiding it, so the agent trades instead of turtling. A
 
 Promotion requires a 70% win rate over 50 episodes *and* a 100-episode floor per stage, so a lucky streak cannot skip a skill the later stages assume.
 
-The entropy coefficient is 0.03 rather than the textbook 0.01. The first full run showed why: on promotion to a stage the policy could not yet win, entropy fell from 1.0 to 0.17 within 40k steps and never recovered. A checkpoint stores the coefficient it was trained with, and `--entropy-coef` on a resumed run overrides it (it used to be silently ignored).
+The entropy coefficient is 0.015, bracketed from both sides by two failed runs (see *Status*): at 0.01 the policy collapsed to one losing behaviour on a stage it could not yet win; at 0.03 the bonus dissolved a skill it already had. A checkpoint stores the coefficient it was trained with, and `--entropy-coef` on a resumed run overrides it (it used to be silently ignored).
 
 ## Status
 
@@ -89,11 +89,19 @@ The entropy coefficient is 0.03 rather than the textbook 0.01. The first full ru
 
 Three things came out of it. The parity-to-40%-deficit jump was too big and got an intermediate stage. The entropy coefficient was too low to survive a stage of pure losses and was raised. And because `train_micro` exports `models/policy.onnx` on every save, the shipped model was the *final*, collapsed policy rather than the best one; `scripts/export_checkpoint.py` now exports a chosen checkpoint after checking PyTorch/ONNX parity, and the model in the repo is the even_fight-clearing checkpoint `ckpt_001085550.pt`.
 
-The second run branches off that checkpoint into the new stage 4:
+### Run v7 (2026-10-18, branched off `ckpt_001085550.pt`, entropy 0.03, 1.83M steps, stopped)
+
+| Stage | Steps | Outcome |
+|---|---|---|
+| slight_disadvantage | 1.09M – 2.92M | **never cleared**; win rate 50% on arrival, 2–20% thereafter; entropy rose to 2.0–2.3 (uniform over 13 actions is 2.56) |
+
+The mirror image of the first run. Tripling the entropy coefficient did stop the collapse, but it was strong enough to pull a 64%-win policy towards random play on a stage only one Marine harder than the one it had just cleared. Stopped after 1.83M steps with no upward trend.
+
+### Run v8 (2026-10-18, same branch point, entropy 0.015, in progress)
 
 ```bash
-RUN=v7 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.03"   bash scripts/wsl_train_bg.sh start 2000000
-RUN=v7 bash scripts/wsl_train_bg.sh status
+RUN=v8 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.015" bash scripts/wsl_train_bg.sh start 2000000
+RUN=v8 bash scripts/wsl_train_bg.sh status
 ```
 
 ### Offline test suite
