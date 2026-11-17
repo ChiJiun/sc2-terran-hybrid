@@ -26,3 +26,9 @@ C:UsersUSER/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local play on Windows: virtualenv, map files (Blizzard's, not ours to
+# redistribute) and saved replays
+.venv-win/
+maps/
+replays/

@@ -22,6 +22,80 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_MAPS = PROJECT_ROOT / "maps"
+"""Map files kept next to the code, so a local game needs nothing copied into the
+StarCraft II install directory. Not part of the ladder zip: the ladder supplies
+its own maps."""
+
+
+def find_project_map(name: str, maps_dir: Path = PROJECT_MAPS) -> Path | None:
+    """``maps_dir/**/<name>.SC2Map``, matched case-insensitively, or None.
+
+    Case-insensitive because the same map pack is ``AutomatonLE.SC2Map`` on one
+    machine and lower-cased on another, and a typo-level mismatch should not be
+    the reason a first local game fails.
+    """
+    if not maps_dir.is_dir():
+        return None
+    wanted = name.lower()
+    for path in sorted(maps_dir.rglob("*")):
+        if path.is_file() and path.suffix.lower() == ".sc2map" and path.stem.lower() == wanted:
+            return path
+    return None
+
+
+def windows_sc2_install() -> str | None:
+    """The retail client's install directory from the Windows registry, or None.
+
+    python-sc2 looks in ``Documents/StarCraft II/ExecuteInfo.txt`` and then falls
+    back to ``C:/Program Files (x86)``. Neither works when the Documents folder is
+    redirected (OneDrive) and the game lives on another drive, which is exactly
+    the setup this was first run on -- the library then exits before a game can
+    start. The uninstall key is written by the Battle.net installer regardless.
+    """
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    key_path = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\StarCraft II"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
+            location, _ = winreg.QueryValueEx(key, "InstallLocation")
+    except OSError:
+        return None
+    return location if location and (Path(location) / "Versions").is_dir() else None
+
+
+def ensure_sc2_path() -> None:
+    """Point python-sc2 at the game before it resolves its paths.
+
+    An explicit ``SC2PATH`` always wins. Must run before the first access to
+    ``sc2.paths.Paths``, which resolves lazily and exits the process on failure.
+    """
+    if os.environ.get("SC2PATH"):
+        return
+    found = windows_sc2_install()
+    if found:
+        os.environ["SC2PATH"] = found
+
+
+def _resolve_map(name: str):
+    """A project-local map if there is one, else the game's own Maps folder."""
+    from sc2 import maps
+
+    local = find_project_map(name)
+    if local is not None:
+        return maps.Map(local)
+    try:
+        return maps.get(name)
+    except (KeyError, FileNotFoundError) as exc:
+        raise SystemExit(
+            f"Map '{name}' not found in {PROJECT_MAPS} or in the game's Maps folder. "
+            f"Put {name}.SC2Map under {PROJECT_MAPS} and try again."
+        ) from exc
+
+
 def _run_ladder() -> None:
     """Play a ladder match, using the connection details the ladder supplies."""
     from sc2.data import Race
@@ -49,12 +123,18 @@ def _run_local(
     human to look at -- use ``--replay`` with those and watch the result in the
     retail client afterwards.
     """
-    from sc2 import maps
+    ensure_sc2_path()
+
     from sc2.data import AIBuild, Difficulty, Race
     from sc2.main import run_game
     from sc2.player import Bot, Computer, Human
 
     from bot.hybrid_bot import TerranHybridBot
+
+    if replay:
+        # The client writes the replay itself and does not create directories.
+        replay = str(Path(replay).resolve())
+        Path(replay).parent.mkdir(parents=True, exist_ok=True)
 
     bot = Bot(Race.Terran, TerranHybridBot())
     if versus_human:
@@ -68,7 +148,7 @@ def _run_local(
         ]
 
     result = run_game(
-        maps.get(map_name),
+        _resolve_map(map_name),
         players,
         realtime=realtime,
         save_replay_as=replay,
