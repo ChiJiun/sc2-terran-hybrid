@@ -35,8 +35,13 @@ def report(label: str, wins: int, losses: int, seconds: float = 600.0) -> EvalRe
 # --------------------------------------------------------------------------
 
 
-def test_no_games_gives_a_degenerate_interval():
-    assert wilson_interval(0, 0) == (0.0, 0.0)
+def test_no_games_gives_the_uninformative_interval():
+    """Zero games say nothing, so the interval is all of [0, 1].
+
+    It used to be (0, 0), which let ``compare`` call the other arm better on no
+    evidence (see ``test_an_arm_with_no_valid_games_is_never_beaten``).
+    """
+    assert wilson_interval(0, 0) == (0.0, 1.0)
 
 
 def test_interval_brackets_the_point_estimate():
@@ -96,7 +101,7 @@ def test_empty_report_does_not_divide_by_zero():
     r = EvalReport(label="nothing")
     assert r.win_rate == 0.0
     assert r.median_game_seconds == 0.0
-    assert r.confidence_interval == (0.0, 0.0)
+    assert r.confidence_interval == (0.0, 1.0)
 
 
 def test_median_duration_is_reported():
@@ -181,3 +186,126 @@ def test_written_report_round_trips_as_json(tmp_path):
 def test_write_report_creates_missing_directories(tmp_path):
     path = write_report(tmp_path / "deep" / "nested" / "eval.json", [report("rl", 1, 0)])
     assert path.exists()
+
+
+# --------------------------------------------------------------------------
+# errored games, ties and unequal arms
+# --------------------------------------------------------------------------
+
+
+def errored(label: str, n: int) -> list:
+    return [MatchResult("Zerg/Hard", label, False, 0.0, error="engine crashed") for _ in range(n)]
+
+
+def test_errored_games_do_not_widen_or_shift_the_interval():
+    """The interval must be computed from valid games only."""
+    clean = report("rl", wins=6, losses=4)
+    noisy = report("rl", wins=6, losses=4)
+    noisy.results += errored("rl", 5)
+    assert noisy.confidence_interval == clean.confidence_interval
+    assert noisy.win_rate == clean.win_rate
+
+
+def test_errored_games_are_not_counted_as_losses_in_wins_either():
+    """``won`` is False on an errored record; it must not leak into anything."""
+    r = EvalReport(label="rl")
+    r.results.append(MatchResult("Zerg/Hard", "rl", True, 0.0, error="crashed after winning?"))
+    assert r.wins == 0 and r.played == 0 and r.errors == 1
+
+
+def test_an_arm_with_no_valid_games_is_never_beaten():
+    """All games errored is no evidence; it used to read as a 0% arm."""
+    good = report("scripted", wins=5, losses=5)
+    broken = EvalReport(label="rl", results=errored("rl", 10))
+    verdict = compare(broken, good)
+    assert verdict["separated"] is False
+    assert "no valid games" in verdict["verdict"]
+    assert any("10 errored" in w for w in verdict["warnings"])
+
+
+def test_compare_handles_unequal_sample_sizes():
+    """Each arm's interval reflects its own sample; nothing is padded or cut."""
+    big = report("scripted", wins=50, losses=150)  # 25% of 200
+    small = report("rl", wins=9, losses=1)  # 90% of 10
+    verdict = compare(small, big)
+    assert verdict["a_played"] == 10 and verdict["b_played"] == 200
+    assert verdict["separated"] is True
+    assert verdict["verdict"] == "rl is better"
+    # The same 90% on 5 games is not enough.
+    tiny = report("rl", wins=4, losses=1)
+    assert compare(tiny, report("scripted", wins=2, losses=3))["separated"] is False
+
+
+def test_compare_flags_errors_but_ignores_them_in_the_verdict():
+    a = report("rl", wins=10, losses=10)
+    a.results += errored("rl", 4)
+    b = report("scripted", wins=10, losses=10)
+    verdict = compare(a, b)
+    assert verdict["a_errors"] == 4 and verdict["b_errors"] == 0
+    assert verdict["a_win_rate"] == pytest.approx(0.5)
+    assert verdict["warnings"] and "rl" in verdict["warnings"][0]
+
+
+def test_ties_count_as_played_non_wins():
+    r = report("rl", wins=3, losses=1)
+    r.results.append(MatchResult("Zerg/Hard", "rl", False, 1800.0, result="Tie"))
+    assert r.played == 5 and r.ties == 1 and r.wins == 3
+    assert "1 tied" in r.summary()
+
+
+def test_difference_interval_brackets_the_delta_and_handles_extremes():
+    from evaluation.arena import difference_interval
+
+    lo, hi = difference_interval(15, 20, 8, 20)
+    assert lo < 0.35 < hi
+    lo, hi = difference_interval(20, 20, 0, 20)
+    assert 0.0 < lo <= hi <= 1.0
+    assert difference_interval(0, 0, 3, 5) == (-1.0, 1.0)
+
+
+def test_match_result_round_trips_from_a_dict_with_extra_keys():
+    d = {"opponent": "Zerg/Hard", "micro_mode": "rl", "won": True, "result": "Victory",
+         "unknown_future_field": 1}
+    r = MatchResult.from_dict(d)
+    assert r.won and r.result == "Victory"
+
+
+# --------------------------------------------------------------------------
+# outcome classification (what play_match decides after a game)
+# --------------------------------------------------------------------------
+
+
+def classify(**overrides):
+    from evaluation.arena import classify_outcome
+
+    kw = dict(requested_mode="rl", outcome="Victory", bot_exception=None,
+              bot_started=True, final_mode="rl", policy_loaded=True)
+    kw.update(overrides)
+    return classify_outcome(**kw)
+
+
+def test_classify_a_clean_win_loss_and_tie():
+    assert classify() == (True, None)
+    assert classify(outcome="Defeat") == (False, None)
+    assert classify(outcome="Tie") == (False, None)
+
+
+def test_classify_an_exception_in_on_start_is_an_error_not_a_defeat():
+    """burnysc2 reports an on_start crash as Result.Defeat."""
+    won, error = classify(outcome="Defeat", bot_exception="on_start raised KeyError()",
+                          bot_started=False)
+    assert won is False and "on_start" in error
+
+
+def test_classify_rl_fallbacks_are_errors():
+    """An 'rl' game that was really played by scripted micro is not an rl sample."""
+    assert "did not load" in classify(policy_loaded=False, final_mode="scripted")[1]
+    assert "switched to scripted" in classify(final_mode="scripted")[1]
+    # Scripted arms are unaffected by policy state.
+    assert classify(requested_mode="scripted", policy_loaded=False,
+                    final_mode="scripted") == (True, None)
+
+
+def test_classify_missing_result_is_an_error():
+    assert classify(outcome=None)[1] is not None
+    assert classify(outcome="Undecided")[1] is not None
