@@ -91,3 +91,48 @@ def test_nothing_is_set_when_the_game_cannot_be_found(monkeypatch):
 def test_registry_lookup_is_a_no_op_off_windows():
     """The ladder runs on Linux; this path must never import winreg there."""
     assert run.windows_sc2_install() is None
+
+
+# --------------------------------------------------------------------------
+# replay size
+# --------------------------------------------------------------------------
+
+
+class _FakeSession:
+    def __init__(self):
+        self.calls = []
+
+    def ws_connect(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return "connection"
+
+
+def test_local_play_lifts_the_websocket_message_limit(monkeypatch):
+    """A 40-minute game produced a 4.5 MB replay that the 4 MiB default refused."""
+    import aiohttp
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _FakeSession)
+    run.lift_ws_message_limit()
+    session = aiohttp.ClientSession()
+    assert session.ws_connect("ws://x", timeout=120) == "connection"
+    assert session.calls == [("ws://x", {"timeout": 120, "max_msg_size": 0})]
+
+
+def test_an_explicit_message_limit_is_kept(monkeypatch):
+    import aiohttp
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _FakeSession)
+    run.lift_ws_message_limit()
+    session = aiohttp.ClientSession()
+    session.ws_connect("ws://x", max_msg_size=123)
+    assert session.calls[0][1]["max_msg_size"] == 123
+
+
+def test_lifting_the_limit_twice_wraps_only_once(monkeypatch):
+    import aiohttp
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _FakeSession)
+    run.lift_ws_message_limit()
+    wrapped = aiohttp.ClientSession.ws_connect
+    run.lift_ws_message_limit()
+    assert aiohttp.ClientSession.ws_connect is wrapped

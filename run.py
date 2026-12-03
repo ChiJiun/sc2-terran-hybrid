@@ -107,6 +107,28 @@ def _run_ladder() -> None:
     run_ladder_game(Bot(Race.Terran, TerranHybridBot()))
 
 
+def lift_ws_message_limit() -> None:
+    """Let the client hand back replays larger than aiohttp's 4 MiB default.
+
+    python-sc2 opens its websocket with aiohttp's default ``max_msg_size`` and
+    offers no way to change it. A long game with many orders produces a replay
+    above that size; the save then fails after the game has already been played
+    and the replay is lost. Local play only -- the ladder saves replays itself.
+    """
+    import aiohttp
+
+    original = aiohttp.ClientSession.ws_connect
+    if getattr(original, "_no_msg_limit", False):
+        return
+
+    def ws_connect(self, url, **kwargs):
+        kwargs.setdefault("max_msg_size", 0)  # 0 disables the limit
+        return original(self, url, **kwargs)
+
+    ws_connect._no_msg_limit = True
+    aiohttp.ClientSession.ws_connect = ws_connect
+
+
 def _run_local(
     map_name: str,
     difficulty: str,
@@ -124,6 +146,7 @@ def _run_local(
     retail client afterwards.
     """
     ensure_sc2_path()
+    lift_ws_message_limit()
 
     from sc2.data import AIBuild, Difficulty, Race
     from sc2.main import run_game
