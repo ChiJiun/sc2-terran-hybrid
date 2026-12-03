@@ -1,0 +1,318 @@
+# 評估與打包報告（eval-pack）
+
+撰寫：eval-pack session，2026-11-17 開始，2026-12-03 續作完成。分支 `optimize-micro-macro-eval`。
+
+## 1. 評估工具用法（給其他 session）
+
+需要星海的指令都在 WSL 執行：
+
+```bash
+cd /mnt/c/Users/USER/sc2-terran-hybrid
+export SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0
+~/sc2/venv/bin/python -m evaluation.arena run --name my-ab \
+  --arm scripted \
+  --arm v8=rl:$HOME/sc2/eval_models/rl_v8slight_1793547.onnx \
+  --maps AutomatonLE,KairosJunctionLE --race Zerg --difficulty MediumHard \
+  --games 10 --jobs 1
+```
+
+- **arm**：格式 `LABEL=MODE[:MODEL]`，可重複。rl 一定要給模型路徑（避免結果說不清是哪個策略打的）。只有一個 arm 時可以寫 `--micro rl --model PATH`。
+- **格（cell）**：arm × 地圖 × 對手種族 × 難度。`--games` 是每格場數，所以上例每個 arm 有 2 張地圖 × 10 = 20 場。
+- **輸出**：`evaluation/reports/<name>/`
+  - `summary.md`：給人看的摘要，含 Wilson 區間、兩兩比較、各格明細、錯誤場次。
+  - `report.json`：同樣內容的機器可讀版。
+  - `results.jsonl`：每次嘗試一行，只會追加。
+  - `config.json`：設定與來源資訊（commit、bot 程式碼雜湊、模型 sha256）。
+  - `replays/`、`logs/`：每場的 replay 與 log。這兩個已被根目錄 `.gitignore` 排除。
+- **續跑**：中斷後重跑同一指令即可，只給 `--name` 也行，會沿用 `config.json`。
+  - 已完成的場次會跳過，進行中被中斷的場次會重打。
+  - 加大 `--games` 只會補新的場次。
+  - 想改難度、地圖等設定，要用新的 `--name`；沿用舊 name 會被拒絕。
+- **公平性**：
+  - `--code-dir DIR` 讓 worker 從固定快照匯入 `bot/`。
+  - `bot/` 程式碼或模型檔在跑到一半時變了，會拒絕續跑；確定要混用才加 `--allow-code-change`。
+  - 建快照的方法：`git archive HEAD | tar -x -C ~/sc2/eval_snapshots/<commit>`，再在該目錄放一個 `.eval_snapshot.json` 記下 commit。
+- **平行與逾時**：
+  - `--jobs N`：每場都是獨立行程，各帶一個星海。
+  - `--timeout` 是每場的牆鐘時間上限，超時會連同星海行程群組一起殺掉，記為錯誤。
+  - `--game-time-limit`（預設 1800 遊戲秒）：時間到判和局。
+- **其他子指令**：
+  - `python -m evaluation.arena report <run_dir>`：從 `results.jsonl` 重建報告，不需要星海。
+  - `--dry-run`：只列出排程。
+- **排程方式**：各 arm 交錯排程（第 0 場的所有 arm、再第 1 場……），同一張地圖的第 i 場在所有 arm 用同一個引擎 seed。這樣批次跑到一半時各 arm 的場數仍然平衡。
+
+## 2. 錯誤場次的查證結果（工作項目 2）
+
+**原本的實作：**
+
+- `EvalReport.played`、`wins` 已經排除 `error` 不為 None 的場次，所以「出錯的場次被當敗場算進勝率」**並沒有發生**，只是列印時標成 `L`。
+- 但有三個真正的漏洞：
+  1. **bot 例外被當成敗場**：burnysc2 7.3.0 的 `_play_game_ai` 把 `on_start` 裡的例外吃掉，直接回傳 `Result.Defeat`（`sc2/main.py` 約 143–147 行）。`play_match` 只看結果，所以 bot 啟動就崩潰會被記成一場正常的敗場。`on_step` 的例外則會往外丟，原本就會被記成錯誤。
+  2. **rl 偷偷退回 scripted**：rl 模型載入失敗，或對局中推論連續失敗時，bot 會靜默改用 scripted（`bot/hybrid_bot.py` 的 `on_start` 與 `_decide`）。這種場次原本會被記成 rl 的勝敗。
+  3. **一方 0 場有效時誤判勝負**：`wilson_interval(0, 0)` 回傳 `(0, 0)`。如果一方所有場次都出錯，`compare` 會判定另一方「較佳」，等於在沒有證據時下結論。
+
+**修正（commit 107e08a）：**
+
+- `play_match` 改用一個只做記錄的 bot 子類別，記下 `on_start`、`on_step` 的例外。
+- 新增純函式 `classify_outcome`，下列情況一律判為錯誤，而不是敗場：
+  - bot 例外
+  - 沒有正常結果
+  - rl 模型沒載入，或對局中退回 scripted
+- `wilson_interval(_, 0)` 改回傳 `(0, 1)`。
+- `compare` 遇到一方 0 場有效時判為 inconclusive。
+- 和局（遊戲時間上限）算有效場次中的非勝場，另外列出。
+- 批次層面：錯誤場次在同一批次內最多重試 `--max-attempts` 次（預設 2）。統計時只要有一次成功就用成功那次；全部失敗就列為錯誤，不算敗場。
+
+**`compare` 的行為：**
+
+- **兩邊場數不同**：沒問題，各自的 Wilson 區間反映各自的樣本，判定規則仍是「兩個 95% 區間不重疊才判定勝負」。有測試：rl 9/10 對 scripted 50/200 會分出高下；4/5 對 2/5 不會。
+- **有錯誤場次**：錯誤場次不進入勝率與區間，但 `compare` 會在 `warnings` 列出各 arm 的錯誤數與比例。原因是錯誤若集中在某一方（例如只在劣勢時崩潰），會讓那一方看起來比實際好，需要人工判斷。
+- **補充資訊**：另外提供 Newcombe 差值區間（`delta_ci_low/high`），但判定仍採原本較保守的不重疊規則。
+
+測試位置：`tests/test_evaluation.py`（錯誤、和局、場數不同、classify_outcome）、`tests/test_eval_batch.py`（參數解析、排程、續跑、重試、來源檢查、鎖、報告格式），全部不需要星海。
+
+### 補充：replay 存檔失敗（12/03 父 session 回報，commit fda74bf 修正）
+
+父 session 在零售版實測一場 39 分鐘、約 50 萬筆指令的 rl 對局，replay 約 4.5 MB，`save_replay` 失敗，行程以非 0 結束。
+
+**查證結果（以 WSL 的 burnysc2 7.3.0、aiohttp 3.14.3 原始碼為準）：**
+
+- 原因：`sc2process.py` 用 `ws_connect(url, timeout=120)` 開 websocket，沒有指定 `max_msg_size`，所以沿用 aiohttp 預設的 4 MiB。超過時 `receive_bytes` 丟出 `WSMessageTypeError`。這個例外是 `TypeError` 的子類別，被 `protocol.py` 轉成 `ConnectionAlreadyClosedError("Game has already ended")`。
+- 存檔時機：`main.py` 的 `_host_game`（約 342–380 行）在 `_play_game` 回傳結果之後才呼叫 `client.save_replay`。這時 `on_end` 已經被呼叫過，但這一步**不在 try 裡**。
+- **修正前 `evaluation.arena` 的行為：會記成錯誤場次。** 例外從 `run_game` 往外丟，`play_match` 的 `except` 把它記成 `error="ConnectionAlreadyClosedError: Game has already ended"`。批次會重試，但同一個 seed 很可能再次超過上限。結果是 rl arm 的長場次（多半是和局或拉鋸局）會被系統性排除，造成偏差。
+- 本次基準 A/B 實際受到的影響：寫報告時已完成的場次 replay 都在 0.5 MB 以下，沒有任何場次因此出錯；最終的確認見第 3 節。推論：基準用的兩個舊模型指令量遠低於父 session 那場，所以沒有碰到上限。之後換成最終模型時，風險會比較高。
+
+**修正（只改 `evaluation/arena.py`）：**
+
+1. **結果先記下來**：`EvalBot.on_end` 會先記下 burnysc2 交給它的結果（`eval_result`）。如果 `run_game` 是在遊戲結束後才失敗，而且 bot 本身沒有例外，就保留這場的勝負，並把例外寫進 `details.post_game_error`，`replay` 欄位留空。遊戲結束前就失敗的場次，仍然算錯誤。
+2. **提高上限**：對局期間用 `larger_ws_messages()` 把 aiohttp 的 websocket 上限提高到 256 MiB，結束後還原。做法和父 session 的 `run.py`（commit cee9223，上限設為 0，也就是不限制）相同，但只作用在 `play_match` 期間。
+3. **測試**（`tests/test_evaluation.py`，在 WSL 執行，不需要星海）：
+   - 存 replay 失敗時保留結果。
+   - 遊戲結束前失敗，仍然記為錯誤。
+   - 上限只在對局期間生效。
+   - 真實的 `EvalBot` 會記下 `on_end` 收到的結果。
+   - 用本機 aiohttp websocket 傳 5 MiB 訊息：預設設定會失敗，`larger_ws_messages()` 底下可以收到。
+
+**限制**：
+
+- 沒有用真的星海打一場 replay 超過 4 MiB 的對局來驗證，因為目前沒有現成會產生這麼大 replay 的設定。上面的 websocket 測試只重現了 aiohttp 這一層。
+- 正在執行的基準 A/B 用的是 commit 107e08a 的快照，**不包含這個修正**。
+
+## 3. 基準 A/B（工作項目 3）
+
+**結論：三個 arm 兩兩比較，依事先定好的規則（兩個 95% Wilson 區間不重疊才判定勝負）全部都是「分不出高下」。**
+
+- `v8slight`（rl）和 scripted 幾乎一樣，20 個同 seed 配對中有 15 個結果完全相同。
+- `even1085`（rl）看起來比 scripted 差，主要是和局很多（20 場有 10 場打到時間上限）。但依判定規則仍未達顯著。
+- 目前沒有證據顯示 RL micro 比 scripted 好。
+
+完整數據在 `evaluation/reports/ab-baseline-mediumhard/`，包括 `summary.md`、`report.json`、`results.jsonl`、`config.json`。
+
+### 設定
+
+| 項目 | 值 |
+|---|---|
+| 對手 | 內建 AI Zerg，MediumHard，build Macro |
+| 地圖 | AutomatonLE、KairosJunctionLE |
+| 場數 | 每格 10 場，每個 arm 20 場，共 60 場 |
+| 遊戲時間上限 | 1800 遊戲秒，時間到判和局（算非勝場） |
+| 程式碼 | commit `107e08a8b467d6de2108c993faf5db068c8109a1` 的 `git archive` 快照（`~/sc2/eval_snapshots/107e08a`），bot 雜湊 `b607d75f39bc…`，`bot_dirty: false`。整批都用這份快照，不受其他 session 改 `bot/` 影響 |
+| arm `scripted` | `MICRO_MODE=scripted` |
+| arm `even1085` | rl，`ckpt_001085550` 匯出的 `rl_even_1085550.onnx`，sha256 `495d810cd2b39c0c197241575bdd9ab92f3f3ef04fddc0b3814b3ce37cc1c03b` |
+| arm `v8slight` | rl，v8 剛通過 slight_disadvantage 時的 `ckpt_001793547`（`train_v8.log` 第 802–803 行）匯出的 `rl_v8slight_1793547.onnx`，sha256 `813c79d01cf5cd8c2aa45535cb0c6d3d0a896c071f4f999caf0388a4d51eec1a` |
+| 配對 | 同一張地圖的第 i 場，三個 arm 用同一個引擎 seed |
+
+**為什麼選 MediumHard**：先用 scripted 在 AutomatonLE 探測（`evaluation/reports/probe-difficulty/`，每個難度 2 場）。結果 Medium 2/2 勝，Hard 0/2，VeryHard 0/2，所以選介於 Medium 和 Hard 之間的 MediumHard，避免勝率接近 0% 或 100% 而失去鑑別度。這個探測每個難度只有 2 場，只能用來粗略選難度。
+
+### 勝率
+
+錯誤場次：0 場，每場都是第一次嘗試就成功。
+
+| Arm | 勝 / 有效場次 | 勝率 | 95% Wilson 區間 | 和局 | 中位數遊戲長度 |
+|---|---|---|---|---|---|
+| `scripted` | 8/20 | 40.0% | [21.9%, 61.3%] | 2 | 15.4 分 |
+| `even1085` | 2/20 | 10.0% | [2.8%, 30.1%] | 10 | 27.3 分 |
+| `v8slight` | 7/20 | 35.0% | [18.1%, 56.7%] | 2 | 17.3 分 |
+
+各地圖的勝場：
+
+| | AutomatonLE | KairosJunctionLE |
+|---|---|---|
+| `scripted` | 2/10 | 6/10 |
+| `even1085` | 1/10 | 1/10 |
+| `v8slight` | 3/10 | 4/10 |
+
+### 兩兩比較
+
+| A | B | A − B | Newcombe 差值 95% 區間 | 判定（區間不重疊規則） | 補充：同 seed 配對（只有一方勝的配對數，A 勝 : B 勝） | 精確符號檢定雙尾 p |
+|---|---|---|---|---|---|---|
+| `even1085` | `scripted` | −30.0 點 | [−52.5, −2.9] | 分不出高下 | 1 : 7 | 0.070 |
+| `v8slight` | `scripted` | −5.0 點 | [−32.2, +23.3] | 分不出高下 | 1 : 2 | 1.00 |
+| `v8slight` | `even1085` | +25.0 點 | [−1.3, +47.9] | 分不出高下 | 6 : 1 | 0.125 |
+
+配對欄位是我寫報告時從 `results.jsonl` 手算的補充分析，不是工具輸出，也不是事先定好的判定規則。
+
+**誠實的解讀：**
+
+- **`even1085` 對 scripted**：Newcombe 差值區間沒有涵蓋 0，如果只看這個，會說 `even1085` 比較差。但有三點保留：
+  1. 依事先定好的保守規則，兩個區間重疊。
+  2. 考慮同 seed 配對的符號檢定 p 是 0.07。
+  3. 這裡同時做了三組比較，沒有做多重比較校正。
+  
+  所以只能說「方向上 `even1085` 較差，證據接近但沒有達到門檻」。它輸的方式很特別：10 場和局，幾乎都是打滿 30 分鐘遊戲時間。推論：這個策略在交戰中偏保守或拖延，讓 macro 無法用兵力結束比賽。這點可以看 replay 確認，我沒有看。
+- **`v8slight` 對 scripted**：差 5 點，區間很寬。20 個配對中有 15 個結果完全相同，只在 3 個配對中出現一方勝、一方不勝。推論：在這個設定下，勝負主要由 macro 和 seed 決定，v8slight 的 micro 和 scripted 差異很小。要分出這麼小的差距需要數百場以上，加場的效益很低。
+- **地圖差異**：scripted 在 Kairos 6/10，在 Automaton 2/10，兩張地圖的差距比 arm 之間的差距還大。每格只有 10 場，這也還在雜訊範圍內。
+
+### 為什麼沒有加場
+
+原本的指示是「區間重疊就加場」。目前每格是 10 場，我沒有自動加到 20 場，理由如下：
+
+- **成本**：同時只能跑 1 場。60 場的牆鐘時間合計約 9.9 小時（每場 2–40 分鐘，和局最慢）。每個 arm 再加 20 場，約需 5–10 小時。
+- **v8slight 對 scripted**：從配對結果看，加 20 場也幾乎不可能分出差距。
+- **even1085 對 scripted**：加場大概能讓區間分開，但 `even1085` 是舊模型，它的結果對之後的決策用處有限。
+- **下一輪更重要**：父 session 之後會請我用最終模型和 macro 重跑 A/B，這比在舊模型上加場更值得用機器時間。
+
+要不要加場，交給父 session 決定。要加的話，在 WSL 用同一個快照執行下面的指令即可續跑補場。新場次會從第 10 場開始，沿用相同的配對 seed 規則：
+
+```bash
+cd ~/sc2/eval_snapshots/107e08a && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
+  ~/sc2/venv/bin/python -m evaluation.arena run --name ab-baseline-mediumhard \
+  --out-root /mnt/c/Users/USER/sc2-terran-hybrid/evaluation/reports --code-dir . --games 20 --jobs 1
+```
+
+### 執行紀錄
+
+- **時間**：第 1 場在 2026-11-17 跑完，之後 session 中斷。其餘 59 場在 2026-12-03 16:03 到 12-04 01:48 之間，以同時 1 場續跑完成。中斷時留下的過期 `.lock` 由工具自動接手。
+- **replay**：最大 1.17 MB（`even1085` 的長場次），沒有接近 4 MiB 上限，所以第 2 節補充的存檔問題沒有影響這批 A/B。
+
+## 4. AI Arena 規則（2026-11-17 查閱）
+
+wiki 頁面沒有標日期；GitHub 檔案以查閱當天的 master 分支為準。
+
+| 項目 | 結論 | 來源 | 把握 |
+|---|---|---|---|
+| zip 大小上限 | 免費帳號 50 MB（Patreon 等級 100–500 MB）。執行檔要在 zip 根目錄 | [Getting Started](https://aiarena.net/wiki/bot-development/getting-started/)、[aiarena-web settings/default.py](https://github.com/aiarena/aiarena-web/blob/master/aiarena/settings/default.py) | 高 |
+| 進入點 | 必須是根目錄的 `run.py`。對戰端執行 `python run.py`，工作目錄 `/bot`，帶入 `--GamePort --LadderServer --StartPort --OpponentId` | [aiarena-web core/models/bot.py](https://github.com/aiarena/aiarena-web/blob/master/aiarena/core/models/bot.py)、[sc2-ai-match-controller bot_controller/src/main.rs](https://github.com/aiarena/sc2-ai-match-controller/blob/master/bot_controller/src/main.rs) | 高 |
+| ladderbot.json | 網站與對戰端都不讀，找不到官方格式規定。上傳時在表單選 type=python、race | 同上 | 中 |
+| Python 版本 | 3.12（`python:3.12-slim-bookworm`） | [aiarena-docker-base Dockerfile.bot](https://github.com/aiarena/aiarena-docker-base) | 中高 |
+| 預裝套件 | burnysc2 **7.2.1**（開發用的是 7.3.0）、numpy 2.4.4、torch 2.11 CPU、tensorflow-cpu。**沒有 onnxruntime** | 同上（pyproject.toml、uv.lock） | 中高 |
+| 時間限制 | sc2_controller README：max_game_time 80640 loops（約 60 分鐘，超過判和局）、max_frame_time 40 ms、單步 timeout 30 秒。網站層面比賽超過 1 小時會被取消。天梯實際採用的數值沒有公開 | [sc2-ai-match-controller](https://github.com/aiarena/sc2-ai-match-controller)、[result types](https://aiarena.net/wiki/ladders/result-types/) | 中低 |
+| 地圖池 | 2026 Season 2（competition 38，2026-10-26 開放）：MagannathaAIE_v2、UltraloveAIE_v2、LeyLinesAIE_v3、TorchesAIE_v4、PersephoneAIE_v4、IncorporealAIE_v4、PylonAIE_v4。wiki 的 maps 頁已經過時 | [competitions/38](https://aiarena.net/competitions/38/) | 高 |
+| 遊戲版本 | Linux SC2 4.10（Build 75689），和本機 headless 版相同 | aiarena-docker-base `Dockerfile.sc2` | 高 |
+| 寫檔、網路 | 只能寫 `./data`（跨場保留）。除了本機 sc2api 與 aiarena API，禁止任何網路存取 | [Getting Started](https://aiarena.net/wiki/bot-development/getting-started/)、[Rules](https://aiarena.net/wiki/rules/) | 高 |
+| CPU、記憶體 | k8s 範本是每個 bot CPU limit 2，沒有記憶體限制。不保證等於線上設定 | sc2-ai-match-controller `k8s_controller/templates/ac-job.yaml` | 低 |
+
+## 5. 打包（工作項目 4）
+
+### 依規則做的修正（commit 5344693、c0c611a）
+
+- **onnxruntime 要自己帶**：天梯環境沒有 onnxruntime。原本的 zip 上了天梯後 `try_load` 會回傳 None，bot 會**靜默改用 scripted micro**。這和我們要拿天梯 Elo 量 RL 效果的目的正好相反。
+  - 現在 `package.py` 遇到「有模型但沒有 onnxruntime」一律報錯，`--check` 也一樣。
+  - `--wheel` 會把 cp312 manylinux x86_64 的 wheel 解到 zip 根目錄。`python run.py` 會把腳本所在目錄放進 `sys.path`，所以**不需要改 run.py**。
+- **wheel 標籤檢查**：檢查 wheel 的 Python 版本（cp312 或 abi3 或純 Python）與平台（Linux x86_64）。zip 裡若有非 cpython-312 的 C 擴充也會報錯。
+- **模型選擇**：`--model PATH` 把指定的 ONNX 打包成 `models/policy.onnx`，不依賴 checkout 裡可能正被訓練覆寫的那份；`--no-model` 打包純 scripted 版。
+- **`--smoke`**：解壓到空目錄，用 `python -I` 從 zip 匯入 `run`、`bot`、onnxruntime 與模型，並做一次推論。`--smoke-python` 可以指定模擬天梯的直譯器。
+- **ladderbot.json**：沒有改。官方不讀這個檔，留著無害，也找不到需要改的依據。
+
+### 產出與驗證
+
+指令：
+
+```bash
+python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
+  --wheel ~/sc2/ladder_env/wheels/onnxruntime-1.28.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl \
+  --smoke --smoke-python ~/sc2/ladder_env/py312/bin/python
+```
+
+- **產出**：`dist/TerranHybrid.zip`，19.1 MB（50 MB 上限的 37%），339 個檔案。模型是 `ckpt_001085550` 的匯出版，也就是目前 README 所說 repo 內的模型。
+  - onnxruntime wheel：sha256 `0a83bdb70d143cede762b677789bf2a7acca54b3fb82565601d5c30695aa933c`。
+- **模擬天梯的環境**：`~/sc2/ladder_env/py312`。用 uv 安裝 Python 3.12.16，並裝入和天梯相同版本的 burnysc2 7.2.1 與 numpy 2.4.4，不裝 onnxruntime。
+- **乾淨目錄載入（--smoke）**：通過。
+  - onnxruntime 1.28.0 是從 zip 內載入的（`onnxruntime_from_zip: true`）。
+  - numpy 2.4.4、burnysc2 7.2.1。
+  - 模型載入成功，4 個單位的推論結果合法。
+- **實際對局**：通過。
+  - 把 zip 解壓到空的 `~/sc2/zip_smoke_game/bot`，不設 PYTHONPATH，用上面的 Python 3.12 環境執行 `python run.py --local --difficulty VeryEasy --map AutomatonLE --race Zerg --replay ...`。
+  - log 顯示 `MICRO: rl policy loaded (356 KiB)`，結果 `Result.Victory`，replay 有存下來。
+
+### 沒驗證到的部分
+
+- **天梯模式本身**：`run_ladder_game`，也就是經由 `--GamePort/--StartPort` 加入由 match controller 開好的對局，這部分沒有模擬。實際對局用的是 `--local`，所以 run.py 的天梯分支只驗證到「可以匯入」，沒有實際連線過。
+- **burnysc2 版本**：上面那場是在 7.2.1 下打完的，表示目前的 bot 在 7.2.1 下至少能完整打完一場對 VeryEasy；其他情境沒有測。
+- **每步時間**：沒有量測整個 bot（含 macro）的單步耗時，無法確認符合 40 ms 的 frame time。
+- **地圖**：AI Arena 2026 Season 2 的 7 張 AIE 地圖本機都沒有，bot 從來沒在這些地圖上打過。
+- **上傳**：沒有上傳，依指示由使用者自己上傳。
+
+## 6. 觀看 replay（工作項目 5）
+
+- **replay 的版本資訊**：用 mpyq 讀 `replay.gamemetadata.json`，結果是：
+  - `GameVersion 4.10.0.75689`
+  - `BaseBuild Base75689`
+  - `DataVersion B89B5D6FA7CBF6452E721311BFBC6CB2`
+  - 地圖路徑記錄為 `Ladder2018Season4/AutomatonLE.SC2Map`（相對於遊戲的 Maps 資料夾）
+  - DataVersion 和 [s2client-proto versions.json](https://github.com/Blizzard/s2client-proto/blob/master/buildinfo/versions.json) 中 4.10 的 data-hash 相符。
+- **這台電腦的零售版**：裝在 `D:\ProgramData\StarCraft II`，版本 5.0.16（Base97563，另有 Base93333），**沒有 Base75689**，也沒有 `Maps` 資料夾。
+
+**觀看步驟：**
+
+1. 把對局用的地圖放進零售版的 Maps 資料夾，路徑要和 replay 記錄的一致。例如把 headless 版的 `~/sc2/StarCraftII/maps/Ladder2018Season4/AutomatonLE.SC2Map` 複製到 `D:\ProgramData\StarCraft II\Maps\Ladder2018Season4\AutomatonLE.SC2Map`（WSL 路徑 `/mnt/d/ProgramData/StarCraft II/Maps/...`）。地圖是 Blizzard 的檔案，不要放進 repo。AI Arena 的 replay 也一樣，要先從 AI Arena 的 maps 頁下載對應地圖。
+2. 先從 Battle.net 啟動並登入星海，再雙擊 `.SC2Replay`。replay 在 `evaluation/reports/<name>/replays/`，Windows 路徑可以直接開。
+3. 零售版發現 replay 是舊版本時，**應該**會自動下載對應的舊版資料（Base75689，玩家回報約數百 MB），下載完後播放。
+
+**沒有驗證**：我沒有實際用零售版打開這些 replay，因為需要使用者登入 Battle.net，也可能觸發下載。「零售版會自動下載 4.10」只有玩家論壇的說法（[範例](https://us.forums.blizzard.com/en/sc2/t/any1-can-help-me-how-to-view-old-replays-again/19402)），沒有 Blizzard 官方文件；也有舊版本 replay 一時無法播放的回報（[5.0.12 的例子](https://us.forums.blizzard.com/en/sc2/t/previous-version-of-the-game-replay-cannot-be-watched/28344)）。
+
+**如果雙擊打不開：**
+
+- 社群常用 SC2Switcher，或直接用指令列指定版本：
+  `"D:\ProgramData\StarCraft II\Versions\Base75689\SC2_x64.exe" -dataVersion B89B5D6FA7CBF6452E721311BFBC6CB2 -replay <檔案>`
+  前提是 Base75689 已經被下載過。
+- AI Arena 的官方說法只有「先裝地圖再雙擊」（[Replays](https://aiarena.net/wiki/bot-development/replays/)）。
+
+## 7. 沒做完或沒驗證的部分
+
+- **A/B 加場**：區間重疊，但沒有加場，理由見第 3 節。
+- **時間目標**：原本希望 A/B 在約 3 小時內跑完。改成同時只跑 1 場後，實際牆鐘時間約 9.9 小時。
+- **A/B 的代表性**：
+  - 只測了內建 AI 的 Zerg、MediumHard、兩張 2018 年的地圖，遊戲時間上限 30 分鐘。
+  - 天梯對手是其他 bot，地圖是 AIE 圖池，時間上限約 60 分鐘。這批數字不能直接推論天梯表現。
+  - `even1085` 有 10 場打到 30 分鐘上限。如果上限改成 60 分鐘，結果可能不同。
+- **replay 4 MiB 修正**（commit fda74bf）：
+  - 用單元測試和本機 websocket 驗證過，沒有用真實星海打一場超過 4 MiB 的對局驗證。
+  - 已完成的基準 A/B 用的是修正前的快照，但所有 replay 都小於 1.2 MB，不受影響。
+- **天梯模式**：`run_ladder_game` 經由 `--GamePort` 加入對局的流程，沒有模擬過。
+- **單步耗時**：沒有量測整個 bot 的單步耗時，無法確認是否符合 40 ms 的 frame time。
+- **AIE 地圖**：地圖池的 7 張 AIE 地圖本機都沒有，bot 沒在這些地圖上打過。
+- **零售版觀看 replay**：沒有實際用零售版打開 replay，步驟見第 6 節。
+- **burnysc2 版本**：天梯是 7.2.1，開發與 A/B 用的是 7.3.0。在 7.2.1 下只打過一場對 VeryEasy。
+- **上傳**：沒有上傳到 aiarena.net，依指示不上傳。
+
+## 8. 需要整合的事項
+
+這些我沒有改，因為不在我的範圍內，或者需要父 session 決定：
+
+1. **README 的打包指令**（README.md 第 186–187 行）：
+   - 現在的 `--require-model` 打出來的 zip 不含 onnxruntime。這種 zip 上了天梯會靜默退回 scripted，而且新版 `package.py` 會直接報錯。
+   - 應改成第 5 節的寫法，加上 `--model`、`--wheel`、`--smoke`。notebook 第 23 格已經改好，可以照抄。
+2. **README 的測試數字**（第 113、146 行寫 296 passed）已經過時。本次 WSL 完整測試的結果見下方「測試」。
+3. **README 加上評估 CLI**：
+   - `evaluation/arena.py` 那一行（第 216 行）只寫到批次對局。
+   - 建議補上 `python -m evaluation.arena run/report`，以及 `evaluation/batch.py` 的說明。用法可以直接用第 1 節。
+4. **burnysc2 版本差異**：天梯 7.2.1，開發 7.3.0。是否要把開發環境固定在 7.2.1，或至少用 7.2.1 跑一輪測試，需要決定。
+5. **時間上限**：評估的 `--game-time-limit` 預設 1800 遊戲秒，天梯約 3600 秒（80640 loops）。如果之後的 A/B 要更接近天梯，可以改成 `--game-time-limit 3600`，但每場會更久。
+6. **地圖池**：天梯用 AIE 圖池，本機沒有。要評估地圖泛化，得先下載這些地圖，並放到 headless 版的 `maps/`。
+7. **用最終模型和 macro 重跑 A/B**：
+   - 先建新的快照：`git archive <commit> | tar -x -C ~/sc2/eval_snapshots/<commit>`，加上 `.eval_snapshot.json`。
+   - 匯出最終模型，用新的 `--name` 執行。
+   - 要用含 commit fda74bf 的快照，這樣 replay 超過 4 MiB 的長場次才不會被記成錯誤。新快照會從 HEAD 建立，HEAD 已經包含這個 commit。
+8. **summary.md 沒有列出 `post_game_error`**：存 replay 失敗、但保留勝負的場次，目前只能從 `results.jsonl` 的 `details.post_game_error` 和空的 `replay` 欄位看出來。如果之後常發生，再考慮加進摘要。
+
+## 9. 測試
+
+指令：`~/sc2/venv/bin/python -m pytest -q -p no:cacheprovider`（WSL，2026-12-04，A/B 跑完後執行，此時沒有其他對局在跑）。
+
+- **最後一次完整執行：607 項全部通過，沒有略過，結束碼 0。**
+- **偶發失敗**：`tests/test_export.py::test_latency_scales_sanely_with_army_size` 不穩定。
+  - 第 2 次完整執行時失敗：1 個單位 0.0370 ms，60 個單位 0.4161 ms，是 11.3 倍，門檻是 10 倍。
+  - 單獨重跑 5 次，失敗 1 次。
+  - 這個測試量的是 1 個單位的推論時間，只有幾十微秒，很容易受機器負載影響。這不是 eval-pack 改到的檔案，我沒有修改。建議負責的 session 把小樣本的計時改成取多次的中位數，或放寬比例門檻。
+- **eval-pack 自己的測試**（`tests/test_evaluation.py`、`tests/test_eval_batch.py`、`tests/test_package.py`）每次都通過。

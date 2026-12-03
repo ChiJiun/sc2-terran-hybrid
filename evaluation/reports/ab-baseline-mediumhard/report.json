@@ -1,0 +1,1000 @@
+{
+  "name": "ab-baseline-mediumhard",
+  "generated_at": "2026-12-03T17:48:31+00:00",
+  "config": {
+    "name": "ab-baseline-mediumhard",
+    "arms": [
+      {
+        "label": "scripted",
+        "micro_mode": "scripted",
+        "model_path": null
+      },
+      {
+        "label": "even1085",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/rl_even_1085550.onnx"
+      },
+      {
+        "label": "v8slight",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/rl_v8slight_1793547.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Zerg"
+    ],
+    "difficulties": [
+      "MediumHard"
+    ],
+    "games_per_cell": 10,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "planned_games": 60,
+  "finished_games": 60,
+  "errored_games": 0,
+  "arms": [
+    {
+      "label": "scripted",
+      "played": 20,
+      "wins": 8,
+      "ties": 2,
+      "errors": 0,
+      "win_rate": 0.4,
+      "ci_low": 0.21880396741419272,
+      "ci_high": 0.613422057684794,
+      "median_game_seconds": 921.875,
+      "results": [
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 945.1785714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__000.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__001.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1071.4285714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__002.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1027.3214285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__003.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|003"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1145.7142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__004.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|004"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 638.5714285714286,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__005.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|005"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 935.3571428571429,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__006.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|006"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 886.4285714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__007.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|007"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 855.7142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__008.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|008"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1321.4285714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__MediumHard__009.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|MediumHard|009"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 523.75,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__000.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 908.3928571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__001.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__002.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1107.6785714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__003.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|003"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 674.1071428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__004.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|004"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 537.8571428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__005.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|005"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 595.8928571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__006.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|006"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 533.9285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__007.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|007"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 685.0,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__008.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|008"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 1086.9642857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/scripted__KairosJunctionLE__Zerg__MediumHard__009.SC2Replay",
+          "details": {
+            "match_id": "scripted|KairosJunctionLE|Zerg|MediumHard|009"
+          }
+        }
+      ]
+    },
+    {
+      "label": "even1085",
+      "played": 20,
+      "wins": 2,
+      "ties": 10,
+      "errors": 0,
+      "win_rate": 0.1,
+      "ci_low": 0.027865893984153234,
+      "ci_high": 0.30103820641179335,
+      "median_game_seconds": 1640.4464285714287,
+      "results": [
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1145.5357142857144,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__000.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 768.5714285714287,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__001.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__002.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1351.25,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__003.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|003"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__004.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|004"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__005.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|005"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1452.5,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__006.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|006"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__007.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|007"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1388.2142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__008.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|008"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/even1085__AutomatonLE__Zerg__MediumHard__009.SC2Replay",
+          "details": {
+            "match_id": "even1085|AutomatonLE|Zerg|MediumHard|009"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__000.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__001.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__002.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 769.8214285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__003.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|003"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1481.0714285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__004.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|004"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 663.9285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__005.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|005"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1106.25,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__006.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|006"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__007.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|007"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__008.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|008"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1121.607142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/even1085__KairosJunctionLE__Zerg__MediumHard__009.SC2Replay",
+          "details": {
+            "match_id": "even1085|KairosJunctionLE|Zerg|MediumHard|009"
+          }
+        }
+      ]
+    },
+    {
+      "label": "v8slight",
+      "played": 20,
+      "wins": 7,
+      "ties": 2,
+      "errors": 0,
+      "win_rate": 0.35,
+      "ci_low": 0.18118954786794464,
+      "ci_high": 0.5671494897805354,
+      "median_game_seconds": 1035.982142857143,
+      "results": [
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 950.1785714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__000.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__001.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1241.0714285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__002.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 868.9285714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__003.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|003"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1263.5714285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__004.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|004"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1219.4642857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__005.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|005"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 640.0,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__006.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|006"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1040.357142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__007.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|007"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__008.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|008"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1170.1785714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/v8slight__AutomatonLE__Zerg__MediumHard__009.SC2Replay",
+          "details": {
+            "match_id": "v8slight|AutomatonLE|Zerg|MediumHard|009"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 602.8571428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__000.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 669.2857142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__001.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 801.0714285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__002.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 791.6071428571429,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__003.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|003"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1066.25,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__004.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|004"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 618.3928571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__005.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|005"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1205.7142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__006.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|006"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 550.0,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__007.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|007"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1046.607142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__008.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|008"
+          }
+        },
+        {
+          "opponent": "Zerg/MediumHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1031.607142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/v8slight__KairosJunctionLE__Zerg__MediumHard__009.SC2Replay",
+          "details": {
+            "match_id": "v8slight|KairosJunctionLE|Zerg|MediumHard|009"
+          }
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "cell": "AutomatonLE vs Zerg/MediumHard",
+      "label": "even1085",
+      "played": 10,
+      "wins": 1,
+      "ties": 5,
+      "errors": 0,
+      "win_rate": 0.1,
+      "ci_low": 0.01787574951572113,
+      "ci_high": 0.4041563854975721,
+      "median_game_seconds": 1626.1607142857142
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/MediumHard",
+      "label": "scripted",
+      "played": 10,
+      "wins": 2,
+      "ties": 1,
+      "errors": 0,
+      "win_rate": 0.2,
+      "ci_low": 0.056680947980693314,
+      "ci_high": 0.5098431532792765,
+      "median_game_seconds": 986.25
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/MediumHard",
+      "label": "v8slight",
+      "played": 10,
+      "wins": 3,
+      "ties": 2,
+      "errors": 0,
+      "win_rate": 0.3,
+      "ci_low": 0.10778928748621183,
+      "ci_high": 0.6032267800204347,
+      "median_game_seconds": 1194.8214285714287
+    },
+    {
+      "cell": "KairosJunctionLE vs Zerg/MediumHard",
+      "label": "even1085",
+      "played": 10,
+      "wins": 1,
+      "ties": 5,
+      "errors": 0,
+      "win_rate": 0.1,
+      "ci_low": 0.01787574951572113,
+      "ci_high": 0.4041563854975721,
+      "median_game_seconds": 1640.4464285714287
+    },
+    {
+      "cell": "KairosJunctionLE vs Zerg/MediumHard",
+      "label": "scripted",
+      "played": 10,
+      "wins": 6,
+      "ties": 1,
+      "errors": 0,
+      "win_rate": 0.6,
+      "ci_low": 0.3126695474501863,
+      "ci_high": 0.8318224187964902,
+      "median_game_seconds": 679.5535714285714
+    },
+    {
+      "cell": "KairosJunctionLE vs Zerg/MediumHard",
+      "label": "v8slight",
+      "played": 10,
+      "wins": 4,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.4,
+      "ci_low": 0.16817758120350962,
+      "ci_high": 0.6873304525498136,
+      "median_game_seconds": 796.3392857142858
+    }
+  ],
+  "comparisons": [
+    {
+      "a": "even1085",
+      "b": "scripted",
+      "a_win_rate": 0.1,
+      "b_win_rate": 0.4,
+      "a_played": 20,
+      "b_played": 20,
+      "a_errors": 0,
+      "b_errors": 0,
+      "delta": -0.30000000000000004,
+      "delta_ci_low": -0.5252827200588561,
+      "delta_ci_high": -0.029355652817008304,
+      "separated": false,
+      "verdict": "inconclusive -- confidence intervals overlap, play more games",
+      "warnings": []
+    },
+    {
+      "a": "v8slight",
+      "b": "scripted",
+      "a_win_rate": 0.35,
+      "b_win_rate": 0.4,
+      "a_played": 20,
+      "b_played": 20,
+      "a_errors": 0,
+      "b_errors": 0,
+      "delta": -0.050000000000000044,
+      "delta_ci_low": -0.32211384282215505,
+      "delta_ci_high": 0.23281779140779624,
+      "separated": false,
+      "verdict": "inconclusive -- confidence intervals overlap, play more games",
+      "warnings": []
+    },
+    {
+      "a": "v8slight",
+      "b": "even1085",
+      "a_win_rate": 0.35,
+      "b_win_rate": 0.1,
+      "a_played": 20,
+      "b_played": 20,
+      "a_errors": 0,
+      "b_errors": 0,
+      "delta": 0.24999999999999997,
+      "delta_ci_low": -0.01251348381806941,
+      "delta_ci_high": 0.47881702332355486,
+      "separated": false,
+      "verdict": "inconclusive -- confidence intervals overlap, play more games",
+      "warnings": []
+    }
+  ],
+  "errors": [],
+  "meta": {
+    "code": {
+      "code_dir": "/home/user/sc2/eval_snapshots/107e08a",
+      "bot_hash": "b607d75f39bcdbc6c4b7cdd4f5062e92e4bdecc1476de4f3cf4808220f883961",
+      "commit": "107e08a8b467d6de2108c993faf5db068c8109a1",
+      "bot_dirty": false,
+      "snapshot": "git archive HEAD"
+    },
+    "models": {
+      "even1085": "495d810cd2b39c0c197241575bdd9ab92f3f3ef04fddc0b3814b3ce37cc1c03b",
+      "v8slight": "813c79d01cf5cd8c2aa45535cb0c6d3d0a896c071f4f999caf0388a4d51eec1a"
+    },
+    "started_at": "2026-11-17T13:10:06+00:00"
+  }
+}

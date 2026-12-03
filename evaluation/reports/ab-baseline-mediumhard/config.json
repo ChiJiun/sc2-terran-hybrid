@@ -1,0 +1,47 @@
+{
+  "config": {
+    "name": "ab-baseline-mediumhard",
+    "arms": [
+      {
+        "label": "scripted",
+        "micro_mode": "scripted",
+        "model_path": null
+      },
+      {
+        "label": "even1085",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/rl_even_1085550.onnx"
+      },
+      {
+        "label": "v8slight",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/rl_v8slight_1793547.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Zerg"
+    ],
+    "difficulties": [
+      "MediumHard"
+    ],
+    "games_per_cell": 10,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/107e08a",
+    "bot_hash": "b607d75f39bcdbc6c4b7cdd4f5062e92e4bdecc1476de4f3cf4808220f883961",
+    "commit": "107e08a8b467d6de2108c993faf5db068c8109a1",
+    "bot_dirty": false,
+    "snapshot": "git archive HEAD"
+  },
+  "models": {
+    "even1085": "495d810cd2b39c0c197241575bdd9ab92f3f3ef04fddc0b3814b3ce37cc1c03b",
+    "v8slight": "813c79d01cf5cd8c2aa45535cb0c6d3d0a896c071f4f999caf0388a4d51eec1a"
+  },
+  "started_at": "2026-11-17T13:10:06+00:00"
+}

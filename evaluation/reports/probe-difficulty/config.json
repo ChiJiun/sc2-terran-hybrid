@@ -1,0 +1,35 @@
+{
+  "config": {
+    "name": "probe-difficulty",
+    "arms": [
+      {
+        "label": "scripted",
+        "micro_mode": "scripted",
+        "model_path": null
+      }
+    ],
+    "maps": [
+      "AutomatonLE"
+    ],
+    "races": [
+      "Zerg"
+    ],
+    "difficulties": [
+      "Medium",
+      "Hard",
+      "VeryHard"
+    ],
+    "games_per_cell": 2,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/107e08a",
+    "bot_hash": "b607d75f39bcdbc6c4b7cdd4f5062e92e4bdecc1476de4f3cf4808220f883961",
+    "commit": "107e08a8b467d6de2108c993faf5db068c8109a1",
+    "bot_dirty": false,
+    "snapshot": "git archive HEAD"
+  },
+  "models": {},
+  "started_at": "2026-11-17T12:32:54+00:00"
+}
