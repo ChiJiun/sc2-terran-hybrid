@@ -6,6 +6,7 @@
 ## 結論
 
 - **新的 `models/policy.onnx`（run m3 的 `ckpt_000254149.pt`，356 KiB）在固定協定下明顯強於舊模型、手寫 micro 與純 a-move**：even_fight 59%、slight_disadvantage 49%、outnumbered 9%；原本出貨的模型（`ckpt_001085550`）是 34%／16%／0%，a-move 是 46%／25%／1%。同一批開局的成對比較中，新模型沒有輸掉任何一場基準策略贏過的對局（見第三節）。
+- **新模型的整場對局可以正常結束，出貨維持 RL 模型（m3 @254k）**：WSL 4.10 對蟲族 Easy 2 場、MediumHard 2 場全部獲勝，遊戲時間 8:43–9:42，每場 4–6 千筆 micro 指令，沒有和局；零售版 5.0.16 對 Easy 1 場 9:19 獲勝（需先繞過一個與 micro 無關的 macro 卡死，見第七節）。樣本很小（共 5 場），只能說明「不會拖成和局」，不能當勝率。dispatcher 不加重複指令過濾，理由見第六節第 9 項。
 - **outnumbered 學不起來的原因是環境與回報計算的錯誤，不是超參數**：敵軍不交戰、Stimpack 從未研發、陣亡單位拿不到後續團隊獎勵（等於獎勵躲在後面）等共十二項，全部修正並有測試。舊訓練的勝率與「過關」紀錄因此不能代表實力。
 - **要如實說明的限制**：新模型的增益來自「Stimpack 真的會用」加上「策略從 a-move 附近出發」（動作先驗）；PPO 之後的微調在統計上**沒有**再多帶來可測量的增益——未經訓練、只有先驗的網路在同一協定下是 59%／49%／8%。outnumbered 仍只有約一成。
 - 手寫 micro 不是參考上限：它在這些情境輸給 a-move（25%／9%／0%）。
@@ -166,7 +167,8 @@ RUN=m3 bash scripts/wsl_train_bg.sh stop
 
 - **PPO 沒有學到超出先驗的行為**。新模型比舊模型與 a-move 強，主要來自兩件事：Stimpack 現在真的會用，以及策略從 a-move 附近出發而不是從亂走出發。PPO 之後的微調在統計上看不出額外增益（見選模表）。我認為瓶頸是功勞分配：十個單位共享一個團隊獎勵，單一單位的決策訊號太弱。小隊練習情境（m5）是針對這點的嘗試，但跑了 98 萬步（約 1.1 萬回合）也沒有看到差異。
 - **outnumbered（10 對 14）仍然只有一成左右**。打針的 a-move 在這個兵力差下的上限大概就是這樣；要再高需要風箏、集火、撤退這類協同行為，目前的訓練沒有學出來。這個情境本來就是「不該接的仗」，ladder 上應由戰術層避免。
-- **沒有做整場對局的驗證**。本報告的數字全部來自平地小規模情境。新模型放進 `hybrid_bot` 打完整對局的表現沒有測（`evaluation.arena` 不在我的範圍，且星海實例名額有限）。特別是：訓練／評估時 Stim 冷卻一到就會再打（血量 >25% 時），長時間交戰是否划算沒有單獨量過。
+- **整場對局只做了「能不能正常結束」的驗證，樣本很小**（第七節：新模型 5 場、舊模型 5 場、手寫 2 場，單一地圖、只對蟲族）。整場勝率的 A/B 仍應以 `evaluation.arena` 的大樣本為準，那不在我的範圍。另外，訓練／評估時 Stim 冷卻一到就會再打（血量 >25% 時），長時間交戰是否划算沒有單獨量過。
+- **舊模型拖成和局的原因沒有查明**。我在 WSL 對 Easy 重現到一場拖長的對局（16:49、7.8 萬筆指令），但沒有重現和局，也沒有逐步追它在做什麼（它已不是出貨模型）。第七節的解釋標為推論。
 - **部署端的輸入與訓練仍有差異**（supply 語意、RETREAT 距離，見第六節），在 `hybrid_bot` 改之前，新模型在實戰看到的兵力比特徵會偏離訓練分布。
 - **其他種族／兵種沒有訓練**。情境只有陸戰隊＋掠奪者對同兵種（以及前兩階段的小狗）。對蟲族、神族單位的行為是外推。
 - 選模表每格只有 60 回合；`train/evaluate.py` 沒有平行化（一個行程一個實例），也沒有中途存檔（中斷就沒有 JSON）。
@@ -181,6 +183,43 @@ RUN=m3 bash scripts/wsl_train_bg.sh stop
 3. **決策間隔**：`tests/test_env_static.py` 會檢查 `DECISION_FRAMES == MICRO_EVERY_N_STEPS × 4`。若調整 `MICRO_EVERY_N_STEPS` 或 game_step，訓練端要一起改。
 4. **`enemy_targets`（被誰瞄準）特徵**：訓練與部署都沒有傳，特徵恆為 0。兩邊一致所以不是錯，但是佔位的死特徵；要啟用需兩邊同時改並重訓。
 5. **RETREAT 的集結點**：訓練時在我方後方約 10 格；部署時是主基地外的集結點，距離遠得多。方向語意一致（遠離敵人），距離不同。
-6. **新模型在實戰的行為**：只要 `can_stim` 為真、單位血量高於 25% 且沒有 Stim buff，就會打針；其餘時間幾乎都是 `ATTACK_NEAREST`。`hybrid_bot` 只在附近有敵人時才呼叫 micro，所以不會空打，但長時間交戰會每 11 秒再打一次。若戰術層想限制（例如沒有醫療艇時不連打），目前只能透過 `can_stim` 參數。上線前建議用 `evaluation.arena` 跑一輪 `rl:models/policy.onnx` 對 `scripted` 的整場 A/B——我沒有做（見第五節）。
+6. **新模型在實戰的行為**：只要 `can_stim` 為真、單位血量高於 25% 且沒有 Stim buff，就會打針；其餘時間幾乎都是 `ATTACK_NEAREST`。`hybrid_bot` 只在附近有敵人時才呼叫 micro，所以不會空打，但長時間交戰會每 11 秒再打一次。若戰術層想限制（例如沒有醫療艇時不連打），目前只能透過 `can_stim` 參數。我只做了小樣本的整場驗證（第七節）；上線前仍建議用 `evaluation.arena` 跑一輪 `rl:models/policy.onnx` 對 `scripted` 的大樣本 A/B。
 7. **README**：訓練指令已變（`RUN=<名稱> EXTRA="--workers 2 ..." bash scripts/wsl_train_bg.sh start <steps>`）；訓練不再自動寫 `models/policy.onnx`（挑好 checkpoint 後用 `scripts/export_checkpoint.py` 匯出）；`wsl_train_bg.sh stop` 現在真的會存檔後停止；新增 `python -m train.evaluate`。README 不在我的範圍，請負責的 session 更新。
 8. `tests/test_scenarios.py::test_no_scenario_claims_to_script_the_enemy` 的說明文字（「引擎不接受對敵方單位下指令」）已不準確：`debug_control_enemy` 可以。測試本身仍通過（情境定義裡確實沒有這個欄位，敵軍行為在 `EpisodeSpec.enemy_attacks`），我沒有動它。
+9. **dispatcher 不加「略過與目前指令相同的重複指令」**（父 session 12/03 的提問，我判斷不改）。理由：
+   - python-sc2 已經做了這件事：`BotAI._do_actions` 送出前會用 `prevent_double_actions`（`sc2/bot_ai_internal.py`）濾掉「ability 相同且目標單位或目標座標相同」的指令。在 dispatcher 再做一次不會減少任何送進遊戲的指令，只會讓 `orders_issued` 這個計數變小。
+   - `orders_issued` 數的是 dispatcher 被要求下的指令，不是實際送出的指令，所以「50 萬筆」高估了送出量；但 replay 大小確實跟著它長（第七節：7.8 萬筆時 460 KB，8 千筆時 54 KB），表示舊模型的指令大多**不是**重複指令——它在攻擊、撤退、移動之間來回切換，每一筆都和單位目前的指令不同，去重濾不掉（推論：我沒有逐筆記錄送出的指令）。
+   - 濾不掉的那些是刻意的：`MOVE_*` 的目標是「單位目前位置＋固定步長」，每次決策都是新座標；`STIM` 與 `HOLD` 沒有可比對的持續指令。要減少它們得改動作語意，訓練與固定協定的評估都要跟著重跑。
+   - 新模型不需要：它幾乎只下 `ATTACK_NEAREST` 與打針，整場 4–6 千筆、replay 36–46 KB，比手寫 micro（7–10 千筆、90–121 KB）還少，離 4 MiB 上限差兩個數量級。
+   - 若之後仍想讓 log 的數字反映實際送出量，建議在 `hybrid_bot` 的 `on_end` 另外統計，而不是改 dispatcher。
+10. **零售版 5.0.16 上 macro 會卡死，與 micro 無關（`bot/macro/build_order.py`，不在我的範圍，我沒有改）**。12/03 23:37 起我在零售版跑 `run.py --local --map AutomatonLE --race Zerg --difficulty Easy`，`--micro rl` 與 `--micro scripted` 各一場都是 Defeat、`orders=0`（10:53、11:26）。診斷：零售版開局是 8 個工兵、補給 8/13；`MacroConfig.first_depot_supply = 14`，而 `depots_wanted()` 在還沒有補給站時要等 `supply_used >= 14` 才蓋第一座，補給上限 13 時永遠達不到。實測狀態停在 13/13、13 個工兵、只有一座指揮中心，礦一路累積到 6450，planner 每步只發 `TRAIN_WORKER`、`BUILD_BARRACKS`、`RALLY`。WSL 4.10 開局是 12/15，所以不受影響。這與父 session 稍早在零售版跑出 scripted 獲勝的結果不一致，我不知道差別在哪（同一份 `bot/` 程式碼；8df4a6e 之後只有 `run.py` 變動）。在記憶體中把門檻改成 12（不動 repo）之後，零售版對局就正常進行（第七節）。
+
+
+## 七、整場對局驗證（12/03 23:09–12/04 00:26 補充）
+
+目的：確認出貨模型放進 `hybrid_bot` 後整場對局能正常結束，不會像父 session 回報的舊模型那樣拖成和局。
+
+條件：HEAD `8cf7f12`（`bot/` 與 8df4a6e 的 macro 相同）、AutomatonLE、對內建電腦蟲族（Macro build）、非 realtime。WSL 用 `evaluation.arena run`（遊戲時間上限 1800 秒，超過判 Tie），輸出放在 WSL 的 `~/sc2/micro_fullgame/`，沒有寫進 repo。我方同時最多 2 個星海實例。
+
+| 環境 | 難度 | micro | 結果 | 遊戲時間 | `orders_issued` | replay 大小 |
+|---|---|---|---|---|---|---|
+| WSL 4.10 | Easy | **新模型 m3 @254k** | Victory | 8:43 | 4,430 | 36 KB |
+| WSL 4.10 | Easy | **新模型** | Victory | 9:04 | 4,163 | 40 KB |
+| WSL 4.10 | MediumHard | **新模型** | Victory | 9:42 | 6,165 | 46 KB |
+| WSL 4.10 | MediumHard | **新模型** | Victory | 9:01 | 5,941 | 42 KB |
+| WSL 4.10 | MediumHard | 手寫 micro | Victory | 11:01 | 10,363 | 121 KB |
+| WSL 4.10 | MediumHard | 手寫 micro | Victory | 9:31 | 7,321 | 90 KB |
+| WSL 4.10 | MediumHard | 舊模型 `ckpt_001085550` | Victory | 11:12 | 19,767 | 127 KB |
+| WSL 4.10 | MediumHard | 舊模型 | Victory | 10:07 | 16,990 | 97 KB |
+| WSL 4.10 | Easy | 舊模型 | Victory | 9:26 | 8,329 | 54 KB |
+| WSL 4.10 | Easy | 舊模型 | Victory | **16:49** | **77,722** | **460 KB** |
+| 零售版 5.0.16 | Easy | **新模型**（門檻繞過） | Victory | 9:19 | 3,934 | 未存 |
+| 零售版 5.0.16 | Easy | 舊模型（門檻繞過） | Victory | 9:51 | 7,456 | 未存 |
+| 零售版 5.0.16 | Easy | 新模型（未繞過） | Defeat | 10:53 | 0 | 17 KB |
+| 零售版 5.0.16 | Easy | 手寫 micro（未繞過） | Defeat | 11:26 | 0 | 未存 |
+
+- **新模型 5 場全部正常獲勝**，遊戲時間 8:43–9:42，沒有和局，沒有 policy 失敗退回 scripted（`policy_failures = 0`）。指令量與 replay 都是三組中最小的。
+- **舊模型的拖長現象部分重現**：WSL 對 Easy 的第二場打了 16:49、7.8 萬筆指令、replay 460 KB，是同組另一場的近十倍；其餘四場正常。沒有重現父 session 的 39 分鐘和局。
+- 推論（未逐步驗證）：舊模型在合成的交戰觀測上有 11–17% 的機率選 `RETREAT`（新模型約 0–1%），而部署時的 RETREAT 是走回基地外的集結點。單位退出交戰半徑後又被戰術層送回前線，再進入交戰，於是長時間處於「交戰中」卻不輸出傷害，指令在攻擊與撤退之間來回切換。新模型幾乎不選 RETREAT，所以沒有這個行為。
+- 零售版最後兩列的敗局是第六節第 10 項的 macro 卡死（開局補給 8/13，第一座補給站的門檻 14 達不到），micro 整場沒有被呼叫，與模型無關。「門檻繞過」的兩場是用暫存區的腳本繼承 `TerranHybridBot`，在第一步把 `planner.cfg.first_depot_supply` 換成 12，其餘與 `run.py --local` 相同。
+- 限制：單一地圖、只對蟲族、每格 1–2 場；零售版的勝負不能當實力（版本與 4.10 不同）。這些對局只回答「能不能正常結束」。
