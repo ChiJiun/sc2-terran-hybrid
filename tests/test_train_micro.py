@@ -207,3 +207,10 @@ def test_action_prior_makes_the_fresh_policy_attack_and_stim():
 
 def test_action_prior_is_off_unless_asked_for():
     assert build_parser().parse_args([]).action_prior is None
+
+
+def test_the_standard_curriculum_is_used_unless_stages_are_named():
+    args = build_parser().parse_args([])
+    assert args.stages is None and args.replay_depth is None
+    args = build_parser().parse_args(["--stages", "squad_even,even_fight", "--replay-depth", "1"])
+    assert args.stages == "squad_even,even_fight" and args.replay_depth == 1

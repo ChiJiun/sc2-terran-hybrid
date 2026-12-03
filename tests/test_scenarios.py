@@ -286,3 +286,40 @@ def test_the_first_stage_has_nothing_to_replay():
 
     c = _at_stage(0, replay_prob=1.0)
     assert c.sample(random.Random(0)) == (0, c.stages[0])
+
+
+# --------------------------------------------------------------------------
+# small-squad drills
+# --------------------------------------------------------------------------
+
+
+def test_drills_are_small_and_kept_out_of_the_curriculum_and_the_protocol():
+    from train.scenarios import DRILLS
+
+    assert DRILLS and not set(DRILLS) & set(SCENARIOS)
+    for drill in DRILLS.values():
+        assert drill.ally_count <= 5, "the point is that one unit matters"
+        assert drill.allow_stim and drill.separation > 6.0
+        assert drill not in CURRICULUM
+
+
+def test_a_stage_list_can_be_built_by_name_with_repeats_as_weights():
+    import random
+
+    from train.scenarios import SQUAD_EVEN, stages_by_name
+
+    stages = stages_by_name(["squad_even", "squad_even", "even_fight"])
+    assert stages == (SQUAD_EVEN, SQUAD_EVEN, EVEN_FIGHT)
+
+    c = Curriculum(stages, config=CurriculumConfig(replay_prob=2 / 3, replay_depth=2))
+    c.index = 2
+    rng = random.Random(0)
+    names = [c.sample(rng)[1].name for _ in range(3000)]
+    assert names.count("squad_even") / len(names) == pytest.approx(2 / 3, abs=0.04)
+
+
+def test_an_unknown_stage_name_is_an_error():
+    from train.scenarios import stages_by_name
+
+    with pytest.raises(ValueError):
+        stages_by_name(["even_fight", "no_such_fight"])

@@ -113,10 +113,11 @@ def worker_main(conn, worker_id: int, cfg: dict) -> None:
 
     from train.env import MicroTrainerBot
     from train.mappo import MAPPO, MAPPOConfig
-    from train.scenarios import Curriculum, CurriculumConfig
+    from train.scenarios import CURRICULUM, Curriculum, CurriculumConfig, stages_by_name
 
     agent = MAPPO(MAPPOConfig(**{**cfg["mappo"], "device": "cpu"}))
-    curriculum = Curriculum(config=CurriculumConfig(**cfg["curriculum"]))
+    stages = stages_by_name(cfg["stages"]) if cfg.get("stages") else CURRICULUM
+    curriculum = Curriculum(stages, config=CurriculumConfig(**cfg["curriculum"]))
 
     first = conn.recv()
     if first["type"] == "stop":

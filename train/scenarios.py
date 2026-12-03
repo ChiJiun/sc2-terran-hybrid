@@ -149,6 +149,60 @@ CURRICULUM: tuple[Scenario, ...] = (
 SCENARIOS: dict[str, Scenario] = {s.name: s for s in CURRICULUM}
 
 
+# --------------------------------------------------------------------------
+# Small-squad drills
+# --------------------------------------------------------------------------
+# Not rungs of the curriculum and not what the evaluation protocol measures.
+# They exist for the learning signal: the reward is shared by the squad, so in a
+# ten-unit fight one unit's decision moves the outcome by a tenth and is buried
+# under what the other nine did. With four units it moves it by a quarter, and
+# an episode costs less than half as many unit-steps. The policy is per-unit and
+# its observation is egocentric, so what it learns here is the same function it
+# runs in the large fights.
+
+SQUAD_EVEN = Scenario(
+    name="squad_even",
+    allies=(UnitGroup("MARINE", 4),),
+    enemies=(UnitGroup("MARINE", 4),),
+    separation=14.0,
+    max_seconds=40.0,
+    allow_stim=True,
+)
+
+SQUAD_MIXED = Scenario(
+    name="squad_mixed",
+    allies=(UnitGroup("MARINE", 3), UnitGroup("MARAUDER", 1)),
+    enemies=(UnitGroup("MARINE", 3), UnitGroup("MARAUDER", 1)),
+    separation=14.0,
+    max_seconds=40.0,
+    allow_stim=True,
+)
+
+SQUAD_DOWN_ONE = Scenario(
+    name="squad_down_one",
+    allies=(UnitGroup("MARINE", 4),),
+    enemies=(UnitGroup("MARINE", 5),),
+    separation=14.0,
+    max_seconds=40.0,
+    allow_stim=True,
+)
+
+DRILLS: dict[str, Scenario] = {s.name: s for s in (SQUAD_EVEN, SQUAD_MIXED, SQUAD_DOWN_ONE)}
+
+
+def stages_by_name(names) -> tuple[Scenario, ...]:
+    """Build a stage list from scenario names; a name may appear more than once.
+
+    Repeating a name is how a mix is weighted: with replay reaching back over
+    the whole list, every entry is drawn equally often.
+    """
+    known = {**SCENARIOS, **DRILLS}
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise ValueError(f"unknown scenario(s) {unknown}; choose from {sorted(known)}")
+    return tuple(known[n] for n in names)
+
+
 @dataclass
 class CurriculumConfig:
     promote_win_rate: float = 0.7

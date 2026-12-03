@@ -85,6 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--stages", default=None, metavar="NAME,...",
+        help="scenario names to use as the stage list instead of the standard "
+             "curriculum; small-squad drills are available here (train/scenarios.py)",
+    )
+    p.add_argument(
+        "--replay-depth", type=int, default=None,
+        help="how many stages back replay reaches (default: CurriculumConfig)",
+    )
+    p.add_argument(
         "--action-prior", default=None, metavar="NAME=BIAS,...",
         help="fresh runs only: start the policy biased towards these actions, "
              "e.g. ATTACK_NEAREST=4,STIM=4 (see apply_action_prior)",
@@ -229,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     from train.export import export_actor
     from train.mappo import MAPPO, MAPPOConfig
     from train.parallel import WorkerPool, merge_batches, weights_message
-    from train.scenarios import Curriculum, CurriculumConfig
+    from train.scenarios import CURRICULUM, Curriculum, CurriculumConfig, stages_by_name
 
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ckpt_dir = Path(args.checkpoint_dir)
@@ -243,7 +252,11 @@ def main(argv: list[str] | None = None) -> int:
         min_episodes_per_stage=args.min_episodes,
         replay_prob=args.replay_prob,
     )
-    curriculum = Curriculum(config=curriculum_cfg)
+    if args.replay_depth is not None:
+        curriculum_cfg.replay_depth = args.replay_depth
+    stage_names = [n.strip() for n in (args.stages or "").split(",") if n.strip()]
+    stages = stages_by_name(stage_names) if stage_names else CURRICULUM
+    curriculum = Curriculum(stages, config=curriculum_cfg)
 
     resume_from = pick_resume_checkpoint(ckpt_dir, args.resume_from, args.fresh)
     if resume_from is not None:
@@ -309,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     worker_cfg = {
         "mappo": dict(agent.cfg.__dict__),
         "curriculum": dict(curriculum_cfg.__dict__),
+        "stages": stage_names,
         "rollout_steps": max(1, args.rollout_steps // max(1, args.workers)),
         "decision_frames": args.decision_frames,
         "seed": args.seed,
