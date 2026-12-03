@@ -142,3 +142,25 @@ def test_new_runs_get_value_normalisation():
 def test_the_default_worker_count_fits_this_machine():
     """Two game instances is what the machine has memory for."""
     assert build_parser().parse_args([]).workers <= 2
+
+
+def test_stop_signals_work_even_when_sigint_was_inherited_as_ignored():
+    """A job started with `&` from a script ignores SIGINT, and Python then
+    never raises KeyboardInterrupt: `wsl_train_bg.sh stop` did nothing."""
+    import os
+    import signal
+    import time
+
+    from train.train_micro import install_stop_signals
+
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        install_stop_signals()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with pytest.raises(KeyboardInterrupt):
+                os.kill(os.getpid(), signum)
+                time.sleep(5)
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)

@@ -17,6 +17,7 @@ Several game instances collect in parallel for one learner; see
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 import time
 from collections import deque
@@ -159,8 +160,22 @@ class WinTracker:
         return {k: sum(v) / len(v) for k, v in self._results.items() if v}
 
 
+def install_stop_signals() -> None:
+    """Make SIGINT and SIGTERM stop the run through ``finally: save()``.
+
+    ``wsl_train_bg.sh`` starts the run with ``&`` from a non-interactive shell,
+    and a job started that way inherits SIGINT as *ignored*. Python installs its
+    KeyboardInterrupt handler only when the signal is not ignored, so ``stop``
+    sent SIGINT and nothing happened at all. Ask for the handler explicitly, and
+    give SIGTERM the same one so that a plain ``kill`` also leaves a checkpoint.
+    """
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    install_stop_signals()
 
     import torch
 
