@@ -87,6 +87,13 @@ at spawn is not enough: a group that reaches its destination without finding
 anyone goes idle, and a kiting policy would then be rewarded for being lost."""
 
 PLACEHOLDER_STRUCTURE = UnitTypeId.SUPPLYDEPOT
+PLACEHOLDER_SETBACK = 8.0  # how far behind its base the placeholder goes
+# The built-in AI lowers the depot at once, which changes its unit type. Both
+# forms are the placeholder. Treating the lowered one as "some other structure"
+# had the environment kill it at the first reset; games only carried on because
+# the AI tends to have a half-built depot of its own by then, which stood close
+# enough to the arena to be shot -- at which point the game ended in "Victory".
+PLACEHOLDER_TYPES = frozenset({UnitTypeId.SUPPLYDEPOT, UnitTypeId.SUPPLYDEPOTLOWERED})
 """The one building the built-in AI is left with; see ``_neuter_opponent``."""
 
 
@@ -122,6 +129,7 @@ class ScenarioBot(BotAI):
         self._centre: Optional[Point2] = None
         self._barracks_attempts = 0
         self._placeholder_requested = False
+        self._placeholder_warned = False
 
     # ------------------------------------------------------------------
     # hooks
@@ -239,8 +247,8 @@ class ScenarioBot(BotAI):
         into a scenario, and the cheat that pays for our Stimpack research also
         hands *it* 5000 minerals, which it would otherwise spend on a base.
         """
-        placeholders = [s for s in self.enemy_structures if s.type_id == PLACEHOLDER_STRUCTURE]
-        others = [s for s in self.enemy_structures if s.type_id != PLACEHOLDER_STRUCTURE]
+        placeholders = [s for s in self.enemy_structures if s.type_id in PLACEHOLDER_TYPES]
+        others = [s for s in self.enemy_structures if s.type_id not in PLACEHOLDER_TYPES]
         if placeholders:
             doomed = [s.tag for s in others] + [u.tag for u in self.enemy_units]
             if doomed:
@@ -248,9 +256,22 @@ class ScenarioBot(BotAI):
             return not others
         if others and not self._placeholder_requested:
             self._placeholder_requested = True
-            anchor = others[0].position.towards(self._centre, 8.0)
+            # Behind its base, away from the arena. It used to stand 8 towards
+            # the centre, which is where a squad retreating in that direction
+            # ends up: idle Marines shot the depot, the game ended in "Victory"
+            # mid-episode, and the worker spent the next 100 seconds starting a
+            # new one.
+            base = others[0].position
+            spot = await self.find_placement(
+                PLACEHOLDER_STRUCTURE,
+                near=base.towards(self._centre, -PLACEHOLDER_SETBACK),
+                max_distance=8,
+                placement_step=1,
+            )
+            if spot is None:
+                spot = base.towards(self._centre, 8.0)
             opponent = 3 - self.player_id
-            await self.client.debug_create_unit([[PLACEHOLDER_STRUCTURE, 1, anchor, opponent]])
+            await self.client.debug_create_unit([[PLACEHOLDER_STRUCTURE, 1, spot, opponent]])
         return False
 
     # ------------------------------------------------------------------
@@ -282,9 +303,36 @@ class ScenarioBot(BotAI):
         """
         doomed = [u.tag for u in self.units]
         doomed += [u.tag for u in self.enemy_units]
-        doomed += [s.tag for s in self.enemy_structures if s.type_id != PLACEHOLDER_STRUCTURE]
+        doomed += [s.tag for s in self.enemy_structures if s.type_id not in PLACEHOLDER_TYPES]
         if doomed:
             await self.client.debug_kill_unit(doomed)
+        self._watch_placeholder()
+
+    def _watch_placeholder(self) -> None:
+        """Say so, once, if the structure keeping the game alive is in trouble.
+
+        When it dies the game ends in "Victory" and the process has to start a
+        new one, which costs about 100 seconds and is otherwise only visible as
+        a drop in throughput.
+        """
+        if self._placeholder_warned:
+            return
+        holders = [s for s in self.enemy_structures if s.type_id in PLACEHOLDER_TYPES]
+        # The AI usually leaves a second, half-built depot of its own next to
+        # its base; that one may die. What matters is that one intact depot is
+        # left, and ours stands well away from the arena.
+        if not any(s.health >= s.health_max for s in holders):
+            self._placeholder_warned = True
+            detail = ", ".join(
+                f"{s.type_id.name} hp {s.health:.0f}/{s.health_max:.0f} at "
+                f"({s.position.x:.1f}, {s.position.y:.1f})"
+                for s in holders
+            )
+            print(
+                f"placeholder watch: {detail or 'gone'} | game time {self.time:.0f}s "
+                f"centre ({self._centre.x:.1f}, {self._centre.y:.1f}) episodes {self.episodes}",
+                flush=True,
+            )
 
     async def _spawn(self, spec: EpisodeSpec) -> None:
         cx, cy = self._centre.x, self._centre.y

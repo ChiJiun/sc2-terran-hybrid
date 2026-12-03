@@ -72,3 +72,11 @@ def test_scenario_enemies_do_not_belong_to_the_built_in_ai():
 def test_an_environment_bug_cannot_pass_as_a_lost_game():
     """python-sc2 swallows exceptions from on_step and resigns."""
     assert "raise SystemExit(3)" in ENV_SOURCE
+
+
+def test_a_lowered_depot_is_still_the_placeholder():
+    """The built-in AI lowers its depot immediately. Matching only the raised
+    type made the environment kill the one structure keeping the game going."""
+    assert "SUPPLYDEPOTLOWERED" in ENV_SOURCE
+    assert "!= PLACEHOLDER_STRUCTURE" not in ENV_SOURCE
+    assert ENV_SOURCE.count("not in PLACEHOLDER_TYPES") >= 2
