@@ -111,3 +111,34 @@ def test_without_overrides_the_checkpoint_config_is_kept(tmp_path):
     assert resumed.cfg.entropy_coef == 0.007
     assert resumed.cfg.lr_actor == 1e-4
     assert all(g["lr"] == 1e-4 for g in resumed.actor_opt.param_groups)
+
+
+# --------------------------------------------------------------------------
+# defaults that were wrong before
+# --------------------------------------------------------------------------
+
+
+def test_training_does_not_overwrite_the_shipped_model_unless_asked():
+    """--export used to default to models/policy.onnx, and a run that ended
+    badly replaced the model the bot ships with -- twice."""
+    assert build_parser().parse_args([]).export is None
+
+
+def test_the_default_decision_interval_is_the_ladder_bots():
+    assert build_parser().parse_args([]).decision_frames == 8
+
+
+def test_epochs_and_minibatch_are_overridable():
+    args = build_parser().parse_args(["--epochs", "5", "--minibatch-size", "2048"])
+    assert config_overrides(args) == {"epochs_per_update": 5, "minibatch_size": 2048}
+
+
+def test_new_runs_get_value_normalisation():
+    from train.train_micro import FRESH_RUN_DEFAULTS
+
+    assert FRESH_RUN_DEFAULTS["value_norm"] is True
+
+
+def test_the_default_worker_count_fits_this_machine():
+    """Two game instances is what the machine has memory for."""
+    assert build_parser().parse_args([]).workers <= 2

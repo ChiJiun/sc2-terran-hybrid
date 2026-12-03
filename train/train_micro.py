@@ -9,18 +9,29 @@ step that gets forgotten at 3am and silently restarts a two-day run.
 
     python -m train.train_micro --steps 2000000 \
         --checkpoint-dir /content/drive/MyDrive/sc2/checkpoints
+
+Several game instances collect in parallel for one learner; see
+``train/parallel.py``.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
-CHECKPOINT_EVERY_STEPS = 50_000
-"""Frequent enough that a disconnect costs minutes, not hours."""
+CHECKPOINT_EVERY_STEPS = 250_000
+"""About every two to three minutes at the parallel trainer's speed. The old
+figure of 50k was chosen for one game at ~290 steps/s and would now write a
+checkpoint every half minute."""
+
+FRESH_RUN_DEFAULTS = {"value_norm": True, "epochs_per_update": 5, "minibatch_size": 2048}
+"""Settings a *new* run starts with where they differ from ``MAPPOConfig``'s
+defaults. The config defaults themselves are left alone because a checkpoint
+written before a field existed must load with the behaviour it was trained
+under, and the default is what fills the gap."""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,19 +41,36 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--metrics", default=None, help="jsonl metrics path (defaults inside ckpt dir)")
     p.add_argument("--tensorboard", default=None)
     p.add_argument("--map", default="Flat64", help="empty map used for the debug scenarios")
-    p.add_argument("--rollout-steps", type=int, default=2048)
-    p.add_argument("--step-every", type=int, default=4, help="game steps between decisions")
-    # The three optimiser knobs default to None rather than to a number so that
-    # the script can tell "not given" from "given the default value". On a resume
+    p.add_argument("--workers", type=int, default=2, help="game instances collecting in parallel")
+    p.add_argument(
+        "--rollout-steps", type=int, default=12_288,
+        help="unit-steps per PPO update, summed over all workers",
+    )
+    p.add_argument(
+        "--decision-frames", type=int, default=8,
+        help="game frames between decisions; 8 is what the ladder bot uses",
+    )
+    # The optimiser knobs default to None rather than to a number so that the
+    # script can tell "not given" from "given the default value". On a resume
     # the checkpoint's stored config wins unless a flag was passed explicitly;
     # before this, a flag on a resumed run was silently ignored, which is how the
     # first full run kept training at entropy_coef=0.01 after it had collapsed.
     p.add_argument("--lr-actor", type=float, default=None, help="default: MAPPOConfig")
     p.add_argument("--lr-critic", type=float, default=None, help="default: MAPPOConfig")
     p.add_argument("--entropy-coef", type=float, default=None, help="default: MAPPOConfig")
+    p.add_argument("--epochs", type=int, default=None, help="PPO epochs per update")
+    p.add_argument("--minibatch-size", type=int, default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None, help="cuda / cpu; auto-detected by default")
-    p.add_argument("--export", default="models/policy.onnx", help="ONNX path written each save")
+    p.add_argument(
+        "--export", default=None,
+        help=(
+            "also write the newest policy to this ONNX path on every save. Off by "
+            "default: the newest policy is not the best one, and this is how the "
+            "shipped model was overwritten by a collapsed policy twice. Use "
+            "scripts/export_checkpoint.py on a checkpoint you have evaluated."
+        ),
+    )
     p.add_argument("--fresh", action="store_true", help="ignore existing checkpoints")
     p.add_argument(
         "--resume-from",
@@ -55,6 +83,25 @@ def build_parser() -> argparse.ArgumentParser:
             "precedence, so re-running the same command after a disconnect still resumes."
         ),
     )
+    p.add_argument(
+        "--start-stage", type=int, default=None,
+        help="curriculum stage index to begin at (fresh curriculum state)",
+    )
+    p.add_argument("--promote-win-rate", type=float, default=0.7)
+    p.add_argument("--window", type=int, default=100, help="episodes in the promotion window")
+    p.add_argument("--min-episodes", type=int, default=200, help="floor on episodes per stage")
+    p.add_argument(
+        "--replay-prob", type=float, default=0.5,
+        help="share of episodes drawn from the previous two stages",
+    )
+    p.add_argument(
+        "--stim-prob", type=float, default=0.5,
+        help="share of Stim-capable episodes in which Stimpack is actually available",
+    )
+    p.add_argument(
+        "--attack-prob", type=float, default=0.7,
+        help="share of episodes in which the enemy attack-moves rather than holds",
+    )
     return p
 
 
@@ -64,6 +111,8 @@ def config_overrides(args: argparse.Namespace) -> dict:
         "lr_actor": args.lr_actor,
         "lr_critic": args.lr_critic,
         "entropy_coef": args.entropy_coef,
+        "epochs_per_update": getattr(args, "epochs", None),
+        "minibatch_size": getattr(args, "minibatch_size", None),
     }
     return {k: v for k, v in pairs.items() if v is not None}
 
@@ -91,6 +140,25 @@ def pick_resume_checkpoint(ckpt_dir: Path, resume_from: str | None, fresh: bool)
     return None
 
 
+class WinTracker:
+    """Recent win rate per scenario, so replayed stages stay visible.
+
+    The curriculum's own window only covers the current stage. Once episodes are
+    also drawn from earlier stages, "is it forgetting the even fight while it
+    works on the uneven one" is a question the log has to be able to answer.
+    """
+
+    def __init__(self, window: int = 100):
+        self.window = window
+        self._results: dict = {}
+
+    def record(self, scenario: str, won: bool) -> None:
+        self._results.setdefault(scenario, deque(maxlen=self.window)).append(bool(won))
+
+    def rates(self) -> dict:
+        return {k: sum(v) / len(v) for k, v in self._results.items() if v}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
@@ -98,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from train.export import export_actor
     from train.mappo import MAPPO, MAPPOConfig
-    from train.scenarios import Curriculum
+    from train.parallel import WorkerPool, merge_batches, weights_message
+    from train.scenarios import Curriculum, CurriculumConfig
 
     device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ckpt_dir = Path(args.checkpoint_dir)
@@ -106,9 +175,14 @@ def main(argv: list[str] | None = None) -> int:
     metrics_path = Path(args.metrics) if args.metrics else ckpt_dir / "metrics.jsonl"
 
     overrides = config_overrides(args)
-    cfg = MAPPOConfig(seed=args.seed, device=device, **overrides)
+    curriculum_cfg = CurriculumConfig(
+        promote_win_rate=args.promote_win_rate,
+        window=args.window,
+        min_episodes_per_stage=args.min_episodes,
+        replay_prob=args.replay_prob,
+    )
+    curriculum = Curriculum(config=curriculum_cfg)
 
-    curriculum = Curriculum()
     resume_from = pick_resume_checkpoint(ckpt_dir, args.resume_from, args.fresh)
     if resume_from is not None:
         agent = MAPPO.from_checkpoint(resume_from, device=device, **overrides)
@@ -122,11 +196,20 @@ def main(argv: list[str] | None = None) -> int:
         if overrides:
             print(f"config overrides: {overrides}")
     else:
-        agent = MAPPO(cfg)
+        agent = MAPPO(
+            MAPPOConfig(seed=args.seed, device=device, **{**FRESH_RUN_DEFAULTS, **overrides})
+        )
         print(f"fresh run on {device}")
+    if args.start_stage is not None:
+        curriculum.load_state_dict({"index": args.start_stage})
+        print(f"curriculum forced to stage {curriculum.index} ({curriculum.current.name})")
     print(
         f"lr_actor={agent.cfg.lr_actor} lr_critic={agent.cfg.lr_critic} "
-        f"entropy_coef={agent.cfg.entropy_coef}"
+        f"entropy_coef={agent.cfg.entropy_coef} value_norm={agent.cfg.value_norm} "
+        f"epochs={agent.cfg.epochs_per_update} minibatch={agent.cfg.minibatch_size} "
+        f"workers={args.workers} rollout={args.rollout_steps} "
+        f"decision_frames={args.decision_frames}",
+        flush=True,
     )
 
     writer = None
@@ -137,132 +220,132 @@ def main(argv: list[str] | None = None) -> int:
 
     target_steps = agent.state.global_step + args.steps
     start_wall = time.time()
+    start_step = agent.state.global_step
+    wall_before = agent.state.wall_seconds
     last_saved = agent.state.global_step
+    tracker = WinTracker(window=args.window)
 
     def save() -> None:
         nonlocal last_saved
         path = ckpt_dir / f"ckpt_{agent.state.global_step:09d}.pt"
-        agent.save(path, extra={"curriculum": curriculum.state_dict()})
-        # Export on every save so the newest policy is always deployable, even if
-        # the session dies before training finishes.
-        try:
-            export_actor(agent.actor, args.export)
-        except Exception as exc:  # export must never kill a training run
-            print(f"warning: ONNX export failed: {exc}")
-        last_saved = agent.state.global_step
-        print(f"saved {path.name}")
-
-    def on_update(agent_, stats, curriculum_) -> None:
-        nonlocal last_saved
-        agent_.state.wall_seconds = time.time() - start_wall
-        row = {
-            **stats,
-            "stage": curriculum_.index,
-            "stage_name": curriculum_.current.name,
-            "win_rate": curriculum_.recent_win_rate,
-            "steps_per_second": (
-                (agent_.state.global_step) / max(agent_.state.wall_seconds, 1e-6)
-            ),
-        }
-        agent_.write_metrics(metrics_path, row)
-        if writer:
-            for k, v in row.items():
-                if isinstance(v, (int, float)):
-                    writer.add_scalar(k, v, agent_.state.global_step)
-        print(
-            f"step {agent_.state.global_step:>9,} "
-            f"stage={curriculum_.current.name:<15} "
-            f"win={curriculum_.recent_win_rate:5.1%} "
-            f"pi={stats['policy_loss']:+.4f} v={stats['value_loss']:.4f} "
-            f"H={stats['entropy']:.3f} kl={stats['approx_kl']:+.4f}"
+        agent.save(
+            path,
+            extra={"curriculum": curriculum.state_dict(), "scenario_win_rates": tracker.rates()},
         )
-        # Reward attribution. dealt/taken are the diagnostic pair: taken staying at
-        # zero on a stage with supposedly-hostile enemies means the opponent is not
-        # actually fighting.
-        if "r_damage_dealt" in stats:
-            print(
-                f"{'':>9}  reward: dealt={stats['r_damage_dealt']:+8.1f} "
-                f"taken={stats['r_damage_taken']:+8.1f} "
-                f"kills={stats['r_kills']:+7.1f} deaths={stats['r_deaths']:+7.1f} "
-                f"term={stats['r_terminal']:+7.1f} "
-                f"time={stats.get('r_time', 0.0):+.1f}"
-            )
-        if agent_.state.global_step - last_saved >= CHECKPOINT_EVERY_STEPS:
-            save()
-        if agent_.state.global_step >= target_steps:
-            raise KeyboardInterrupt("target step count reached")
+        if args.export:
+            try:
+                export_actor(agent.actor, args.export)
+            except Exception as exc:  # export must never kill a training run
+                print(f"warning: ONNX export failed: {exc}")
+        last_saved = agent.state.global_step
+        print(f"saved {path.name}", flush=True)
 
-    episodes_before_game = 0
+    worker_cfg = {
+        "mappo": dict(agent.cfg.__dict__),
+        "curriculum": dict(curriculum_cfg.__dict__),
+        "rollout_steps": max(1, args.rollout_steps // max(1, args.workers)),
+        "decision_frames": args.decision_frames,
+        "seed": args.seed,
+        "map": args.map,
+        "stim_prob": args.stim_prob,
+        "attack_prob": args.attack_prob,
+    }
 
-    def on_episode(n, won, reward, curriculum_, advanced) -> None:
-        nonlocal episodes_before_game
-        # ``n`` counts episodes within the current game, and a new bot is created
-        # per game, so accumulate rather than assign -- otherwise the total resets
-        # every time the game restarts.
-        agent.state.episodes = episodes_before_game + n
-        if advanced:
-            print(
-                f"--- curriculum advanced to {curriculum_.current.name} "
-                f"(total {agent.state.episodes:,} episodes) ---"
-            )
-            save()
-
-    from sc2 import maps
-    from sc2.data import Difficulty, Race
-    from sc2.main import run_game
-    from sc2.player import Bot, Computer
-
-    from train.env import MicroTrainerBot
-
-    games = 0
+    pool = WorkerPool(args.workers, worker_cfg)
+    message = weights_message(agent, curriculum)
+    pool.broadcast(message)
+    empty_rounds = 0
     try:
-        # Training spans several games on purpose. The trainer never builds or
-        # mines, so a melee game is one it eventually loses: the built-in AI walks
-        # over and razes the Command Center after roughly twelve minutes, which
-        # previously took the whole run down with it at 184k of 2M steps.
-        #
-        # Earlier attempts to stop the game from ending -- destroying the AI's
-        # economy, spawning immortal "keepalive" units in map corners -- traded one
-        # failure for others: an opponent with nothing left ends the game
-        # instantly, and corner spawning depends on terrain and on debug-order
-        # timing that is awkward to get right. Simply starting a new game is
-        # robust, has no ordering assumptions, and costs about ten seconds against
-        # twelve minutes of play, so under 2% overhead. The agent, optimiser and
-        # curriculum all live outside the game loop and carry across.
         while agent.state.global_step < target_steps:
-            games += 1
-            episodes_before_game = agent.state.episodes
-            trainer = MicroTrainerBot(
-                agent,
-                curriculum=curriculum,
-                rollout_steps=args.rollout_steps,
-                step_every=args.step_every,
-                seed=args.seed + games,
-                on_update=on_update,
-                on_episode=on_episode,
-            )
-            run_game(
-                maps.get(args.map),
-                # The opponent slot is required by the API. It plays a normal game
-                # and will eventually win; that is expected and handled above.
-                [Bot(Race.Terran, trainer), Computer(Race.Terran, Difficulty.VeryEasy)],
-                realtime=False,
-            )
+            rollouts = pool.collect(message)
+            if not rollouts:
+                empty_rounds += 1
+                if empty_rounds >= 5:
+                    raise RuntimeError("no worker produced a rollout in five rounds")
+                continue
+            empty_rounds = 0
+
+            advanced = False
+            rewards: dict = {}
+            for r in rollouts:
+                for ep in r["episodes"]:
+                    agent.state.episodes += 1
+                    tracker.record(ep["scenario"], ep["won"])
+                    # Replays of earlier stages, and episodes of a stage that was
+                    # cleared earlier in this same round, do not count.
+                    if ep["stage_index"] == curriculum.index and curriculum.record(ep["won"]):
+                        advanced = True
+                        print(
+                            f"--- curriculum advanced to {curriculum.current.name} "
+                            f"(total {agent.state.episodes:,} episodes) ---"
+                        )
+                for key, value in r["rewards"].items():
+                    rewards[key] = rewards.get(key, 0.0) + value
+
+            stats = dict(agent.update(merge_batches([r["batch"] for r in rollouts])))
+            for key, value in rewards.items():
+                stats[f"r_{key}"] = value
+
+            elapsed = time.time() - start_wall
+            agent.state.wall_seconds = wall_before + elapsed
+            rates = tracker.rates()
+            row = {
+                **stats,
+                "stage": curriculum.index,
+                "stage_name": curriculum.current.name,
+                "win_rate": curriculum.recent_win_rate,
+                "episodes": agent.state.episodes,
+                # Wall-clock rate of *this* session. The old figure divided the
+                # all-time step count by this session's seconds, which is
+                # meaningless after a resume.
+                "steps_per_second": (agent.state.global_step - start_step) / max(elapsed, 1e-6),
+                **{f"wr_{name}": rate for name, rate in rates.items()},
+            }
+            agent.write_metrics(metrics_path, row)
+            if writer:
+                for k, v in row.items():
+                    if isinstance(v, (int, float)):
+                        writer.add_scalar(k, v, agent.state.global_step)
+            per_scenario = " ".join(f"{name[:6]}={rate:.0%}" for name, rate in rates.items())
             print(
-                f"game {games} ended at step {agent.state.global_step:,} "
-                f"({agent.state.episodes:,} episodes) -- starting another"
+                f"step {agent.state.global_step:>10,} "
+                f"stage={curriculum.current.name:<19} "
+                f"win={curriculum.recent_win_rate:5.1%} "
+                f"pi={stats['policy_loss']:+.4f} v={stats['value_loss']:.4f} "
+                f"ev={stats['explained_variance']:+.2f} "
+                f"H={stats['entropy']:.3f} kl={stats['approx_kl']:+.4f} "
+                f"sps={row['steps_per_second']:.0f} | {per_scenario}",
+                flush=True,
             )
-            save()
+            # Reward attribution. dealt/taken are the diagnostic pair: taken staying
+            # at zero on a stage with supposedly-hostile enemies means the opponent
+            # is not actually fighting.
+            if "r_damage_dealt" in stats:
+                print(
+                    f"{'':>10}  reward: dealt={stats['r_damage_dealt']:+8.1f} "
+                    f"taken={stats['r_damage_taken']:+8.1f} "
+                    f"kills={stats['r_kills']:+7.1f} deaths={stats['r_deaths']:+7.1f} "
+                    f"term={stats['r_terminal']:+7.1f} "
+                    f"time={stats.get('r_time', 0.0):+.1f}",
+                    flush=True,
+                )
+
+            if advanced or agent.state.global_step - last_saved >= CHECKPOINT_EVERY_STEPS:
+                save()
+            message = weights_message(agent, curriculum)
+            if agent.state.global_step < target_steps:
+                pool.broadcast(message)
     except KeyboardInterrupt:
         print("\nstopping")
     finally:
+        pool.stop()
         save()
         if writer:
             writer.close()
         print(
             f"total {agent.state.global_step:,} steps, "
             f"{agent.state.episodes:,} episodes, "
-            f"{games} game(s), "
+            f"{pool.restarts} worker restart(s), "
             f"{(time.time() - start_wall) / 60:.1f} min"
         )
         print(f"metrics: {metrics_path}")
