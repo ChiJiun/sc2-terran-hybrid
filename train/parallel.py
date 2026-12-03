@@ -65,9 +65,37 @@ class _Stop(KeyboardInterrupt):
     subclass because python-sc2 swallows ordinary exceptions raised there."""
 
 
+def stop_on_sigterm() -> None:
+    """Turn SIGTERM into ``_Stop`` so a terminated worker unwinds normally.
+
+    ``WorkerPool`` falls back to ``terminate()`` whenever a worker is in the
+    middle of a rollout, which is nearly always. Dying on the spot left the
+    worker's game instance running with nobody attached to it: after a handful
+    of restarts there were eight orphaned StarCraft processes holding 7 GB.
+    """
+    import signal
+
+    def handler(*_args):
+        raise _Stop()
+
+    signal.signal(signal.SIGTERM, handler)
+
+
+def kill_game_instances() -> None:
+    """Kill every game process this worker launched; safe to call twice."""
+    try:
+        from sc2.sc2process import KillSwitch
+
+        KillSwitch.kill_all()
+    except Exception:  # the game may never have started, or already be gone
+        pass
+
+
 def worker_main(conn, worker_id: int, cfg: dict) -> None:
     """Entry point of one collector process."""
     import os
+
+    stop_on_sigterm()
 
     # One thread each: a dozen workers' worth of BLAS threads fighting over the
     # cores the game instances need is slower than no threading at all.
@@ -136,6 +164,7 @@ def worker_main(conn, worker_id: int, cfg: dict) -> None:
         pass
     finally:
         conn.close()
+        kill_game_instances()
 
 
 class WorkerPool:
@@ -211,5 +240,9 @@ class WorkerPool:
         for proc, conn in self._workers:
             proc.join(timeout=20)
             if proc.is_alive():
+                # Mid-rollout, so it has not read the stop message. SIGTERM is
+                # handled in the worker (stop_on_sigterm); give it time to
+                # close its game before giving up on it.
                 proc.terminate()
+                proc.join(timeout=20)
             conn.close()

@@ -17,7 +17,12 @@ torch = pytest.importorskip("torch")
 from bot.micro.actions import ACTION_DIM  # noqa: E402
 from bot.micro.encoder import OBS_DIM  # noqa: E402
 from train.mappo import MAPPO, MAPPOConfig  # noqa: E402
-from train.parallel import apply_weights, merge_batches, weights_message  # noqa: E402
+from train.parallel import (  # noqa: E402
+    apply_weights,
+    merge_batches,
+    stop_on_sigterm,
+    weights_message,
+)
 from train.scenarios import Curriculum  # noqa: E402
 
 
@@ -71,3 +76,31 @@ def test_the_message_carries_no_torch_storage():
     message = weights_message(MAPPO(MAPPOConfig(seed=0)), Curriculum())
     for part in ("actor", "critic"):
         assert all(isinstance(v, np.ndarray) for v in message[part].values())
+
+
+def test_a_terminated_worker_unwinds_instead_of_dying_on_the_spot():
+    """terminate() is how the pool stops a worker that is mid-rollout. Without a
+    handler the worker's ``finally`` never ran and its game instance was left
+    running: eight of them accumulated over one evening."""
+    import os
+    import signal
+    import time
+
+    before = signal.getsignal(signal.SIGTERM)
+    try:
+        stop_on_sigterm()
+        with pytest.raises(KeyboardInterrupt):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+def test_the_worker_closes_its_game_on_the_way_out():
+    import inspect
+
+    from train import parallel
+
+    source = inspect.getsource(parallel.worker_main)
+    assert "stop_on_sigterm()" in source
+    assert source.index("finally:") < source.index("kill_game_instances()")
