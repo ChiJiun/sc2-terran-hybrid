@@ -234,3 +234,45 @@ def test_all_outputs_are_finite_on_noisy_input():
     for key, arr in out.items():
         if arr.dtype != bool:
             assert np.isfinite(arr).all(), f"{key} contains non-finite values"
+
+
+# --------------------------------------------------------------------------
+# critic context
+# --------------------------------------------------------------------------
+
+
+def test_each_row_carries_the_mean_observation_of_its_own_group():
+    """The PPO update shuffles rows from different steps together. The critic's
+    group context therefore has to travel with the row; a mean over whatever
+    shares a minibatch is not the context the value was predicted from."""
+    buf = RolloutBuffer()
+    first = make_step([1, 2])
+    first.obs[0, 0], first.obs[1, 0] = 2.0, 4.0
+    second = make_step([1, 2, 3], done=True)
+    second.obs[:, 0] = [10.0, 20.0, 30.0]
+    # make_step built ctx from the all-zero obs; rebuild as the encoder would.
+    first.ctx = first.obs.mean(axis=0)
+    second.ctx = second.obs.mean(axis=0)
+    buf.add(first)
+    buf.add(second)
+
+    out = buf.compute()
+    assert out["ctx"].shape == out["obs"].shape and out["ctx"].dtype == np.float32
+    for obs0, ctx0 in zip(out["obs"][:, 0], out["ctx"][:, 0]):
+        assert ctx0 == (3.0 if obs0 in (2.0, 4.0) else 20.0)
+
+
+def test_the_context_defaults_to_the_group_mean():
+    obs = np.zeros((3, OBS_DIM), dtype=np.float32)
+    obs[:, 5] = [1.0, 2.0, 6.0]
+    step = Step(
+        obs=obs,
+        mask=np.ones((3, ACTION_DIM), dtype=bool),
+        action=np.zeros(3, dtype=np.int64),
+        log_prob=np.zeros(3, dtype=np.float32),
+        value=np.zeros(3, dtype=np.float32),
+        reward=np.zeros(3, dtype=np.float32),
+        done=False,
+        unit_tags=np.arange(3, dtype=np.int64),
+    )
+    assert step.ctx.shape == (OBS_DIM,) and step.ctx[5] == pytest.approx(3.0)

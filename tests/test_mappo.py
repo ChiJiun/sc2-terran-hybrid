@@ -19,6 +19,11 @@ from bot.micro.encoder import OBS_DIM
 from train.buffer import RolloutBuffer, Step
 from train.mappo import MAPPO, MAPPOConfig, TrainState
 
+# These tensors are far too small to gain from intra-op threads, and on a
+# machine that is also running game instances the thread pool spends its time
+# spinning: this file took over fifteen minutes instead of two.
+torch.set_num_threads(1)
+
 
 def make_batch(n: int = 256, *, seed: int = 0) -> dict:
     rng = np.random.default_rng(seed)
@@ -416,3 +421,98 @@ def test_buffer_output_feeds_straight_into_update(agent: MAPPO):
     stats = agent.update(buf.compute())
     assert np.isfinite(stats["policy_loss"])
     assert agent.state.global_step == 18
+
+
+# --------------------------------------------------------------------------
+# value normalisation and the critic's group context
+# --------------------------------------------------------------------------
+
+
+def test_value_norm_recovers_the_scale_of_the_returns():
+    from train.mappo import ValueNorm
+
+    vn = ValueNorm()
+    assert not vn.ready and vn.mean == 0.0 and vn.std == 1.0  # identity before any data
+    rng = np.random.default_rng(0)
+    for _ in range(50):
+        vn.update(rng.normal(loc=40.0, scale=25.0, size=4096))
+    assert vn.mean == pytest.approx(40.0, abs=1.0)
+    assert vn.std == pytest.approx(25.0, abs=1.0)
+    x = np.array([-10.0, 40.0, 90.0])
+    assert np.allclose(vn.denormalize(vn.normalize(x)), x)
+
+
+def test_value_norm_is_debiased_from_the_first_update():
+    """A plain exponential average would report a mean near zero after one batch."""
+    from train.mappo import ValueNorm
+
+    vn = ValueNorm()
+    vn.update(np.full(100, 50.0))
+    assert vn.mean == pytest.approx(50.0)
+    assert vn.std == pytest.approx(vn.min_std)  # constant returns: floor, not zero
+
+
+def test_value_norm_is_off_for_configs_that_predate_it():
+    """Old checkpoints hold critics that predict raw returns."""
+    assert MAPPOConfig().value_norm is False
+
+
+def test_critic_learns_large_returns_quickly_with_value_norm():
+    def final_error(value_norm: bool) -> float:
+        agent = MAPPO(MAPPOConfig(seed=0, minibatch_size=64, epochs_per_update=4,
+                                  value_norm=value_norm))
+        batch = make_batch(256)
+        batch["returns"] = np.full(256, 80.0, dtype=np.float32)
+        for _ in range(5):
+            agent.update(batch)
+        _, _, value = agent.select_actions(batch["obs"][:8], batch["mask"][:8])
+        return float(np.abs(value - 80.0).mean())
+
+    assert final_error(True) < 5.0
+    assert final_error(True) < 0.25 * final_error(False)
+
+
+def test_select_actions_reports_values_in_return_units(agent: MAPPO):
+    """GAE mixes values with rewards, so a standardised value must be mapped back."""
+    normed = MAPPO(MAPPOConfig(seed=0, value_norm=True))
+    normed.value_norm.update(np.array([90.0, 110.0]))
+    obs = make_batch(6)["obs"]
+    mask = np.ones((6, ACTION_DIM), dtype=bool)
+    _, _, value = normed.select_actions(obs, mask)
+    with torch.no_grad():
+        raw = normed.critic(torch.as_tensor(obs, device=normed.device)).cpu().numpy()
+    assert np.allclose(value, raw * normed.value_norm.std + normed.value_norm.mean, atol=1e-4)
+
+
+def test_value_norm_statistics_survive_a_checkpoint(tmp_path):
+    a = MAPPO(MAPPOConfig(seed=0, value_norm=True))
+    a.value_norm.update(np.array([10.0, 30.0, 50.0]))
+    path = a.save(tmp_path / "ckpt_000000001.pt")
+    b = MAPPO.from_checkpoint(path)
+    assert b.cfg.value_norm is True
+    assert b.value_norm.mean == pytest.approx(a.value_norm.mean)
+    assert b.value_norm.std == pytest.approx(a.value_norm.std)
+
+
+def test_update_feeds_the_critic_the_stored_group_context(agent: MAPPO, monkeypatch):
+    """Not the mean of whichever rows landed in the same minibatch."""
+    batch = make_batch(128)
+    batch["ctx"] = np.full((128, OBS_DIM), 7.0, dtype=np.float32)
+    seen = []
+    forward = agent.critic.forward
+
+    def spy(obs, group_obs=None):
+        seen.append(group_obs)
+        return forward(obs, group_obs)
+
+    monkeypatch.setattr(agent.critic, "forward", spy)
+    agent.update(batch)
+    assert seen and all(g is not None and bool((g == 7.0).all()) for g in seen)
+
+
+def test_update_reports_explained_variance(agent: MAPPO):
+    batch = make_batch(256)
+    batch["value"] = batch["returns"].copy()  # the collecting critic was perfect
+    assert agent.update(batch)["explained_variance"] == pytest.approx(1.0)
+    batch["value"] = np.zeros(256, dtype=np.float32)  # it knew nothing
+    assert agent.update(batch)["explained_variance"] == pytest.approx(0.0, abs=1e-6)
