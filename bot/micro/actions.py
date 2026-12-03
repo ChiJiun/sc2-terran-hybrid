@@ -92,3 +92,36 @@ def legal_mask(
     mask[MicroAction.ATTACK_WEAKEST] = has_enemies
     mask[MicroAction.STIM] = bool(can_stim) and not bool(is_stimmed) and hp_fraction > 0.25
     return mask
+
+
+STIM_CAPABLE = frozenset({"MARINE", "MARAUDER"})
+"""Unit types that have a Stimpack ability at all."""
+
+
+def unit_mask(unit, *, can_stim: bool, has_enemies: bool = True) -> list[bool]:
+    """``legal_mask`` for one live unit, reading its state off the unit itself.
+
+    Training and the ladder bot used to build their masks separately, and they
+    drifted: the trainer passed ``is_stimmed=False`` for every unit on every
+    step while the bot passed the real buff, so the two sides disagreed about
+    when STIM was legal. Deriving every per-unit input here, in the module both
+    sides already share, leaves the caller only the one thing it genuinely
+    knows -- whether Stimpack has been researched.
+    """
+    # Imported here rather than at module level so this module's import graph
+    # stays a leaf for everything that only needs the action ids.
+    from bot.common.unit_types import unit_type_name
+    from bot.micro.encoder import health_fraction, is_stimmed
+
+    capable = unit_type_name(unit).upper() in STIM_CAPABLE
+    return legal_mask(
+        has_enemies=has_enemies,
+        can_stim=bool(can_stim) and capable,
+        is_stimmed=is_stimmed(unit),
+        hp_fraction=health_fraction(unit),
+    )
+
+
+def group_masks(units, *, can_stim: bool, has_enemies: bool = True) -> list[list[bool]]:
+    """One mask row per unit, index-aligned with ``encode_group``'s output."""
+    return [unit_mask(u, can_stim=can_stim, has_enemies=has_enemies) for u in units]

@@ -74,6 +74,13 @@ MAX_ENGAGEMENT_SECONDS = 60.0
 """Episodes are short by design; this only has to bound the time feature."""
 
 
+def _clip(value: float, low: float, high: float) -> float:
+    """Scalar clamp. ``np.clip`` on a Python float costs tens of microseconds in
+    dispatch overhead, and the encoder clamps some thirty values per unit per
+    step -- it was most of the encoder's run time."""
+    return low if value < low else high if value > high else value
+
+
 def health_fraction(unit: UnitView) -> float:
     """Combined health+shield fraction in [0, 1].
 
@@ -86,7 +93,7 @@ def health_fraction(unit: UnitView) -> float:
     top = float(getattr(unit, "health_max", 0.0)) + float(getattr(unit, "shield_max", 0.0))
     if top <= 0.0:
         return 0.0
-    return float(np.clip(cur / top, 0.0, 1.0))
+    return _clip(cur / top, 0.0, 1.0)
 
 
 def _is_stimmed(unit: UnitView) -> float:
@@ -106,11 +113,43 @@ def _is_stimmed(unit: UnitView) -> float:
     return 0.0
 
 
+def is_stimmed(unit: UnitView) -> bool:
+    """Whether the unit is currently under Stimpack. Public form of the
+    observation feature, shared with the action mask so the two cannot disagree."""
+    return _is_stimmed(unit) > 0.0
+
+
+# Supply cost by unit type name. Only what differs from the fallback of 1.0 has
+# to be listed; the table exists so that the strength-ratio feature means the
+# same thing in training (which has no game-data table to ask) as on the ladder,
+# where the bot reports real supply. Before this the trainer passed raw unit
+# counts, which undercounts every Marauder by half.
+_SUPPLY_COST = {
+    "ZERGLING": 0.5, "BANELING": 0.5,
+    "MARAUDER": 2.0, "GHOST": 2.0, "HELLION": 2.0, "HELLIONTANK": 2.0, "WIDOWMINE": 2.0,
+    "WIDOWMINEBURROWED": 2.0, "VIKINGFIGHTER": 2.0, "VIKINGASSAULT": 2.0, "MEDIVAC": 2.0,
+    "RAVEN": 2.0, "CYCLONE": 3.0, "SIEGETANK": 3.0, "SIEGETANKSIEGED": 3.0, "LIBERATOR": 3.0,
+    "LIBERATORAG": 3.0, "BANSHEE": 3.0, "THOR": 6.0, "THORAP": 6.0, "BATTLECRUISER": 6.0,
+    "ROACH": 2.0, "ROACHBURROWED": 2.0, "HYDRALISK": 2.0, "QUEEN": 2.0, "INFESTOR": 2.0,
+    "MUTALISK": 2.0, "CORRUPTOR": 2.0, "RAVAGER": 3.0, "LURKERMP": 3.0, "LURKERMPBURROWED": 3.0,
+    "SWARMHOSTMP": 3.0, "VIPER": 3.0, "BROODLORD": 4.0, "ULTRALISK": 6.0,
+    "ZEALOT": 2.0, "STALKER": 2.0, "SENTRY": 2.0, "ADEPT": 2.0, "HIGHTEMPLAR": 2.0,
+    "DARKTEMPLAR": 2.0, "PHOENIX": 2.0, "IMMORTAL": 4.0, "ARCHON": 4.0, "VOIDRAY": 4.0,
+    "DISRUPTOR": 4.0, "ORACLE": 3.0, "COLOSSUS": 6.0, "CARRIER": 6.0, "TEMPEST": 5.0,
+    "OVERLORD": 0.0, "OVERSEER": 0.0, "LARVA": 0.0, "EGG": 0.0, "INTERCEPTOR": 0.0, "MULE": 0.0,
+}
+
+
+def army_supply(units: Iterable[UnitView]) -> float:
+    """Supply cost of ``units``; the value to pass as ``own_supply``/``enemy_supply``."""
+    return float(sum(_SUPPLY_COST.get(unit_type_name(u).upper(), 1.0) for u in units))
+
+
 def _rel(target: Vec2, origin: Vec2) -> tuple[float, float]:
     """Offset from ``origin`` to ``target``, scaled by vision and clipped."""
     dx = (float(target.x) - float(origin.x)) / VISION_RADIUS
     dy = (float(target.y) - float(origin.y)) / VISION_RADIUS
-    return float(np.clip(dx, -1.0, 1.0)), float(np.clip(dy, -1.0, 1.0))
+    return _clip(dx, -1.0, 1.0), _clip(dy, -1.0, 1.0)
 
 
 def _pos(unit: UnitView) -> Vec2:
@@ -179,7 +218,7 @@ def encode_unit(
     cd = float(getattr(unit, "weapon_cooldown", 0.0))
     off_x, off_y = _rel(army_centroid, origin)
     out[0] = health_fraction(unit)
-    out[1] = float(np.clip(cd / MAX_WEAPON_COOLDOWN, 0.0, 1.0))
+    out[1] = _clip(cd / MAX_WEAPON_COOLDOWN, 0.0, 1.0)
     out[2] = _is_stimmed(unit)
     out[3] = off_x
     out[4] = off_y
@@ -213,8 +252,8 @@ def encode_unit(
     ratio = 0.5 if total <= 0.0 else float(own_supply) / total
     out[GLOBAL_SLICE.start] = ratio
     out[GLOBAL_SLICE.start + 1] = 1.0 - ratio
-    out[GLOBAL_SLICE.start + 2] = float(
-        np.clip(engagement_seconds / MAX_ENGAGEMENT_SECONDS, 0.0, 1.0)
+    out[GLOBAL_SLICE.start + 2] = _clip(
+        float(engagement_seconds) / MAX_ENGAGEMENT_SECONDS, 0.0, 1.0
     )
     return out
 
