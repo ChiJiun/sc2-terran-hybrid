@@ -164,3 +164,46 @@ def test_stop_signals_work_even_when_sigint_was_inherited_as_ignored():
     finally:
         for signum, handler in before.items():
             signal.signal(signum, handler)
+
+
+# --------------------------------------------------------------------------
+# action prior
+# --------------------------------------------------------------------------
+
+
+def test_action_prior_parses_names_and_rejects_unknown_ones():
+    from train.train_micro import parse_action_prior
+
+    assert parse_action_prior(None) == {}
+    assert parse_action_prior("attack_nearest=4, STIM=2.5") == {"ATTACK_NEAREST": 4.0, "STIM": 2.5}
+    with pytest.raises(ValueError):
+        parse_action_prior("CHARGE=1")
+
+
+def test_action_prior_makes_the_fresh_policy_attack_and_stim():
+    import numpy as np
+
+    from bot.micro.actions import ACTION_DIM, MicroAction
+    from bot.micro.encoder import OBS_DIM
+    from train.train_micro import apply_action_prior
+
+    agent = MAPPO(MAPPOConfig(seed=0))
+    apply_action_prior(agent.actor, {"ATTACK_NEAREST": 4.0, "STIM": 4.0})
+    obs = torch.as_tensor(np.random.default_rng(0).uniform(-1, 1, (64, OBS_DIM)), dtype=torch.float32)
+
+    no_stim = torch.ones((64, ACTION_DIM), dtype=torch.bool)
+    no_stim[:, MicroAction.STIM] = False
+    with torch.no_grad():
+        probs = torch.softmax(agent.actor(obs, no_stim), dim=-1)
+    assert bool((probs.argmax(dim=-1) == MicroAction.ATTACK_NEAREST).all())
+    assert 0.75 < float(probs[:, MicroAction.ATTACK_NEAREST].mean()) < 0.9  # still explores
+
+    with torch.no_grad():
+        probs = torch.softmax(agent.actor(obs, torch.ones((64, ACTION_DIM), dtype=torch.bool)), dim=-1)
+    both = probs[:, MicroAction.ATTACK_NEAREST] + probs[:, MicroAction.STIM]
+    assert float(both.mean()) > 0.85
+    assert float(probs[:, MicroAction.STIM].mean()) > 0.35
+
+
+def test_action_prior_is_off_unless_asked_for():
+    assert build_parser().parse_args([]).action_prior is None

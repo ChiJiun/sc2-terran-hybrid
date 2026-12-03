@@ -85,6 +85,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--action-prior", default=None, metavar="NAME=BIAS,...",
+        help="fresh runs only: start the policy biased towards these actions, "
+             "e.g. ATTACK_NEAREST=4,STIM=4 (see apply_action_prior)",
+    )
+    p.add_argument(
         "--start-stage", type=int, default=None,
         help="curriculum stage index to begin at (fresh curriculum state)",
     )
@@ -116,6 +121,48 @@ def config_overrides(args: argparse.Namespace) -> dict:
         "minibatch_size": getattr(args, "minibatch_size", None),
     }
     return {k: v for k, v in pairs.items() if v is not None}
+
+
+def parse_action_prior(text: str | None) -> dict:
+    """``"ATTACK_NEAREST=4,STIM=4"`` -> ``{"ATTACK_NEAREST": 4.0, "STIM": 4.0}``."""
+    from bot.micro.actions import MicroAction
+
+    prior: dict = {}
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, _, value = part.partition("=")
+        name = name.strip().upper()
+        if name not in MicroAction.__members__:
+            raise ValueError(f"unknown action {name!r}; choose from {list(MicroAction.__members__)}")
+        prior[name] = float(value)
+    return prior
+
+
+def apply_action_prior(actor, prior: dict) -> None:
+    """Start the policy near a known-reasonable behaviour instead of near uniform.
+
+    Adds a constant to the output-layer bias of the named actions. A freshly
+    initialised actor has logits of about zero, so afterwards the policy picks
+    those actions with probability roughly ``e^b / (k e^b + 13 - k)`` wherever
+    they are legal, and its argmax is exactly "attack, and Stim when allowed".
+
+    Why this exists: a uniform policy spends ten of its thirteen actions walking
+    in random directions, loses every even fight, and with a reward shared by
+    the whole squad one unit's choice to shoot rather than walk is a faint
+    signal -- from scratch the win rate on the mirror stage was still 12% after
+    550k steps, against 46% for plain attack-move. Starting from attack-move
+    lets the budget go on what attack-move does not do.
+    """
+    import torch
+
+    from bot.micro.actions import MicroAction
+
+    last = actor.net[-1]
+    with torch.no_grad():
+        for name, value in prior.items():
+            last.bias[int(MicroAction[name])] += float(value)
 
 
 def pick_resume_checkpoint(ckpt_dir: Path, resume_from: str | None, fresh: bool) -> Path | None:
@@ -215,6 +262,10 @@ def main(argv: list[str] | None = None) -> int:
             MAPPOConfig(seed=args.seed, device=device, **{**FRESH_RUN_DEFAULTS, **overrides})
         )
         print(f"fresh run on {device}")
+        prior = parse_action_prior(args.action_prior)
+        if prior:
+            apply_action_prior(agent.actor, prior)
+            print(f"action prior: {prior}")
     if args.start_stage is not None:
         curriculum.load_state_dict({"index": args.start_stage})
         print(f"curriculum forced to stage {curriculum.index} ({curriculum.current.name})")
