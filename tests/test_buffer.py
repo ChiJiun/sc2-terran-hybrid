@@ -149,12 +149,12 @@ def test_compute_emits_one_row_per_unit_step_with_correct_dtypes():
         assert out[key].dtype == np.float32
 
 
-def test_a_dead_unit_does_not_bootstrap_past_its_death():
-    """A Marine that stops appearing has died; its trajectory must terminate.
+def test_a_dead_unit_does_not_bootstrap_from_a_value_of_its_own():
+    """A Marine that stops appearing has died; it has no state to value.
 
-    Unit 2 is present only at t=0. Even though we deliberately hand it a large
-    ``last_value``, that value must be ignored -- there is no future for a dead
-    unit. Unit 1 survives and is the control: it does consume its bootstrap.
+    Unit 2 is present only at t=0. The large ``last_value`` deliberately handed
+    to it must be ignored. What it does get is the team's future, here the
+    surviving unit's bootstrap -- see the tests below.
     """
     buf = RolloutBuffer(gamma=1.0, lam=1.0)
     buf.add(make_step([1, 2], reward=0.0, value=0.0))
@@ -166,8 +166,59 @@ def test_a_dead_unit_does_not_bootstrap_past_its_death():
     alive = out["advantage"][tags == 1]
 
     assert dead.size == 1
-    assert dead[0] == pytest.approx(0.0), "dead unit must ignore its last_value"
+    assert dead[0] == pytest.approx(5.0), "the team's future, not its own last_value"
     assert alive[-1] == pytest.approx(5.0), "surviving unit consumes its bootstrap"
+
+
+def test_a_dead_unit_is_credited_with_what_the_team_goes_on_to_earn():
+    """The reward is shared, and the episode does not end with one unit.
+
+    Cutting a unit's return at its death pays for staying alive: the unit that
+    walks into the fight forfeits the kills and the win, the one that hangs back
+    collects them. Trained that way, a policy started at attack-move unlearned
+    attacking.
+    """
+    gamma = 0.9
+    buf = RolloutBuffer(gamma=gamma, lam=1.0)
+    buf.add(make_step([1, 2], reward=1.0))            # unit 2 dies after this
+    buf.add(make_step([1], reward=2.0))
+    buf.add(make_step([1], reward=20.0, done=True))   # the team wins
+    out = buf.compute()
+
+    survivor_first = out["returns"][out["unit_tags"] == 1][0]
+    dead = out["returns"][out["unit_tags"] == 2]
+    assert dead.size == 1
+    assert dead[0] == pytest.approx(1.0 + gamma * 2.0 + gamma**2 * 20.0)
+    assert dead[0] == pytest.approx(survivor_first), "same step, same team, same return"
+
+
+def test_the_teams_future_stops_at_the_end_of_the_episode():
+    """Nothing from the next episode may leak into a unit that died in this one."""
+    buf = RolloutBuffer(gamma=1.0, lam=1.0)
+    buf.add(make_step([1, 2], reward=1.0))
+    buf.add(make_step([1], reward=3.0, done=True))
+    buf.add(make_step([8, 9], reward=100.0))          # next episode, new units
+    buf.add(make_step([8, 9], reward=100.0, done=True))
+    out = buf.compute()
+    assert out["returns"][out["unit_tags"] == 2][0] == pytest.approx(4.0)
+
+
+def test_a_unit_that_dies_as_the_team_loses_shares_the_loss():
+    buf = RolloutBuffer(gamma=1.0, lam=1.0)
+    buf.add(make_step([1, 2], reward=0.0))
+    buf.add(make_step([1], reward=-20.0, done=True))
+    out = buf.compute()
+    assert out["returns"][out["unit_tags"] == 2][0] == pytest.approx(-20.0)
+
+
+def test_a_cut_off_episode_continues_with_the_survivors_estimate():
+    gamma = 0.5
+    buf = RolloutBuffer(gamma=gamma, lam=1.0)
+    buf.add(make_step([1, 2, 3], reward=0.0))         # unit 3 dies after this
+    buf.add(make_step([1, 2], reward=4.0))            # rollout ends mid-episode
+    out = buf.compute(last_values={1: 6.0, 2: 10.0})  # survivors expect 8 on average
+    dead = out["returns"][out["unit_tags"] == 3]
+    assert dead[0] == pytest.approx(gamma * 4.0 + gamma**2 * 8.0)
 
 
 def test_unit_tags_align_row_for_row_with_the_other_outputs():

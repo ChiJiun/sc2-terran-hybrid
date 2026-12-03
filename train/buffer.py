@@ -100,16 +100,50 @@ class RolloutBuffer:
     def clear(self) -> None:
         self._steps.clear()
 
+    def _team_tail(self, last_values: dict) -> tuple[np.ndarray, float]:
+        """Discounted team reward still to come after each step, within its episode.
+
+        ``tail[t]`` is ``R[t+1] + gamma R[t+2] + ...`` up to the end of the
+        episode step ``t`` belongs to, and zero when ``t`` is that end. An
+        episode cut off by the end of the rollout continues with the mean
+        bootstrap value of the units that were still acting on its last step.
+        Returns ``(tail, team_bootstrap)``.
+        """
+        final = self._steps[-1]
+        alive = [float(last_values[int(t)]) for t in final.unit_tags if int(t) in last_values]
+        team_bootstrap = float(np.mean(alive)) if alive else 0.0
+
+        tail = np.zeros(len(self._steps), dtype=np.float64)
+        carry = team_bootstrap
+        for t in reversed(range(len(self._steps))):
+            step = self._steps[t]
+            after = 0.0 if step.done else carry
+            tail[t] = after
+            # The reward is shared, so every row of a step holds the same number.
+            team_reward = float(step.reward.mean()) if step.reward.size else 0.0
+            carry = team_reward + self.gamma * after
+        return tail, team_bootstrap
+
     def compute(self, last_values: Optional[dict] = None) -> dict:
         """Flatten storage and attach advantages.
 
         ``last_values`` maps unit tag to its bootstrap value for units still
-        alive at the cutoff. Units absent from the map bootstrap from 0.0, which
-        is correct for units that died: their trajectory genuinely ends.
+        alive at the cutoff.
+
+        A unit that dies stops acting, but the reward is the team's, and the
+        team's episode goes on. Its last transition is therefore credited with
+        everything the team earns from then until the episode ends (see
+        ``_team_tail``). Ending the trajectory at the death with nothing more to
+        come -- what this used to do -- pays each unit for the time it stays
+        alive rather than for what it contributes: the units that walk into the
+        fight die first and forfeit the kills and the win, the ones that hang
+        back collect them. PPO learned exactly that, and a policy started at
+        attack-move went from 66% to 24% on the mirror stage in 150k steps.
         """
         if not self._steps:
             raise ValueError("cannot compute() an empty buffer")
         last_values = last_values or {}
+        tail, team_bootstrap = self._team_tail(last_values)
 
         # Group each unit's transitions into its own trajectory, preserving order.
         per_unit: dict[int, list[tuple[int, int]]] = {}
@@ -124,13 +158,20 @@ class RolloutBuffer:
             r = np.array([self._steps[t].reward[i] for t, i in idx], dtype=np.float32)
             v = np.array([self._steps[t].value[i] for t, i in idx], dtype=np.float32)
             d = np.array([self._steps[t].done for t, _ in idx], dtype=bool)
-            # A unit that stops appearing has died: terminate its trajectory so
-            # no value bootstraps past its death.
-            if idx[-1][0] < len(self._steps) - 1:
-                d[-1] = True
+            last_t = idx[-1][0]
+            bootstrap = float(last_values.get(tag, 0.0))
+            if not d[-1]:
+                if last_t < len(self._steps) - 1:
+                    # Died mid-episode: no state of its own to bootstrap from,
+                    # so the rest of the team's episode is added as reward.
+                    r[-1] += self.gamma * tail[last_t]
+                    d[-1] = True
+                elif tag not in last_values:
+                    # Died on the very last step of the rollout: the team's
+                    # future is the survivors' estimate of it.
+                    bootstrap = team_bootstrap
             a, g = compute_gae(
-                r, v, d, gamma=self.gamma, lam=self.lam,
-                last_value=float(last_values.get(tag, 0.0)),
+                r, v, d, gamma=self.gamma, lam=self.lam, last_value=bootstrap,
             )
             for k, (t, i) in enumerate(idx):
                 s = self._steps[t]
