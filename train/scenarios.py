@@ -162,6 +162,21 @@ class CurriculumConfig:
     """Floor on time spent per stage; prevents an early lucky streak from
     skipping a skill the later stages assume."""
 
+    replay_prob: float = 0.0
+    """Chance that an episode is drawn from an already-cleared stage instead of
+    the current one. Zero keeps the original strictly-sequential curriculum.
+
+    Without replay the final stage is *all* the policy trains on for the rest of
+    the run, and the final stage is the one it is meant to be losing. The model
+    that comes out is then a specialist in a fight the ladder bot should not be
+    taking, and has had hundreds of thousands of steps to forget the even fight
+    it will actually meet. Replayed episodes never count towards promotion.
+    """
+
+    replay_depth: int = 2
+    """How many stages back replay reaches. The earliest stages (Marines against
+    a handful of Zerglings) teach nothing once cleared, so they are not replayed."""
+
 
 class Curriculum:
     """Tracks progress and decides when to advance a stage."""
@@ -194,6 +209,19 @@ class Curriculum:
             return 0.0
         window = self._results[-self.cfg.window :]
         return sum(window) / len(window)
+
+    def sample(self, rng) -> tuple[int, Scenario]:
+        """Stage index and scenario for the next episode.
+
+        Usually the current stage; with ``replay_prob`` one of the previous
+        ``replay_depth`` stages. The index is returned so the caller can tell a
+        replayed episode apart and keep it out of the promotion window.
+        """
+        lowest = max(0, self.index - self.cfg.replay_depth)
+        if self.index > lowest and rng.random() < self.cfg.replay_prob:
+            i = rng.randrange(lowest, self.index)
+            return i, self.stages[i]
+        return self.index, self.stages[self.index]
 
     def record(self, won: bool) -> bool:
         """Log an episode result. Returns True if the stage advanced."""

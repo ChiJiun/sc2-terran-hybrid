@@ -1,4 +1,4 @@
-"""Micro training environment, built as a StarCraft II bot.
+"""Micro scenarios in the real game engine: the base for training and evaluation.
 
 Design decision: inverted control
 ---------------------------------
@@ -6,134 +6,458 @@ python-sc2 drives an async event loop and calls ``on_step``; Gymnasium expects a
 synchronous ``env.step(action)`` that the *caller* drives. Bridging the two means
 running the game in another thread or process and passing observations over
 queues, which adds a deadlock surface and makes every training bug look like a
-hang.
+hang. So the control flow is inverted instead: the bot *is* the environment.
+``ScenarioBot`` owns the episode lifecycle and calls four small hooks; the
+trainer and the evaluator are subclasses that fill them in.
 
-So the control flow is inverted instead: this class *is* the environment and the
-rollout collector. ``on_step`` encodes the observation, asks the policy for
-actions, dispatches them, computes the reward for the previous transition, and
-triggers a PPO update when the buffer is full. No threads, no queues, and a
-crash produces a normal Python traceback.
+What this file got wrong before, and why it mattered
+-----------------------------------------------------
+Each of these was measured in the running game, not inferred from the code. The
+first three together mean the win rates logged by every run before this rewrite
+described the built-in AI's mood more than the policy.
 
-Scenarios are created with the debug API on an empty map, so one game process
-serves thousands of short episodes without the cost of loading a new map.
+* **The enemy was not passive.** Scenario enemies were spawned for player 2,
+  which is the built-in AI the game requires as an opponent. It adopts any unit
+  it is given: a probe watched spawned Marines walk from the scenario back to
+  the AI's base within seconds. Fights happened only when the AI felt like it,
+  and whole stretches of a run show our units taking zero damage while farming
+  kill reward on its workers until the episode timed out. Enemies are now
+  spawned for player 3 -- an empty slot with no AI behind it -- and given their
+  one order (attack-move, or nothing) by us through ``debug_control_enemy``.
+* **Everything on the map counted as the scenario.** Any enemy unit anywhere,
+  including the AI's freshly built workers, kept an episode from ending in a
+  win. Scenario units are now identified by owner.
+* **Each game opened with a phantom episode.** Debug orders land a frame late,
+  so the first step saw the starting workers and no enemy, scored an instant
+  "win", and respawned on top of the first spawn. Episodes now start only once
+  the spawn is confirmed.
+* **Stim was a no-op.** Stimpack was never researched in the training game, so
+  the STIM action did nothing for three full runs while the mask advertised it
+  as legal. It is now researched for real at game start.
+* **The policy decided every 16 game frames; the ladder bot decides every 8.**
+  ``step_every=4`` multiplied python-sc2's own default ``game_step`` of 4. That
+  is slower than a Marine's weapon cooldown, so stutter-stepping could not be
+  expressed, and three out of four observations were fetched and thrown away.
+* **Fights always faced east**, and RETREAT walked towards the enemy; see
+  ``train/episode.py``.
 """
 
 from __future__ import annotations
 
 import random
-from typing import Optional
+import traceback
+from typing import Optional, Sequence
 
 import numpy as np
 from sc2.bot_ai import BotAI
+from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId
+from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 
-from bot.micro.actions import ACTION_DIM, legal_mask
+from bot.micro.actions import group_masks
 from bot.micro.dispatcher import MicroDispatcher
-from bot.micro.encoder import OBS_DIM, encode_group, health_fraction
+from bot.micro.encoder import army_supply, encode_group
 from train.buffer import RolloutBuffer, Step
-from train.mappo import MAPPO, MAPPOConfig
-from train.reward import CombatSnapshot, RewardConfig, step_reward
-from train.scenarios import Curriculum, Scenario, UnitGroup
+from train.episode import EpisodeResult, EpisodeSpec, sample_episode
+from train.reward import CombatSnapshot, RewardBreakdown, RewardConfig, step_reward
+from train.scenarios import Curriculum
 
-ENEMY_PLAYER_ID = 2
-ALLY_PLAYER_ID = 1
+SCENARIO_ENEMY_OWNER = 3
+"""Player slot the scenario's enemies belong to.
+
+Slot 1 is us and slot 2 is the built-in AI. Slot 3 exists on the map (Flat64 has
+four start locations) but nobody occupies it, so its units are hostile to us and
+controlled by nothing but the engine's auto-acquire -- and by us, once
+``debug_control_enemy`` is on.
+"""
+
+DECISION_FRAMES = 8
+"""Game frames between decisions. Matches the ladder bot, which runs micro every
+``MICRO_EVERY_N_STEPS`` (2) steps of python-sc2's default ``game_step`` (4)."""
+
+SETUP_GAME_STEP = 32
+"""Coarse stepping while Stimpack researches; nothing needs to react then."""
+
+SETUP_TIMEOUT_SECONDS = 400.0
+SPAWN_WAIT_STEPS = 12
+REATTACK_EVERY = 12
+"""Decisions between re-issuing the enemy's attack-move (about 4 s). One order
+at spawn is not enough: a group that reaches its destination without finding
+anyone goes idle, and a kiting policy would then be rewarded for being lost."""
+
+PLACEHOLDER_STRUCTURE = UnitTypeId.SUPPLYDEPOT
+"""The one building the built-in AI is left with; see ``_neuter_opponent``."""
 
 
-class MicroTrainerBot(BotAI):
-    """Runs episodic combat scenarios and trains a MAPPO policy on them."""
+class ScenarioBot(BotAI):
+    """Runs combat episodes back to back in one game.
+
+    Subclasses implement ``next_episode`` and ``decide`` and may override
+    ``on_transition``, ``on_episode_end`` and ``after_decision``.
+    """
 
     def __init__(
         self,
-        agent: MAPPO,
         *,
-        curriculum: Optional[Curriculum] = None,
-        rollout_steps: int = 2048,
+        decision_frames: int = DECISION_FRAMES,
         reward_config: Optional[RewardConfig] = None,
-        step_every: int = 4,
-        seed: int = 0,
-        on_update=None,
-        on_episode=None,
     ):
         super().__init__()
-        self.agent = agent
-        self.curriculum = curriculum or Curriculum()
-        self.buffer = RolloutBuffer(gamma=agent.cfg.gamma, lam=agent.cfg.gae_lambda)
-        self.rollout_steps = rollout_steps
+        self.decision_frames = int(decision_frames)
         self.reward_cfg = reward_config or RewardConfig()
-        self.step_every = step_every
-        self.rng = random.Random(seed)
-        self.on_update = on_update
-        self.on_episode = on_episode
 
         self.dispatcher: Optional[MicroDispatcher] = None
         self.episodes = 0
+        self.spawn_failures = 0
         self.episode_reward = 0.0
-        self.reward_totals: dict = {
-            "damage_dealt": 0.0, "damage_taken": 0.0, "kills": 0.0,
-            "deaths": 0.0, "terminal": 0.0, "time": 0.0,
-        }
-        self._prev_snapshot: Optional[CombatSnapshot] = None
-        self._pending: Optional[dict] = None
-        self._episode_start_time = 0.0
-        self._spawning = False
-        self._centre: Optional[Point2] = None
+        self.finished = False
 
+        self._phase = "setup"
+        self._spec: Optional[EpisodeSpec] = None
+        self._prev_snapshot: Optional[CombatSnapshot] = None
+        self._episode_start_time = 0.0
+        self._decisions = 0
+        self._spawn_wait = 0
+        self._centre: Optional[Point2] = None
+        self._barracks_attempts = 0
+        self._placeholder_requested = False
+
+    # ------------------------------------------------------------------
+    # hooks
+    # ------------------------------------------------------------------
+
+    def next_episode(self) -> Optional[EpisodeSpec]:
+        """The next episode to run, or None to leave the game."""
+        raise NotImplementedError
+
+    def decide(self, obs: np.ndarray, masks: np.ndarray, allies, enemies) -> Sequence[int]:
+        """One action id per row of ``obs``."""
+        raise NotImplementedError
+
+    def on_transition(self, breakdown: RewardBreakdown, done: bool) -> None:
+        """Reward for the previous decision, now that its outcome is visible."""
+
+    def on_episode_end(self, result: EpisodeResult) -> None:
+        pass
+
+    def after_decision(self) -> None:
+        pass
+
+    # ------------------------------------------------------------------
+    # game loop
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
         self.dispatcher = MicroDispatcher(self)
         self._centre = self.game_info.map_center
-        # Free resources and instant builds so scenario setup never stalls on
-        # economy; this bot never mines anything.
-        await self.client.debug_fast_build()
-        # Reveal the map so enemy structures are visible to debug_kill_unit below.
+        # Reveal the map so the built-in AI's units can be seen and cleared, and
+        # take control of enemy units so slot 3 can be given its one order.
         await self.client.debug_show_map()
-        await self._reset_episode()
+        await self.client.debug_control_enemy()
+        self._phase = "setup"
+        self.client.game_step = SETUP_GAME_STEP
+        # Pays for the Tech Lab and the research. It also pays the built-in AI,
+        # and that turns out to be load-bearing: left with a depot and its
+        # starting 50 minerals it concedes on the spot, with the cheat's 5000 it
+        # stays in the game.
+        await self.client.debug_all_resources()
+        await self._create_barracks()
 
     async def on_step(self, iteration: int) -> None:
-        if self._spawning:
-            return
-        if iteration % self.step_every != 0:
-            return
+        # python-sc2 catches any Exception raised here, logs it, resigns the
+        # game and returns normally -- so a bug in the environment would show up
+        # as an endless series of short games rather than as a failure. Turn it
+        # into something that actually stops the process.
+        try:
+            await self._step()
+        except Exception:
+            traceback.print_exc()
+            raise SystemExit(3)
 
+    async def _step(self) -> None:
+        if self._phase == "done":
+            return
+        if self._phase == "setup":
+            await self._setup_step()
+            return
+        if self._phase == "reset":
+            await self._begin_episode()
+            return
+        if self._phase == "spawn":
+            if not self._spawn_ready():
+                self._spawn_wait += 1
+                if self._spawn_wait > SPAWN_WAIT_STEPS:
+                    # Never observed, but a short spawn must not become an
+                    # episode: it would be scored, and it is not the scenario.
+                    self.spawn_failures += 1
+                    await self._respawn()
+                return
+            self._start_episode()
+        await self._run_step()
+
+    # ------------------------------------------------------------------
+    # setup: research Stimpack for real
+    # ------------------------------------------------------------------
+
+    async def _create_barracks(self) -> None:
+        # A few offsets, because a debug-created structure on an unbuildable
+        # spot is silently dropped and the start location varies per game.
+        distance = (9.0, 12.0, 7.0, 14.0)[self._barracks_attempts % 4]
+        self._barracks_attempts += 1
+        position = self.start_location.towards(self._centre, distance)
+        await self.client.debug_create_unit([[UnitTypeId.BARRACKS, 1, position, self.player_id]])
+
+    async def _setup_step(self) -> None:
+        if self.time > SETUP_TIMEOUT_SECONDS:
+            raise RuntimeError("scenario setup did not finish; see train/env.py")
+        if not await self._neuter_opponent():
+            return
+        if UpgradeId.STIMPACK in self.state.upgrades:
+            self.client.game_step = self.decision_frames
+            self._phase = "reset"
+            return
+        labs = self.structures(UnitTypeId.BARRACKSTECHLAB).ready
+        if labs:
+            if labs.first.is_idle:
+                labs.first(AbilityId.BARRACKSTECHLABRESEARCH_STIMPACK)
+            return
+        barracks = self.structures(UnitTypeId.BARRACKS).ready
+        if barracks:
+            if barracks.first.is_idle and not self.structures(UnitTypeId.BARRACKSTECHLAB):
+                barracks.first.build(UnitTypeId.BARRACKSTECHLAB)
+        elif not self.structures(UnitTypeId.BARRACKS) and self.time > 3.0 * self._barracks_attempts:
+            await self._create_barracks()
+
+    async def _neuter_opponent(self) -> bool:
+        """Reduce the built-in AI to a single supply depot. True once done.
+
+        The game needs a second player to exist and ends the moment that player
+        has no structures, but nothing says the structure has to be useful. A
+        lone depot cannot train a worker, so the AI has no economy, no army and
+        nothing to decide -- which matters twice over: nothing of its can wander
+        into a scenario, and the cheat that pays for our Stimpack research also
+        hands *it* 5000 minerals, which it would otherwise spend on a base.
+        """
+        placeholders = [s for s in self.enemy_structures if s.type_id == PLACEHOLDER_STRUCTURE]
+        others = [s for s in self.enemy_structures if s.type_id != PLACEHOLDER_STRUCTURE]
+        if placeholders:
+            doomed = [s.tag for s in others] + [u.tag for u in self.enemy_units]
+            if doomed:
+                await self.client.debug_kill_unit(doomed)
+            return not others
+        if others and not self._placeholder_requested:
+            self._placeholder_requested = True
+            anchor = others[0].position.towards(self._centre, 8.0)
+            opponent = 3 - self.player_id
+            await self.client.debug_create_unit([[PLACEHOLDER_STRUCTURE, 1, anchor, opponent]])
+        return False
+
+    # ------------------------------------------------------------------
+    # episode lifecycle
+    # ------------------------------------------------------------------
+
+    async def _begin_episode(self) -> None:
+        spec = self.next_episode()
+        if spec is None:
+            self._phase = "done"
+            self.finished = True
+            await self.client.leave()
+            return
+        self._spec = spec
+        await self._respawn()
+
+    async def _respawn(self) -> None:
+        await self._clear_field()
+        await self._spawn(self._spec)
+        self._phase = "spawn"
+        self._spawn_wait = 0
+
+    async def _clear_field(self) -> None:
+        """Remove the previous episode's units.
+
+        Also removes anything the built-in AI owns beyond its placeholder depot.
+        After ``_neuter_opponent`` there should be nothing, so this is a guard
+        rather than a mechanism.
+        """
+        doomed = [u.tag for u in self.units]
+        doomed += [u.tag for u in self.enemy_units]
+        doomed += [s.tag for s in self.enemy_structures if s.type_id != PLACEHOLDER_STRUCTURE]
+        if doomed:
+            await self.client.debug_kill_unit(doomed)
+
+    async def _spawn(self, spec: EpisodeSpec) -> None:
+        cx, cy = self._centre.x, self._centre.y
+        commands = []
+        for owner, placements in (
+            (self.player_id, spec.allies),
+            (SCENARIO_ENEMY_OWNER, spec.enemies),
+        ):
+            for p in placements:
+                unit_type = getattr(UnitTypeId, p.unit_type)
+                commands.append([unit_type, 1, Point2((cx + p.dx, cy + p.dy)), owner])
+        await self.client.debug_create_unit(commands)
+
+    def _spawn_ready(self) -> bool:
+        return (
+            len(self._own_army()) == len(self._spec.allies)
+            and len(self._enemy_army()) == len(self._spec.enemies)
+        )
+
+    def _start_episode(self) -> None:
+        self._phase = "run"
+        self._prev_snapshot = None
+        self._episode_start_time = float(self.time)
+        self._decisions = 0
+        self.episode_reward = 0.0
+        self._allies_start = len(self._spec.allies)
+        self._enemies_start = len(self._spec.enemies)
+
+    async def _run_step(self) -> None:
+        spec = self._spec
         allies = self._own_army()
         enemies = self._enemy_army()
-        now = float(self.time)
-        timed_out = (now - self._episode_start_time) >= self.curriculum.current.max_seconds
+        elapsed = float(self.time) - self._episode_start_time
+        timed_out = elapsed >= spec.scenario.max_seconds
         done = not allies or not enemies or timed_out
 
         snapshot = self._snapshot(allies, enemies)
-        self._finish_pending(snapshot, done)
+        if self._prev_snapshot is not None:
+            breakdown = step_reward(
+                self._prev_snapshot, snapshot, config=self.reward_cfg, done=done
+            )
+            self.episode_reward += breakdown.total
+            self.on_transition(breakdown, done)
 
         if done:
-            await self._end_episode(snapshot)
+            self.episodes += 1
+            self.on_episode_end(
+                EpisodeResult(
+                    scenario=spec.scenario.name,
+                    stage_index=spec.stage_index,
+                    won=bool(not enemies and allies),
+                    timed_out=bool(timed_out and allies and enemies),
+                    seconds=elapsed,
+                    allies_start=self._allies_start,
+                    enemies_start=self._enemies_start,
+                    allies_left=len(allies),
+                    enemies_left=len(enemies),
+                    reward=self.episode_reward,
+                    stim=spec.stim,
+                    enemy_attacks=spec.enemy_attacks,
+                )
+            )
+            await self._begin_episode()
             return
 
+        ally_list = list(allies)
+        enemy_list = list(enemies)
         obs = encode_group(
-            list(allies),
-            list(allies),
-            list(enemies),
-            own_supply=float(len(allies)),
-            enemy_supply=float(len(enemies)),
-            engagement_seconds=now - self._episode_start_time,
+            ally_list,
+            ally_list,
+            enemy_list,
+            own_supply=army_supply(ally_list),
+            enemy_supply=army_supply(enemy_list),
+            engagement_seconds=elapsed,
         )
-        masks = np.asarray(
-            [
-                legal_mask(
-                    has_enemies=True,
-                    can_stim=self.curriculum.current.allow_stim,
-                    is_stimmed=False,
-                    hp_fraction=health_fraction(u),
-                )
-                for u in allies
-            ],
-            dtype=bool,
+        masks = np.asarray(group_masks(ally_list, can_stim=spec.stim), dtype=bool)
+        actions = self.decide(obs, masks, ally_list, enemy_list)
+
+        rx, ry = spec.rally_offset
+        rally = Point2((self._centre.x + rx, self._centre.y + ry))
+        self.dispatcher.dispatch(ally_list, list(actions), enemy_list, rally_point=rally)
+
+        if spec.enemy_attacks and self._decisions % REATTACK_EVERY == 0:
+            target = allies.center
+            for foe in enemy_list:
+                foe.attack(target)
+
+        self._prev_snapshot = snapshot
+        self._decisions += 1
+        self.after_decision()
+
+    # ------------------------------------------------------------------
+    # helpers
+    # ------------------------------------------------------------------
+
+    def _own_army(self):
+        """Our scenario units. Nothing else of ours is mobile: the starting
+        workers die in the first reset and no production is ever queued."""
+        return self.units
+
+    def _enemy_army(self):
+        """The scenario's enemies -- by owner, so that whatever the built-in AI
+        has standing around its base is neither observed nor required dead."""
+        return self.enemy_units.filter(lambda u: u.owner_id == SCENARIO_ENEMY_OWNER)
+
+    @staticmethod
+    def _snapshot(allies, enemies) -> CombatSnapshot:
+        return CombatSnapshot(
+            ally_health={u.tag: float(u.health + u.shield) for u in allies},
+            enemy_health={u.tag: float(u.health + u.shield) for u in enemies},
         )
+
+
+class MicroTrainerBot(ScenarioBot):
+    """Collects rollouts for a MAPPO agent, and by default trains it in place.
+
+    With ``sync`` set the bot only collects: each full rollout is handed to
+    ``sync(batch, episodes, reward_totals)``, which is expected to return once
+    the agent's weights and the curriculum have been brought up to date. That is
+    how the parallel trainer runs several games against one learner.
+    """
+
+    def __init__(
+        self,
+        agent,
+        *,
+        curriculum: Optional[Curriculum] = None,
+        rollout_steps: int = 2048,
+        reward_config: Optional[RewardConfig] = None,
+        decision_frames: int = DECISION_FRAMES,
+        seed: int = 0,
+        on_update=None,
+        on_episode=None,
+        sync=None,
+        rotate: bool = True,
+        stim_prob: float = 0.5,
+        attack_prob: float = 0.7,
+    ):
+        super().__init__(decision_frames=decision_frames, reward_config=reward_config)
+        self.agent = agent
+        self.curriculum = curriculum or Curriculum()
+        self.buffer = RolloutBuffer(gamma=agent.cfg.gamma, lam=agent.cfg.gae_lambda)
+        self.rollout_steps = rollout_steps
+        self.rng = random.Random(seed)
+        self.on_update = on_update
+        self.on_episode = on_episode
+        self.sync = sync
+        self.rotate = rotate
+        self.stim_prob = stim_prob
+        self.attack_prob = attack_prob
+
+        self.reward_totals: dict = {
+            "damage_dealt": 0.0, "damage_taken": 0.0, "kills": 0.0,
+            "deaths": 0.0, "terminal": 0.0, "time": 0.0,
+        }
+        self._pending: Optional[dict] = None
+        self._episode_log: list[EpisodeResult] = []
+
+    # ------------------------------------------------------------------
+
+    def next_episode(self) -> Optional[EpisodeSpec]:
+        index, scenario = self.curriculum.sample(self.rng)
+        return sample_episode(
+            scenario,
+            self.rng,
+            stage_index=index,
+            rotate=self.rotate,
+            stim_prob=self.stim_prob,
+            attack_prob=self.attack_prob,
+        )
+
+    def decide(self, obs, masks, allies, enemies):
         action, log_prob, value = self.agent.select_actions(obs, masks)
-
-        self.dispatcher.dispatch(list(allies), action.tolist(), enemies, rally_point=self._centre)
-
         # The reward for these actions is only known next step, so the transition
         # is held here and completed once the outcome is observed.
         self._pending = {
@@ -144,24 +468,12 @@ class MicroTrainerBot(BotAI):
             "value": value,
             "tags": np.asarray([u.tag for u in allies], dtype=np.int64),
         }
-        self._prev_snapshot = snapshot
+        return action.tolist()
 
-        if self.buffer.num_transitions >= self.rollout_steps:
-            self._learn()
-
-    # ------------------------------------------------------------------
-    # rollout bookkeeping
-    # ------------------------------------------------------------------
-
-    def _finish_pending(self, snapshot: CombatSnapshot, done: bool) -> None:
-        if self._pending is None or self._prev_snapshot is None:
+    def on_transition(self, breakdown: RewardBreakdown, done: bool) -> None:
+        p = self._pending
+        if p is None:
             return
-        breakdown = step_reward(
-            self._prev_snapshot, snapshot, config=self.reward_cfg, done=done
-        )
-        team_reward = breakdown.total
-        self.episode_reward += team_reward
-
         # Accumulate the components so a suspicious training curve can be
         # attributed. Damage *taken* is the one to watch: if it stays at zero on a
         # stage whose enemies are supposed to fight back, the opponent is not
@@ -173,7 +485,6 @@ class MicroTrainerBot(BotAI):
         self.reward_totals["terminal"] += breakdown.terminal
         self.reward_totals["time"] += breakdown.time
 
-        p = self._pending
         n = len(p["tags"])
         self.buffer.add(
             Step(
@@ -185,139 +496,55 @@ class MicroTrainerBot(BotAI):
                 # Shared team reward: micro outcomes are genuinely joint, and
                 # crediting the unit that landed the last shot would reward
                 # timing rather than positioning.
-                reward=np.full(n, team_reward, dtype=np.float32),
+                reward=np.full(n, breakdown.total, dtype=np.float32),
                 done=done,
                 unit_tags=p["tags"],
             )
         )
         self._pending = None
 
+    def on_episode_end(self, result: EpisodeResult) -> None:
+        if self.sync is not None:
+            self._episode_log.append(result)
+            return
+        # Replayed episodes of an earlier stage do not count towards promotion.
+        advanced = False
+        if result.stage_index == self.curriculum.index:
+            advanced = self.curriculum.record(result.won)
+        if self.on_episode:
+            self.on_episode(self.episodes, result.won, result.reward, self.curriculum, advanced)
+
+    def after_decision(self) -> None:
+        if self.buffer.num_transitions >= self.rollout_steps:
+            self._learn()
+
+    # ------------------------------------------------------------------
+
     def _learn(self) -> None:
-        batch = self.buffer.compute()
-        stats = self.agent.update(batch)
+        # The rollout is cut mid-episode. The decision just taken has not been
+        # rewarded yet and is not in the buffer, but the critic has already
+        # valued its state -- which is exactly the bootstrap value the units
+        # still alive need. Without it every cut-off trajectory was scored as if
+        # the episode had ended there with nothing more to come.
+        last_values: dict = {}
+        if self._pending is not None:
+            last_values = {
+                int(tag): float(v)
+                for tag, v in zip(self._pending["tags"], self._pending["value"])
+            }
+        batch = self.buffer.compute(last_values)
         self.buffer.clear()
-        # Surface the reward attribution alongside the losses, then reset so each
-        # report covers only the most recent rollout.
-        stats = dict(stats)
-        for key, value in self.reward_totals.items():
-            stats[f"r_{key}"] = value
+        totals = dict(self.reward_totals)
+        for key in self.reward_totals:
             self.reward_totals[key] = 0.0
+
+        if self.sync is not None:
+            episodes, self._episode_log = self._episode_log, []
+            self.sync(batch, episodes, totals)
+            return
+
+        stats = dict(self.agent.update(batch))
+        for key, value in totals.items():
+            stats[f"r_{key}"] = value
         if self.on_update:
             self.on_update(self.agent, stats, self.curriculum)
-
-    # ------------------------------------------------------------------
-    # episode lifecycle
-    # ------------------------------------------------------------------
-
-    async def _end_episode(self, snapshot: CombatSnapshot) -> None:
-        won = snapshot.enemies_alive == 0 and snapshot.allies_alive > 0
-        self.episodes += 1
-        advanced = self.curriculum.record(won)
-        if self.on_episode:
-            self.on_episode(self.episodes, won, self.episode_reward, self.curriculum, advanced)
-        await self._reset_episode()
-
-    async def _reset_episode(self) -> None:
-        """Clear the field and spawn the current stage.
-
-        Guarded by ``_spawning`` because debug orders take a frame or two to take
-        effect; stepping the policy in between would encode a half-built
-        scenario and inject garbage into the buffer.
-        """
-        self._spawning = True
-        try:
-            await self._clear_field()
-            await self._spawn(self.curriculum.current)
-        finally:
-            self._spawning = False
-        self.episode_reward = 0.0
-        self._prev_snapshot = None
-        self._pending = None
-        self._episode_start_time = float(self.time)
-
-    async def _clear_field(self) -> None:
-        """Remove the previous scenario. Structures are spared so both players keep a base and the game does not end mid-reset."""
-        doomed = [
-            u.tag
-            for u in self.all_units
-            if not u.is_structure
-        ]
-        if doomed:
-            await self.client.debug_kill_unit(doomed)
-
-    async def _spawn(self, scenario: Scenario) -> None:
-        centre = self._centre or self.game_info.map_center
-        offset = scenario.separation / 2.0
-        commands = []
-        for group in scenario.allies:
-            commands += self._group_commands(
-                group, Point2((centre.x - offset, centre.y)), ALLY_PLAYER_ID, scenario
-            )
-        for group in scenario.enemies:
-            commands += self._group_commands(
-                group, Point2((centre.x + offset, centre.y)), ENEMY_PLAYER_ID, scenario
-            )
-        if commands:
-            await self.client.debug_create_unit(commands)
-
-    def _group_commands(
-        self, group: UnitGroup, anchor: Point2, player: int, scenario: Scenario
-    ) -> list:
-        count = group.count
-        if scenario.randomize_counts:
-            # +-1 unit, floored at one. Enough variation to prevent memorising a
-            # single layout without changing what the stage is testing.
-            count = max(1, count + self.rng.randint(-1, 1))
-        unit_type = getattr(UnitTypeId, group.unit_type, None)
-        if unit_type is None:
-            return []
-        commands = []
-        for _ in range(count):
-            jitter = Point2(
-                (
-                    anchor.x + self.rng.uniform(-group.spread, group.spread),
-                    anchor.y + self.rng.uniform(-group.spread, group.spread),
-                )
-            )
-            commands.append([unit_type, 1, jitter, player])
-        return commands
-
-    # ------------------------------------------------------------------
-    # opponent
-    # ------------------------------------------------------------------
-    #
-    # There is deliberately no opponent controller here. An earlier version
-    # drove the enemy group with the scripted micro, which never worked:
-    # StarCraft II only accepts orders for units the client owns, so every
-    # command aimed at the enemy group was silently discarded by the engine while
-    # the code cheerfully counted them as issued.
-    #
-    # The opponent is therefore the engine's own auto-acquire behaviour. Units
-    # shoot whatever comes into range without being told to, which gives a fixed
-    # and reproducible baseline -- more useful for an A/B comparison than a
-    # smarter but noisier opponent would be. Scenario difficulty comes from
-    # composition instead; see train/scenarios.py.
-
-    # ------------------------------------------------------------------
-    # helpers
-    # ------------------------------------------------------------------
-
-    def _own_army(self):
-        """Our scenario combat units."""
-        return self.units.filter(
-            lambda u: not u.is_structure
-            and u.can_attack
-           
-        ).ready
-
-    def _enemy_army(self):
-        return self.enemy_units.filter(
-            lambda u: not u.is_structure
-        ).ready
-
-    @staticmethod
-    def _snapshot(allies, enemies) -> CombatSnapshot:
-        return CombatSnapshot(
-            ally_health={u.tag: float(u.health + u.shield) for u in allies},
-            enemy_health={u.tag: float(u.health + u.shield) for u in enemies},
-        )

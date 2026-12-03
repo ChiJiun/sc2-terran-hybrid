@@ -248,3 +248,41 @@ def test_custom_scenario_composes_from_unit_groups():
     )
     assert custom.ally_count == 4
     assert custom.is_symmetric
+
+
+# --------------------------------------------------------------------------
+# replay of cleared stages
+# --------------------------------------------------------------------------
+
+
+def _at_stage(index: int, **cfg) -> Curriculum:
+    c = Curriculum(config=CurriculumConfig(**cfg))
+    c.index = index
+    return c
+
+
+def test_without_replay_every_episode_is_the_current_stage():
+    import random
+
+    c = _at_stage(3)
+    rng = random.Random(0)
+    assert {c.sample(rng)[0] for _ in range(200)} == {3}
+
+
+def test_replay_draws_only_from_the_stages_just_cleared():
+    import random
+
+    c = _at_stage(4, replay_prob=0.5, replay_depth=2)
+    rng = random.Random(0)
+    drawn = [c.sample(rng) for _ in range(2000)]
+    assert {i for i, _ in drawn} == {2, 3, 4}
+    assert all(scenario is c.stages[i] for i, scenario in drawn)
+    current = sum(1 for i, _ in drawn if i == 4) / len(drawn)
+    assert current == pytest.approx(0.5, abs=0.05)
+
+
+def test_the_first_stage_has_nothing_to_replay():
+    import random
+
+    c = _at_stage(0, replay_prob=1.0)
+    assert c.sample(random.Random(0)) == (0, c.stages[0])
