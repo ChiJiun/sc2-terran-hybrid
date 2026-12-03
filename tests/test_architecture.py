@@ -93,10 +93,12 @@ def test_the_offline_modules_really_do_import_without_sc2():
     assert "sc2" not in sys.modules, "test environment unexpectedly has sc2 loaded"
     import bot.common.unit_types  # noqa: F401
     import bot.macro.build_order  # noqa: F401
+    import bot.macro.placement  # noqa: F401
     import bot.micro.actions  # noqa: F401
     import bot.micro.encoder  # noqa: F401
     import bot.micro.rl_policy  # noqa: F401
     import bot.micro.scripted  # noqa: F401
+    import bot.tactics.army  # noqa: F401
 
 
 def test_the_encoder_and_action_space_are_shared_not_duplicated():
