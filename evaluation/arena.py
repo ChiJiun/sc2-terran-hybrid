@@ -29,6 +29,7 @@ import json
 import math
 import os
 import statistics
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -249,6 +250,7 @@ def _instrumented_bot(micro_mode: str, model_path: Optional[str]):
             super().__init__(**kwargs)
             self.eval_exception: Optional[str] = None
             self.eval_started = False
+            self.eval_result: Optional[str] = None
 
         async def on_start(self) -> None:
             try:
@@ -265,7 +267,37 @@ def _instrumented_bot(micro_mode: str, model_path: Optional[str]):
                 self.eval_exception = f"on_step raised {exc!r}"
                 raise
 
+        async def on_end(self, result) -> None:
+            # burnysc2 calls this with the final result *before* it saves the
+            # replay; remembering it lets a failed save keep the outcome.
+            self.eval_result = getattr(result, "name", None)
+            await super().on_end(result)
+
     return EvalBot(micro_mode=micro_mode, model_path=model_path)
+
+
+# aiohttp caps a websocket message at 4 MiB by default and burnysc2 does not
+# raise it, so fetching the replay of a long, order-heavy game (the rl micro
+# issues hundreds of thousands of orders) fails after the game has ended.
+WS_MAX_MSG_SIZE = 256 * 1024 * 1024
+
+
+@contextmanager
+def larger_ws_messages(limit: int = WS_MAX_MSG_SIZE):
+    """Raise aiohttp's websocket message cap for connections opened inside."""
+    import aiohttp
+
+    original = aiohttp.ClientSession.ws_connect
+
+    def ws_connect(self, *args, **kwargs):
+        kwargs.setdefault("max_msg_size", limit)
+        return original(self, *args, **kwargs)
+
+    aiohttp.ClientSession.ws_connect = ws_connect
+    try:
+        yield
+    finally:
+        aiohttp.ClientSession.ws_connect = original
 
 
 def classify_outcome(
@@ -317,32 +349,42 @@ def play_match(
     os.environ["MICRO_MODE"] = micro_mode
     opponent = f"{opponent_race}/{difficulty}"
     bot = _instrumented_bot(micro_mode, model_path)
+    post_game_error = None
     try:
-        result = run_game(
-            maps.get(map_name),
-            [
-                Bot(Race.Terran, bot),
-                Computer(Race[opponent_race], Difficulty[difficulty], ai_build=AIBuild[ai_build]),
-            ],
-            realtime=False,
-            save_replay_as=save_replay_as,
-            random_seed=random_seed,
-            game_time_limit=game_time_limit,
-        )
+        with larger_ws_messages():
+            result = run_game(
+                maps.get(map_name),
+                [
+                    Bot(Race.Terran, bot),
+                    Computer(Race[opponent_race], Difficulty[difficulty], ai_build=AIBuild[ai_build]),
+                ],
+                realtime=False,
+                save_replay_as=save_replay_as,
+                random_seed=random_seed,
+                game_time_limit=game_time_limit,
+            )
     except Exception as exc:
-        # An errored game is recorded rather than raised so one crash does not
-        # discard an otherwise complete evaluation batch. It is *not* a loss.
-        return MatchResult(
-            opponent=opponent,
-            micro_mode=micro_mode,
-            won=False,
-            game_seconds=_game_seconds(bot),
-            error=getattr(bot, "eval_exception", None) or f"{type(exc).__name__}: {exc}",
-            map_name=map_name,
-        )
-
-    outcome = result[0] if isinstance(result, list) else result
-    outcome_name = getattr(outcome, "name", None) if outcome is not None else None
+        recorded = getattr(bot, "eval_result", None)
+        if recorded is None or getattr(bot, "eval_exception", None):
+            # An errored game is recorded rather than raised so one crash does
+            # not discard an otherwise complete evaluation batch. It is *not*
+            # a loss.
+            return MatchResult(
+                opponent=opponent,
+                micro_mode=micro_mode,
+                won=False,
+                game_seconds=_game_seconds(bot),
+                error=getattr(bot, "eval_exception", None) or f"{type(exc).__name__}: {exc}",
+                map_name=map_name,
+            )
+        # The game ended and the bot was told its result; only the post-game
+        # steps (replay save, leave) failed. Excluding such games would drop
+        # long games systematically, so keep the outcome and note the failure.
+        outcome_name = recorded
+        post_game_error = f"{type(exc).__name__}: {exc}"
+    else:
+        outcome = result[0] if isinstance(result, list) else result
+        outcome_name = getattr(outcome, "name", None) if outcome is not None else None
     won, error = classify_outcome(
         requested_mode=micro_mode,
         outcome=outcome_name,
@@ -351,7 +393,18 @@ def play_match(
         final_mode=bot.micro_mode,
         policy_loaded=bot.policy is not None,
     )
-    replay = save_replay_as if save_replay_as and Path(save_replay_as).exists() else None
+    replay = (
+        save_replay_as
+        if save_replay_as and Path(save_replay_as).exists() and Path(save_replay_as).stat().st_size > 0
+        else None
+    )
+    details = {
+        "final_micro_mode": bot.micro_mode,
+        "policy_loaded": bot.policy is not None,
+        "policy_failures": getattr(bot, "_policy_failures", 0),
+    }
+    if post_game_error:
+        details["post_game_error"] = post_game_error
     return MatchResult(
         opponent=opponent,
         micro_mode=micro_mode,
@@ -361,11 +414,7 @@ def play_match(
         result=outcome_name or "",
         map_name=map_name,
         replay=replay,
-        details={
-            "final_micro_mode": bot.micro_mode,
-            "policy_loaded": bot.policy is not None,
-            "policy_failures": getattr(bot, "_policy_failures", 0),
-        },
+        details=details,
     )
 
 

@@ -309,3 +309,150 @@ def test_classify_rl_fallbacks_are_errors():
 def test_classify_missing_result_is_an_error():
     assert classify(outcome=None)[1] is not None
     assert classify(outcome="Undecided")[1] is not None
+
+
+# --------------------------------------------------------------------------
+# a failure after the game ended (replay save) keeps the outcome
+# --------------------------------------------------------------------------
+
+
+def _fake_match(monkeypatch, run_game):
+    """play_match with SC2 replaced: run_game(bot) stands in for the engine."""
+    sc2_main = pytest.importorskip("sc2.main")
+    from sc2 import maps
+    from sc2.bot_ai import BotAI
+
+    import evaluation.arena as arena
+
+    class FakeBot(BotAI):
+        def __init__(self):
+            super().__init__()
+            self.eval_exception = None
+            self.eval_started = True
+            self.eval_result = None
+            self.micro_mode = "rl"
+            self.policy = object()
+
+    bot = FakeBot()
+    monkeypatch.setattr(arena, "_instrumented_bot", lambda mode, model: bot)
+    monkeypatch.setattr(maps, "get", lambda name: name)
+    monkeypatch.setattr(sc2_main, "run_game", lambda *a, **kw: run_game(bot, kw))
+    return arena.play_match
+
+
+def test_replay_save_failure_after_the_game_keeps_the_result(monkeypatch, tmp_path):
+    """burnysc2 saves the replay after on_end; a long rl game's replay can
+    exceed the websocket cap and raise there. The game itself is valid."""
+    from sc2.protocol import ConnectionAlreadyClosedError
+
+    replay = tmp_path / "g.SC2Replay"
+
+    def run_game(bot, kw):
+        assert kw["save_replay_as"] == str(replay)
+        bot.eval_result = "Victory"  # what EvalBot.on_end records
+        raise ConnectionAlreadyClosedError("Game has already ended")
+
+    play_match = _fake_match(monkeypatch, run_game)
+    r = play_match("AutomatonLE", "Hard", "rl", model_path="m.onnx",
+                   save_replay_as=str(replay))
+    assert r.error is None and r.won and r.result == "Victory"
+    assert r.replay is None
+    assert "Game has already ended" in r.details["post_game_error"]
+
+
+def test_failure_before_the_game_ended_is_still_an_error(monkeypatch):
+    play_match = _fake_match(monkeypatch, lambda bot, kw: _closed())
+    r = play_match("AutomatonLE", "Hard", "rl", model_path="m.onnx")
+    assert r.error and "Connection already closed" in r.error
+    assert not r.won
+
+
+def _closed():
+    from sc2.protocol import ConnectionAlreadyClosedError
+
+    raise ConnectionAlreadyClosedError("Connection already closed.")
+
+
+def test_eval_bot_records_the_result_handed_to_on_end():
+    import asyncio
+
+    pytest.importorskip("sc2")
+    from sc2.data import Result
+
+    from evaluation.arena import _instrumented_bot
+
+    bot = _instrumented_bot("scripted", None)
+    assert bot.eval_result is None
+    try:
+        asyncio.run(bot.on_end(Result.Victory))
+    except Exception:
+        pass  # the base on_end reads game state this test has none of
+    assert bot.eval_result == "Victory"
+
+
+def test_websocket_cap_is_raised_while_a_game_runs(monkeypatch):
+    import aiohttp
+
+    original = aiohttp.ClientSession.ws_connect
+
+    def run_game(bot, kw):
+        assert aiohttp.ClientSession.ws_connect is not original
+        bot.eval_result = "Defeat"
+        return None
+
+    play_match = _fake_match(monkeypatch, run_game)
+    play_match("AutomatonLE", "Hard", "rl", model_path="m.onnx")
+    assert aiohttp.ClientSession.ws_connect is original
+
+
+def test_larger_ws_messages_receives_a_message_over_4_mib():
+    """End to end against a real websocket: aiohttp's default 4 MiB cap is the
+    one burnysc2 hits when fetching a large replay."""
+    import asyncio
+
+    aiohttp = pytest.importorskip("aiohttp")
+    from aiohttp import web
+
+    from evaluation.arena import larger_ws_messages
+
+    payload = b"x" * (5 * 1024 * 1024)
+
+    async def handler(request):
+        ws = web.WebSocketResponse(max_msg_size=0)
+        await ws.prepare(request)
+        await ws.receive()
+        await ws.send_bytes(payload)
+        await ws.close()
+        return ws
+
+    async def fetch(url):
+        async with aiohttp.ClientSession() as session:
+            ws = await session.ws_connect(url)
+            await ws.send_bytes(b"go")
+            try:
+                return len(await ws.receive_bytes())
+            except TypeError:  # aiohttp's WSMessageTypeError on an oversized frame
+                return None
+            finally:
+                await ws.close()
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_get("/ws", handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        url = f"http://127.0.0.1:{port}/ws"
+        try:
+            default = await fetch(url)
+            with larger_ws_messages():
+                raised = await fetch(url)
+        finally:
+            await runner.cleanup()
+        return default, raised
+
+    default, raised = asyncio.run(scenario())
+    assert default is None  # reproduces the failure
+    assert raised == len(payload)
