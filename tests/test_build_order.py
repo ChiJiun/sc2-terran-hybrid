@@ -65,6 +65,36 @@ def test_first_depot_waits_for_14_supply(planner: MacroPlanner):
     assert Intent.BUILD_SUPPLY in planner.plan(opening(supply_used=14, minerals=100))
 
 
+@pytest.mark.parametrize("cap", [9, 11, 13, 14])
+def test_first_depot_is_built_when_the_cap_is_below_the_opening_timing(
+    planner: MacroPlanner, cap: int
+):
+    """A start at 8/13 never reaches 14 supply. Waiting for it left the bot at
+    13/13 with one Command Center and a growing bank for the whole game."""
+    early = opening(supply_used=cap - 2, supply_cap=cap, supply_left=2, minerals=100)
+    assert Intent.BUILD_SUPPLY not in planner.plan(early)
+    for used in (cap - 1, cap):
+        s = opening(supply_used=used, supply_cap=cap, supply_left=cap - used, minerals=100)
+        assert planner.depots_wanted(s) == 1
+        assert Intent.BUILD_SUPPLY in planner.plan(s)
+
+
+def test_first_depot_is_built_once_however_the_game_started(planner: MacroPlanner):
+    """Walk the supply up from several starts: exactly one Depot is asked for
+    before the cap is hit, and none once it is on the way."""
+    for start, cap in ((8, 13), (12, 15), (6, 10), (15, 15)):
+        asked_at = None
+        for used in range(start, cap + 1):
+            s = opening(supply_used=used, supply_cap=cap, supply_left=cap - used)
+            if planner.depots_wanted(s):
+                asked_at = used
+                break
+        assert asked_at is not None and asked_at <= cap, (start, cap)
+        started = opening(supply_used=asked_at, supply_cap=cap, supply_left=cap - asked_at,
+                          supply_depots_pending=1)
+        assert planner.depots_wanted(started) == 0
+
+
 def test_does_not_build_supply_with_plenty_spare(planner: MacroPlanner):
     assert Intent.BUILD_SUPPLY not in planner.plan(state(supply_left=40))
 

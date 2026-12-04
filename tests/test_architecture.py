@@ -209,3 +209,35 @@ def test_every_field_the_bot_feeds_the_encoder_is_populated():
     assert not missing, (
         f"hybrid_bot reads {sorted(missing)} but the executor never populates them"
     )
+
+
+def _bot_calls(name: str) -> list[ast.Call]:
+    tree = ast.parse((PROJECT_ROOT / "bot" / "hybrid_bot.py").read_text(encoding="utf-8"))
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if called == name:
+                found.append(node)
+    return found
+
+
+def test_the_bot_builds_its_action_mask_with_the_function_the_trainer_uses():
+    """The deployed half of ``test_the_trainer_does_not_build_its_own_action_mask``.
+
+    Two hand-written masks drifted once already (the trainer passed
+    ``is_stimmed=False`` for every unit while the bot passed the real buff).
+    """
+    assert not _bot_calls("legal_mask")
+    assert len(_bot_calls("group_masks")) == 1
+
+
+def test_the_bot_reports_the_supply_of_the_fight_not_of_the_whole_army():
+    """Training feeds ``army_supply`` of the two sides that are fighting. The bot
+    used to pass its whole army against everything visible on the map, so the
+    strength feature drifted from the training distribution in long games."""
+    (call,) = _bot_calls("encode_group")
+    kwargs = {k.arg: ast.unparse(k.value) for k in call.keywords}
+    assert kwargs["own_supply"].startswith("army_supply(")
+    assert kwargs["enemy_supply"].startswith("army_supply(")

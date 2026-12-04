@@ -219,6 +219,11 @@ class MacroConfig:
     """Past three bases, expand when the bank shows income outrunning spend."""
 
     first_depot_supply: int = 14
+    """Opening timing from the standard 12/15 start."""
+
+    first_depot_margin: int = 1
+    """Also build the first Depot this close to the cap, whatever the supply."""
+
     supply_lookahead_seconds: float = 30.0
     """Depot build time (21 s) plus the walk and a margin."""
 
@@ -438,7 +443,11 @@ class MacroPlanner:
         if room <= 0:
             return 0
         if s.supply_depots + s.supply_depots_pending == 0:
-            return 1 if s.supply_used >= cfg.first_depot_supply else 0
+            # The opening timing alone is not a safe trigger: a game that starts
+            # with a lower cap (8/13 was seen on the retail client) can never
+            # reach it and sits supply-blocked with no Depot for the whole game.
+            trigger = min(cfg.first_depot_supply, s.supply_cap - cfg.first_depot_margin)
+            return 1 if s.supply_used >= trigger else 0
 
         predicted = s.supply_used + (
             cfg.supply_lookahead_seconds * self.supply_growth_per_second(s) * cfg.supply_safety

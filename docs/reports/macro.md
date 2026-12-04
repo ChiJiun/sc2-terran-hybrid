@@ -8,6 +8,7 @@
 - **細分全部無法下結論。** 每格只有 1 場；單格、依種族、依難度、另一張地圖（1/3 對 0/3）、Rush build（3/3 對 0/3）各自的區間都重疊。
 - **`MICRO_MODE=rl` 能執行但贏不了。** 策略有載入、沒有例外，macro 照常運作（11 分鐘 200 人口），但同一格 scripted 9.4 分鐘獲勝、RL 兩場都打到 30 分鐘平手。遙測顯示現行 `models/policy.onnx` 在 12–18 分鐘的交戰裡攻擊動作不到 3%（第 7.2 節）。這是策略本身的問題，不在這份報告的範圍，已列在第 11 節。
 - **每步耗時（scripted）**：平均 4.6 ms、p50 1.5 ms、p99 33 ms、最大 128 ms（1 場）。RL 模式 200 人口時平均 13.8 ms、p99 131 ms，成本在 `bot/micro` 的觀測編碼（第 8 節）。
+- **12/04 補充（第 12 節）**：修正了開局補給上限低於 14 時永遠不蓋第一座補給站的卡死；`_decide` 改用 micro 的共用遮罩與「交戰雙方」補給。上面關於 RL 模式的結論是 12/03 的舊模型；換成 12/04 的出貨模型後同一格 1 場 9:16 獲勝。
 - **沒做的**：Rush 防守、偵測與對空、新兵種（醫療艇等）、20 分鐘以後的長局（礦採完後不再開礦）。見第 10 節。
 
 ## 2. 量測方法
@@ -253,7 +254,7 @@ RL 模式長局（第 7.2 節的診斷場，30 分鐘、11 分鐘起 200 人口�
 
 給主 session（`README.md`、`run.py`、打包）：
 
-- `README.md` 第 125 行「Macro decisions ✅ 42」現在是 121；第 113、146 行的總測試數也過時了。
+- `README.md` 第 125 行「Macro decisions ✅ 42」現在是 126；第 113、146 行的總測試數也過時了。
 - `README.md` 第 200–201 行的模組清單要加 `macro/placement.py`（純幾何放置）、`tactics/army.py`（軍隊調度，純模組）。
 - 打包不用改：`scripts/package.py` 的 `INCLUDE` 是 `bot/**/*.py`，新模組會自動納入；沒有新增依賴。
 - macro 行為的一句話描述（供 README 用）：目標數量式的 bio build（19 補給開二礦、最多 10 兵營、興奮劑／盾牌／震盪彈與步兵攻防到 3 級），50 補給且兵力達已知敵軍 1.3 倍才出門，出門後有遲滯的撤退線。
@@ -266,10 +267,51 @@ RL 模式長局（第 7.2 節的診斷場，30 分鐘、11 分鐘起 200 人口�
 - `dispatch(..., rally_point=)` 的語意改成「最靠近敵方的己方基地前方」，不再是主堡前。
 - micro 在奇數步執行，用的是前一步（4 個遊戲迴圈前）的 `MacroState`。
 - `enemy_army_supply_seen`（RL 觀測用）語意沒變；進攻判斷用的是另一個欄位 `enemy_army_supply_known`。
-- **現行 `models/policy.onnx` 在整場對局裡幾乎不攻擊**（12–18 分鐘攻擊動作每分鐘 0.1–2.6%，其餘幾乎都是往東南／南移動與 `RETREAT`），RL 模式因此贏不了 scripted 9 分鐘就贏的對局。逐分鐘的動作分布在第 7.2 節。需要決定的事：是由 micro／訓練那邊處理，還是要我在 `hybrid_bot.py` 加一條規則（我方壓倒性優勢或對手沒有武裝時不經過 micro、直接 attack-move）。後者會改變 scripted 模式的行為，要重新量測，所以這次沒有做。
+- （12/03 的舊模型，12/04 已換掉，見第 12 節）**現行 `models/policy.onnx` 在整場對局裡幾乎不攻擊**（12–18 分鐘攻擊動作每分鐘 0.1–2.6%，其餘幾乎都是往東南／南移動與 `RETREAT`），RL 模式因此贏不了 scripted 9 分鐘就贏的對局。逐分鐘的動作分布在第 7.2 節。需要決定的事：是由 micro／訓練那邊處理，還是要我在 `hybrid_bot.py` 加一條規則（我方壓倒性優勢或對手沒有武裝時不經過 micro、直接 attack-move）。後者會改變 scripted 模式的行為，要重新量測，所以這次沒有做。
 - **RL 模式的 `_decide` 整場平均 36 ms、p99 178 ms**（後段每次 70–95 隻單位）（第 8 節），是 RL 模式每步耗時的主要來源。
 
 給評估 session（`evaluation/**`，我沒有動）：
 
 - 評估入口的 arm 只能是 micro 模式，比較兩個程式版本要開兩個 run 並各給一個 `--code-dir`。這次就是這樣做的，種子因此對齊；如果之後常做版本對版本的比較，可以考慮讓入口直接支援。
 - 評估入口的 log 只有終局結果。若能選擇性輸出逐分鐘的工兵數、軍隊補給、基地數，敗因分析就不必另外寫 worker。
+
+## 12. 12/04 補充：零售版開局卡死與 micro 介面整合
+
+主 session 轉來 micro 報告（`docs/reports/micro-train.md` 第六節第 1、2、10 項）的三件事。三件都改了，程式在這次的 commit。
+
+### 12.1 第一座補給站（`bot/macro/build_order.py`）
+
+- **查證**：`depots_wanted()` 在還沒有任何補給站時直接回傳 `supply_used >= first_depot_supply`（14），預測式補給與「已經卡住就蓋」的保險都排在這個提早回傳之後。補給上限低於 14 時條件永遠不成立，會停在上限、不蓋補給站，之後所有步驟都被補給擋住。這和 micro 報告在零售版看到的現象（13/13、只有主堡、礦一直累積）一致。「零售版開局是 8/13」這一點我沒有重現（零售版由主 session 跑）。
+- **修正**：門檻改成 `min(first_depot_supply, supply_cap − first_depot_margin)`，`first_depot_margin` 預設 1。12/15 開局算出來仍是 14，時序不變；8/13 開局是 12。只要補給到上限前一格就會蓋，不依賴開局的補給數。
+- **測試**（`tests/test_build_order.py`，不需要星海）：上限 9、11、13、14 時，在上限前一格與剛好到上限都會要一座補給站、更早則不會；從 8/13、12/15、6/10、15/15 四種開局把補給往上走，都會在到上限前要到一座，而且開工後不再重複要。原有的「12/15 開局 13 補給不蓋、14 補給蓋」測試沒有改，仍然通過。
+- **WSL 4.10 時序沒有退步**：同一場（AutomatonLE vs Zerg/Hard、Macro build、種子 1、scripted）修正前 9:56 勝、修正後 9:40 勝；0–6 分鐘每分鐘結束時的補給數兩場完全相同（16、19、26、45、63、83、113）。
+- **沒驗證**：零售版本身。修正後在零售版能不能正常開局，要等主 session 實測。
+
+### 12.2 遮罩改用 `group_masks`（`bot/hybrid_bot.py`）
+
+- 改了。原本逐單位呼叫 `legal_mask(...)`，現在是 `group_masks(units, can_stim=can_stim)`，和 `train/env.py` 用的是同一個函式。
+- 查證過兩者等價：`has_enemies` 預設 True（交給 micro 的單位一定有敵人在 12 格內）；能不能打針的兵種判斷從 `type_id in COMBAT_UNITS` 變成型別名稱在 `STIM_CAPABLE`，兩者都是槍兵與掠奪者；是否已打針改由 `bot.micro.encoder.is_stimmed` 判斷（buff 名稱含 STIM），涵蓋原本檢查的兩個 `BuffId`；血量比例是同一個函式。
+- `hybrid_bot.py` 裡因此不再使用的 `_is_stimmed` 與兩個 import 一併移除。
+
+### 12.3 補給特徵改傳交戰雙方（`bot/hybrid_bot.py`）
+
+- 改了。`encode_group` 的 `own_supply`、`enemy_supply` 從「全軍補給、全圖可見敵軍補給」改成 `army_supply(交給 micro 的單位)`、`army_supply(它們 14 格內的敵人)`。`train/env.py` 第 407–408 行就是這樣傳的，所以這是把部署對齊訓練。
+- 和訓練仍有的差異：部署時的敵人清單含工兵與會打地面的防禦建築，`army_supply` 的表沒有列建築，每座算 1；訓練情境裡沒有建築。
+- `MacroState.enemy_army_supply_seen` 現在沒有任何讀者。欄位與 `executor` 的填值都留著沒動（移除要一起改 `tests/test_architecture.py` 的說明與 `executor`，不在這次要求內）。macro 判斷進攻用的 `enemy_army_supply_known` 沒有動。
+- **測試**（`tests/test_architecture.py` 檔尾新增 2 個靜態檢查，和 `tests/test_env_static.py` 對訓練端的檢查成對）：`hybrid_bot.py` 不呼叫 `legal_mask`、只呼叫一次 `group_masks`；`encode_group` 的兩個補給參數都以 `army_supply(` 開頭。
+
+### 12.4 實機與測試
+
+兩場都是 12/04 的工作樹（HEAD `8cc7ee3` 加上這次修改）、AutomatonLE vs Zerg/Hard、Macro build、種子 1，依序執行，機器上沒有其他星海行程（load average 約 1）。
+
+| micro | 結果 | 指令數 | `on_step` 平均 | p50 | p99 | 最大 |
+|---|---|---|---|---|---|---|
+| scripted | 勝（9:40） | 7,982 | 2.28 ms | 0.92 ms | 15.9 ms | 39.5 ms |
+| RL，出貨模型（`8cf7f12` 的 `models/policy.onnx`） | 勝（9:16） | 5,349 | 2.50 ms | 0.78 ms | 28.1 ms | 66.9 ms |
+
+- RL 場：策略有載入，沒有退回 scripted；動作是 `ATTACK_NEAREST` 96%、`STIM` 4%，沒有其他動作。`_decide` 平均 7.8 ms、p99 28.4 ms。這一場走過了新的遮罩與補給參數。
+- 這兩場的耗時比第 8 節低，主要是機器沒有其他負載，不是程式變快；不能和第 8 節的數字直接比較。
+- 第 7.2 節「RL 模式兩場都平手」用的是 12/03 的舊模型（sha256 `7a5c9624…`）。新模型只有這 1 場，是「能正常打完」的確認，不是勝率。
+- 我負責的測試檔：`tests/test_build_order.py` 126（+5）、`tests/test_architecture.py` 41（+2）、`tests/test_placement.py` 9、`tests/test_army_tactics.py` 24、`tests/test_unit_interface.py` 9，全部通過。
+- WSL 完整測試（12/04，含這次修改）：614 個裡 **613 通過、1 個失敗**。失敗的是 `tests/test_export.py::test_latency_scales_sanely_with_army_size`（不是我的檔案）：它量 ONNX 推論在 1 個與 60 個單位時的延遲，要求後者小於前者的 10 倍，實測比值在 8–15 之間擺動。單獨重跑 3 次是 2 次通過、1 次失敗（0.073→0.648 ms 通過、0.069→1.027 ms 失敗、0.081→0.646 ms 通過）。這次的修改沒有碰模型、匯出或推論程式；micro 報告第五節也記過它受負載影響。12/03 晚上「6 次裡 1 次失敗、沒記到名稱」的很可能是同一個（推論，沒有證據）。**所以完整測試目前不是穩定全過**，要不要放寬這個門檻由負責 `tests/test_export.py` 的 session 決定。
+

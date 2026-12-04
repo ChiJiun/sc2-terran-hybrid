@@ -23,10 +23,9 @@ from sc2.position import Point2
 
 from bot.macro.build_order import Intent, MacroConfig, MacroPlanner
 from bot.macro.executor import MacroExecutor
-from bot.micro.actions import ACTION_DIM
+from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import MicroDispatcher
-from bot.micro.encoder import encode_group, health_fraction
-from bot.micro.actions import legal_mask
+from bot.micro.encoder import army_supply, encode_group
 from bot.micro.scripted import ScriptedMicro
 from bot.tactics.army import Hunt, Regroup, Role, Squads, as_xy, centre_and_spread, engaged_masks
 
@@ -285,23 +284,20 @@ class TerranHybridBot(BotAI):
             )
 
         units = list(army)
+        foes = list(enemies)
+        # Observation and mask are built by the functions the trainer uses, and
+        # the strength feature describes the two sides of *this* fight -- which
+        # is what the policy saw in training -- not the whole army against
+        # everything visible on the map.
         obs = encode_group(
             units,
             units,
-            list(enemies),
-            own_supply=state.army_supply,
-            enemy_supply=state.enemy_army_supply_seen,
+            foes,
+            own_supply=army_supply(units),
+            enemy_supply=army_supply(foes),
             engagement_seconds=float(self.time) - (self._engagement_start or float(self.time)),
         )
-        masks = [
-            legal_mask(
-                has_enemies=True,
-                can_stim=can_stim and u.type_id in COMBAT_UNITS,
-                is_stimmed=self._is_stimmed(u),
-                hp_fraction=health_fraction(u),
-            )
-            for u in units
-        ]
+        masks = group_masks(units, can_stim=can_stim)
         try:
             return self.policy.act(obs, np.asarray(masks, dtype=bool)).tolist()
         except Exception:
@@ -312,15 +308,7 @@ class TerranHybridBot(BotAI):
             if self._policy_failures >= 3:
                 print("MICRO: policy failed repeatedly, switching to scripted")
                 self.micro_mode = "scripted"
-            return self.scripted_micro.act_group(
-                units, units, list(enemies), can_stim=can_stim
-            )
-
-    @staticmethod
-    def _is_stimmed(unit) -> bool:
-        from sc2.ids.buff_id import BuffId
-
-        return BuffId.STIMPACK in unit.buffs or BuffId.STIMPACKMARAUDER in unit.buffs
+            return self.scripted_micro.act_group(units, units, foes, can_stim=can_stim)
 
     # ------------------------------------------------------------------
     # targeting
