@@ -1,0 +1,135 @@
+# 實際開遊戲對局測試
+
+這台電腦已經裝好所有需要的東西，照下面的指令就能開局。每一節最後都寫了哪些是實測過的、哪些沒有。
+
+## 0. 先知道的三件事
+
+- **有兩套星海，用途不同，不用切換。**
+  - Windows 零售版（`D:\ProgramData\StarCraft II`，5.0.16）：有畫面，用來看 AI 打、自己下場。本文件第 1–4 節都用它。
+  - WSL 裡的 headless 版（4.10）：沒有畫面，用來訓練與大量評估（第 5 節）。AI Arena 天梯也是 4.10，所以**勝率以 WSL 的量測為準**，零售版只用來看。
+- **所有指令都在專案資料夾執行**，Python 用專案內的 `.venv-win`：
+
+  ```powershell
+  cd C:\Users\USER\sc2-terran-hybrid
+  ```
+
+- **第一次由指令啟動零售版會很慢。** 星海視窗出現到真正進入對局要 30 秒到 5 分鐘（電腦同時開很多程式時最慢）。如果視窗停在「Preparing game data」下載畫面，指令會以 `TimeoutError: Websocket` 失敗，等它下載完再跑一次即可（這台電腦已經下載過）。
+
+## 1. 看 AI 打內建電腦
+
+```powershell
+.\.venv-win\Scripts\python.exe run.py --local --map AutomatonLE --race Zerg --difficulty Easy --micro rl --replay replays\my_game.SC2Replay
+```
+
+- 會跳出一個星海視窗，AI 是人族，對手是內建電腦。
+- 不加 `--realtime` 時遊戲會盡量快轉，一場約 10 分鐘的對局實際要等 15–25 分鐘（視電腦負載）。
+- 想用正常速度看，加上 `--realtime`。
+- 結束後終端機會印出 `Result: Result.Victory`（或 `Defeat`、`Tie`），以及 AI 下了多少指令、遊戲時間。
+
+| 參數 | 可用的值 | 說明 |
+|---|---|---|
+| `--micro` | `rl`、`scripted` | `rl` 用訓練出來的模型控兵，`scripted` 用手寫規則控兵 |
+| `--difficulty` | `VeryEasy`、`Easy`、`Medium`、`MediumHard`、`Hard`、`Harder`、`VeryHard`、`CheatVision`、`CheatMoney`、`CheatInsane` | 內建電腦的難度，預設 `Hard` |
+| `--race` | `Zerg`、`Protoss`、`Terran`、`Random` | 對手的種族，預設 `Zerg` |
+| `--map` | 見下方 | 地圖名稱，預設 `AutomatonLE` |
+| `--replay` | 檔案路徑 | 把對局存成 replay |
+| `--realtime` | （不用給值） | 用正常速度進行 |
+| `--model` | `.onnx` 檔案路徑 | 換一個模型檔，預設 `models\policy.onnx` |
+
+可用地圖（放在專案的 `maps\`）：`AutomatonLE`、`KairosJunctionLE`、`BlueshiftLE`、`CeruleanFallLE`、`ParaSiteLE`、`PortAleksanderLE`、`StasisLE`、`CyberForestLE`、`KingsCoveLE`、`NewRepugnancyLE`、`YearZeroLE`。
+
+**實測過（2026-12-04，最新程式）：** 對蟲族 Easy，`--micro rl` 9:07 獲勝、`--micro scripted` 10:17 獲勝，replay 都有存下來。
+**沒測過：** 零售版上 Easy 以外的難度、蟲族以外的對手、AutomatonLE 以外的地圖、bot 對電腦時加 `--realtime`。
+
+## 2. 自己下場跟 AI 打
+
+```powershell
+.\.venv-win\Scripts\python.exe run.py --human --map AutomatonLE --race Zerg --micro rl
+```
+
+- 會跳出**兩個**星海視窗：一個是你（`--race` 在這裡是**你的**種族），另一個是 AI 的。操作你自己的那個視窗就好。
+- 一定是正常速度。
+- 想比較兩種控兵方式，把 `--micro rl` 換成 `--micro scripted`。
+- 要存 replay 一樣加 `--replay replays\檔名.SC2Replay`。
+- 打完（或按 F10 投降）後兩個視窗會自己關掉。
+
+**實測過（2026-12-04，最新程式、`--micro rl`）：** 兩個視窗都進入對局，模型載入成功，AI 運作兩分半沒有出錯。
+**沒測過：** 真的有人操作打到結束、結束後存 replay。我沒辦法代替你打，這一段要請你實際打一場確認。
+
+## 3. 讓朋友跟 AI 打
+
+| 做法 | 可行性 |
+|---|---|
+| 朋友來用這台電腦 | 跟第 2 節完全一樣 |
+| 朋友在自己的電腦上跑 | 可行但沒測過，步驟見下 |
+| 你和朋友各在自己的電腦、透過網路連進同一場 | 目前不支援：`run.py` 只會在同一台電腦開兩個視窗 |
+
+朋友在自己電腦上跑的步驟（**沒有在第二台電腦上測過**）：
+
+1. 安裝星海爭霸 II（免費版即可）並至少啟動過一次。
+2. 安裝 Python 3.12 或 3.13。
+3. 把整個專案資料夾複製過去，**不要**複製 `.venv-win`（它綁定這台電腦的路徑），`maps\` 要一起複製。
+4. 在專案資料夾建立環境：
+
+   ```powershell
+   py -m venv .venv-win
+   ```
+
+   ```powershell
+   .\.venv-win\Scripts\pip install burnysc2==7.3.0 onnxruntime numpy
+   ```
+
+5. 執行第 2 節的指令。
+
+## 4. 看 replay
+
+- 零售版打出來的 replay 在專案的 `replays\`。先從 Battle.net 啟動並登入星海，再雙擊 `.SC2Replay` 檔。
+- 已經有兩個可以看：`replays\retail_rl_easy.SC2Replay`（模型控兵）與 `replays\retail_scripted_easy.SC2Replay`（手寫控兵）。
+- WSL 批次評估的 replay 在 `evaluation\reports\<名稱>\replays\`，是 4.10 版，零售版要先下載舊版資料才能播，步驟在 `docs\reports\eval-pack.md` 第 6 節。
+
+**沒測過：** 我沒有實際用零售版打開任何一個 replay（需要你登入 Battle.net）。
+
+## 5. 大量對局量勝率（WSL，沒有畫面）
+
+想知道「改了之後有沒有變強」，要用這個，不要用零售版一場一場看。
+
+```powershell
+wsl.exe -e bash -lc 'cd /mnt/c/Users/USER/sc2-terran-hybrid && export SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 && ~/sc2/venv/bin/python -m evaluation.arena run --name my-test --arm scripted --arm rl=rl:models/policy.onnx --maps AutomatonLE --race Zerg --difficulty Harder --games 5 --jobs 2'
+```
+
+- 兩個 `--arm` 會用同樣的種子各打 5 場，結果在 `evaluation\reports\my-test\summary.md`，含勝率與 95% 信賴區間。
+- 中斷後重跑同一行指令會接著跑。
+- 完整用法在 `docs\reports\eval-pack.md` 第 1 節。
+
+只比較控兵（小規模交戰，不打整場）：
+
+```powershell
+wsl.exe -e bash -lc 'cd /mnt/c/Users/USER/sc2-terran-hybrid && export SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 && ~/sc2/venv/bin/python -m train.evaluate --policy attack --policy scripted --policy new=onnx:models/policy.onnx'
+```
+
+## 6. 常見問題
+
+| 現象 | 原因與處理 |
+|---|---|
+| `TimeoutError: Websocket` | 星海還在下載資料或啟動太慢。等視窗裡的下載跑完，再執行一次 |
+| `OpenBLAS error: Memory allocation still failed` | 電腦記憶體不夠（同時開太多程式）。先執行下面兩行再跑，或關掉其他程式 |
+| 結果是 `Tie` | 打太久被判和局。舊模型會這樣，現在的模型實測沒有再發生 |
+| 終端機顯示 `MICRO: scripted` 但你指定了 `rl` | 模型載入失敗，自動改用手寫控兵。確認 `models\policy.onnx` 存在 |
+
+記憶體不足時先執行：
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = '1'
+```
+
+```powershell
+$env:OMP_NUM_THREADS = '1'
+```
+
+## 7. 目前的實力（給期望值用）
+
+數字都來自 WSL 4.10、對內建電腦，場數很少，只能看大概位置。詳細在 `docs\reports\` 的三份報告。
+
+- 整場對局（手寫控兵、三個種族）：對 Hard／Harder／VeryHard，舊版 macro 0/9，新版 7/9。
+- 控兵（小規模交戰，各 100 場）：新模型在兵力相等時 59%、略少時 49%、明顯少時 9%；純 a-move 是 46%／25%／1%。
+- 沒做的：對快攻的防守、偵測隱形單位、槍兵與掠奪者以外的兵種。遇到這些情況會輸。
