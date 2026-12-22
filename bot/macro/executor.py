@@ -12,8 +12,10 @@ from __future__ import annotations
 from collections import Counter
 from typing import Optional
 
+import numpy as np
 from sc2.bot_ai import BotAI
 from sc2.ids.ability_id import AbilityId
+from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
@@ -40,6 +42,11 @@ _ADDONS = {
 }
 _RESEARCH_BUILDINGS = {U.BARRACKSTECHLAB, U.ENGINEERINGBAY, U.ARMORY}
 _ENEMY_WORKERS = {U.SCV, U.DRONE, U.PROBE}
+_SCVS_CAN_FIGHT = {U.ZERGLING, U.ZEALOT}
+"""Besides enemy workers, what a pulled SCV can actually reach and trade with.
+Against anything ranged or fast (Reapers, Marines, Hellions) pulled SCVs only
+die: one measured game went from 20 SCVs to 7 in a minute that way."""
+
 _WORKER_RUSH_COUNT = 4
 
 _SITE_MEMORY_SECONDS = 12.0
@@ -50,6 +57,39 @@ _ENEMY_MEMORY_SECONDS = 120.0
 """How long an enemy unit we lost sight of still counts towards the enemy army
 we plan against. Long enough to remember the army that just beat us back; short
 enough that units which died out of sight stop counting."""
+
+_CLOAK_TECH = {
+    U.DARKTEMPLAR, U.BANSHEE, U.GHOST, U.WIDOWMINE, U.WIDOWMINEBURROWED,
+    U.LURKERMP, U.LURKERMPBURROWED, U.MOTHERSHIP,
+}
+"""Seeing one of these means the enemy can hit us with something we cannot
+target without detection, whether or not it is hidden at this moment."""
+
+_HARMLESS_CLOAKED = {U.OBSERVER, U.OBSERVERSIEGEMODE}
+_STIM_BUFFS = {BuffId.STIMPACK, BuffId.STIMPACKMARAUDER}
+
+_CLOAK_NEAR_ARMY = 12.0
+_CLOAK_NEAR_BASE = 20.0
+_ATTACKER_RANGE = 14.0
+"""A unit that lost health with no targetable enemy within this distance was
+hit by something hidden (or by something outranging our vision)."""
+
+_GHOST_HIT_SECONDS = 4.0
+_GHOST_HITS_TO_SCAN = 3
+_GHOST_HIT_SPAN = 1.0
+"""Unexplained hits within the window before we spend a scan, and how far
+apart in time they must reach: a single volley is usually an attacker that died
+in the same step (a Baneling, most of all), not something hidden."""
+
+_MILITIA_REORDER_SECONDS = 2.0
+_MILITIA_RECRUIT_WINDOW = 45.0
+_MILITIA_RECRUIT_LIMIT = 16
+"""SCVs called up within the window: replacements for the dead must not drain
+the mineral line."""
+_MILITIA_JOIN_HEALTH = 30.0
+_MILITIA_LEAVE_HEALTH = 15.0
+"""SCVs join the defence healthy and are sent back to mine before they die:
+a dead SCV costs more than the damage its last two hits would have done."""
 
 _ADDON_ATTEMPTS = 6
 """Add-on orders that may fail on one Barracks before we accept its add-on
@@ -63,6 +103,19 @@ class MacroExecutor:
         self.bot = bot
         self.threat_position: Optional[Point2] = None
         """Centre of the enemy units currently near one of our bases."""
+
+        self.threat_melee = 0.0
+        """The part of ``base_threat`` that walks, i.e. that SCVs can hit."""
+
+        self._militia: dict[int, float] = {}
+        self._militia_calls: list[float] = []
+
+        self.scan_target: Optional[Point2] = None
+        """Where a scan would reveal what is hurting us, if anything is."""
+
+        self._cloak_tech_seen = False
+        self._health: dict[int, float] = {}
+        self._ghost_hits: list[tuple[float, float, float]] = []
 
         self._recent_sites: dict[tuple[float, float], float] = {}
         self._enemy_memory: dict[int, tuple[float, float]] = {}
@@ -97,7 +150,8 @@ class MacroExecutor:
         ready: Counter = Counter()
         addon_ready: set[int] = set()
         barracks_ready = []
-        techlabs_idle = engineering_bays_idle = 0
+        techlabs_idle = engineering_bays_idle = starports_idle = 0
+        medivacs = 0
         research_orders: set = set()
         for s in b.structures:
             if not s.is_ready:
@@ -108,6 +162,11 @@ class MacroExecutor:
                 addon_ready.add(s.tag)
             if kind_id == U.BARRACKS:
                 barracks_ready.append(s)
+            elif kind_id == U.STARPORT:
+                if s.is_idle:
+                    starports_idle += 1
+                else:
+                    medivacs += len(s.orders)
             elif kind_id in _RESEARCH_BUILDINGS:
                 if s.is_idle:
                     techlabs_idle += kind_id == U.BARRACKSTECHLAB
@@ -118,16 +177,29 @@ class MacroExecutor:
 
         marines = marauders = 0
         build_orders: Counter = Counter()
+        army: list = []
+        hurt: list = []
+        health: dict[int, float] = {}
+        before = self._health
         for u in b.units:
             kind_id = u.type_id
+            hp = u.health
+            if hp < before.get(u.tag, hp) - 1.0:
+                hurt.append(u)
+            health[u.tag] = hp
             if kind_id == U.MARINE:
                 marines += 1
+                army.append(u)
             elif kind_id == U.MARAUDER:
                 marauders += 1
+                army.append(u)
+            elif kind_id == U.MEDIVAC:
+                medivacs += 1
             elif kind_id == U.SCV and not u.is_idle:
                 for o in u.orders:
                     build_orders[o.ability.exact_id] += 1
         self._build_orders = build_orders
+        self._health = health
 
         reactors = techlabs = bare_idle = slots = techlab_slots = 0
         self._rax_free, self._rax_kind = {}, {}
@@ -158,6 +230,8 @@ class MacroExecutor:
         weapons_level = sum(1 for u in _WEAPONS if u in b.state.upgrades)
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
         threat = self.base_threat()
+        known = float(self.enemy_army_supply_known())
+        hidden = self._hidden_threat(hurt, army)
 
         return MacroState(
             minerals=b.minerals,
@@ -190,14 +264,22 @@ class MacroExecutor:
             techlabs_idle=techlabs_idle,
             factories=ready[U.FACTORY],
             factories_pending=self._pending(U.FACTORY),
+            starports=ready[U.STARPORT],
+            starports_pending=self._pending(U.STARPORT),
+            starports_idle=starports_idle,
+            medivacs=medivacs,
             engineering_bays=ready[U.ENGINEERINGBAY],
             engineering_bays_pending=self._pending(U.ENGINEERINGBAY),
             engineering_bays_idle=engineering_bays_idle,
             armories=ready[U.ARMORY],
             armories_pending=self._pending(U.ARMORY),
+            bunkers=ready[U.BUNKER],
+            bunkers_pending=self._pending(U.BUNKER),
+            missile_turrets=ready[U.MISSILETURRET],
+            missile_turrets_pending=self._pending(U.MISSILETURRET),
             army_supply=marines * 1.0 + marauders * 2.0,
             enemy_army_supply_seen=float(self.enemy_army_supply()),
-            enemy_army_supply_known=float(self.enemy_army_supply_known()),
+            enemy_army_supply_known=known,
             marines=marines,
             marauders=marauders,
             stimpack_done=UpgradeId.STIMPACK in b.state.upgrades,
@@ -212,6 +294,9 @@ class MacroExecutor:
             infantry_armor_pending=armor_level < 3 and self._researching(_ARMOR[armor_level]),
             enemy_in_our_base=threat > 0.0,
             base_threat_supply=threat,
+            base_threat_melee_supply=self.threat_melee,
+            hidden_threat=hidden,
+            cloak_tech_seen=self._cloak_tech_seen,
             enemy_base_known=bool(b.enemy_structures),
             scout_sent=self._scout_sent,
             game_seconds=float(b.time),
@@ -300,6 +385,8 @@ class MacroExecutor:
         for unit in b.enemy_units:
             if unit.is_snapshot or unit.is_structure or unit.type_id in _ENEMY_WORKERS:
                 continue
+            if unit.type_id in _CLOAK_TECH:
+                self._cloak_tech_seen = True
             cost = self._supply_cost(unit)
             if cost > 0.0:
                 self._enemy_memory[unit.tag] = (cost, now)
@@ -326,10 +413,11 @@ class MacroExecutor:
         """
         b = self.bot
         self.threat_position = None
+        self.threat_melee = 0.0
         if not b.townhalls or not b.enemy_units:
             return 0.0
         halls = [th.position for th in b.townhalls]
-        total = 0.0
+        total = melee = 0.0
         sx = sy = 0.0
         n = 0
         workers = []
@@ -341,19 +429,83 @@ class MacroExecutor:
             if e.type_id in _ENEMY_WORKERS:
                 workers.append(e)
                 continue
-            total += self._supply_cost(e)
+            cost = self._supply_cost(e)
+            total += cost
+            if e.type_id in _SCVS_CAN_FIGHT:
+                melee += cost
             sx += e.position.x
             sy += e.position.y
             n += 1
         if len(workers) >= _WORKER_RUSH_COUNT:
             for e in workers:
                 total += 1.0
+                melee += 1.0
                 sx += e.position.x
                 sy += e.position.y
                 n += 1
         if n:
             self.threat_position = Point2((sx / n, sy / n))
+        self.threat_melee = melee
         return total
+
+    def _hidden_threat(self, hurt: list, army: list) -> bool:
+        """Is something we cannot target hurting us? Sets ``scan_target``.
+
+        Two signs. A cloaked unit shows as a shimmer the API reports but
+        nothing can shoot; one of those next to our army or a base is a target
+        for a scan. A burrowed unit is not reported at all, so the only sign is
+        its damage: our units losing health with no targetable enemy in range.
+        """
+        b = self.bot
+        self.scan_target = None
+        enemies = b.enemy_units
+
+        cloaked = [
+            e for e in enemies
+            if not e.can_be_attacked and not e.is_snapshot and e.type_id not in _HARMLESS_CLOAKED
+        ] if enemies else []
+        if cloaked:
+            self._cloak_tech_seen = True
+            halls = [t.position for t in b.townhalls]
+            ours = [u.position for u in army]
+            best = _CLOAK_NEAR_ARMY
+            for e in cloaked:
+                p = e.position
+                near = min(
+                    [p.distance_to(h) - (_CLOAK_NEAR_BASE - _CLOAK_NEAR_ARMY) for h in halls]
+                    + [p.distance_to(o) for o in ours],
+                    default=best,
+                )
+                if near < best:
+                    best, self.scan_target = near, p
+
+        now = b.time
+        if hurt:
+            # Stimpack costs health too; that is not an attack.
+            hurt = [u for u in hurt if not (u.buffs & _STIM_BUFFS)]
+        if hurt:
+            seen = [e.position for e in enemies if e.can_be_attacked and not e.is_snapshot]
+            seen.extend(s.position for s in b.enemy_structures)
+            spots = np.array([(u.position.x, u.position.y) for u in hurt], dtype=np.float32)
+            if seen:
+                foes = np.array([(p.x, p.y) for p in seen], dtype=np.float32)
+                gap = spots[:, None, :] - foes[None, :, :]
+                spots = spots[np.hypot(gap[..., 0], gap[..., 1]).min(axis=1) >= _ATTACKER_RANGE]
+            self._ghost_hits.extend((now, float(x), float(y)) for x, y in spots)
+        if self._ghost_hits:
+            self._ghost_hits = [h for h in self._ghost_hits if now - h[0] <= _GHOST_HIT_SECONDS]
+            if (
+                len(self._ghost_hits) >= _GHOST_HITS_TO_SCAN
+                and self._ghost_hits[-1][0] - self._ghost_hits[0][0] >= _GHOST_HIT_SPAN
+            ):
+                self._cloak_tech_seen = True
+                if self.scan_target is None:
+                    n = len(self._ghost_hits)
+                    self.scan_target = Point2(
+                        (sum(h[1] for h in self._ghost_hits) / n,
+                         sum(h[2] for h in self._ghost_hits) / n)
+                    )
+        return self.scan_target is not None
 
     def enemy_in_our_base(self, radius: float = 25.0) -> bool:
         """Any enemy fighting unit near one of our townhalls."""
@@ -370,6 +522,10 @@ class MacroExecutor:
         frame will simply be re-proposed next frame. Raising here would end the
         match over a transient condition like a blocked build site.
         """
+        try:
+            self._muster(intents.count(Intent.MILITIA))
+        except Exception:
+            pass
         for intent in intents:
             try:
                 await self._execute_one(intent, state)
@@ -397,22 +553,33 @@ class MacroExecutor:
         elif intent is Intent.CALL_MULE:
             self._call_mule()
 
+        elif intent is Intent.SCAN:
+            self._scan()
+
         elif intent is Intent.BUILD_SUPPLY:
             await self._build_at(U.SUPPLYDEPOT, await self._depot_site())
 
         elif intent in (
             Intent.BUILD_BARRACKS,
             Intent.BUILD_FACTORY,
+            Intent.BUILD_STARPORT,
             Intent.BUILD_ENGINEERING_BAY,
             Intent.BUILD_ARMORY,
         ):
             building = {
                 Intent.BUILD_BARRACKS: U.BARRACKS,
                 Intent.BUILD_FACTORY: U.FACTORY,
+                Intent.BUILD_STARPORT: U.STARPORT,
                 Intent.BUILD_ENGINEERING_BAY: U.ENGINEERINGBAY,
                 Intent.BUILD_ARMORY: U.ARMORY,
             }[intent]
             await self._build_at(building, await self._production_site(building))
+
+        elif intent is Intent.BUILD_BUNKER:
+            await self._build_at(U.BUNKER, await self._bunker_site())
+
+        elif intent is Intent.BUILD_MISSILE_TURRET:
+            await self._build_at(U.MISSILETURRET, await self._turret_site())
 
         elif intent is Intent.BUILD_REFINERY:
             self._build_refinery()
@@ -449,6 +616,13 @@ class MacroExecutor:
         elif intent is Intent.RESEARCH_INFANTRY_ARMOR:
             if state.infantry_armor_level < 3:
                 self._research(U.ENGINEERINGBAY, _ARMOR[state.infantry_armor_level])
+
+        elif intent is Intent.TRAIN_MEDIVAC:
+            for port in b.structures(U.STARPORT).ready.idle:
+                if port.tag not in self._claimed and b.can_afford(U.MEDIVAC):
+                    port.train(U.MEDIVAC)
+                    self._claimed.add(port.tag)
+                    return
 
         elif intent is Intent.TRAIN_MARAUDER:
             self._train_from_barracks(U.MARAUDER, ("techlab",))
@@ -497,6 +671,17 @@ class MacroExecutor:
                 self._claimed.add(oc.tag)
                 return
 
+    def _scan(self) -> None:
+        target = self.scan_target
+        if target is None:
+            return
+        for oc in self.bot.townhalls(U.ORBITALCOMMAND).ready:
+            if oc.tag not in self._claimed and oc.energy >= 50:
+                oc(AbilityId.SCANNERSWEEP_SCAN, target)
+                self._claimed.add(oc.tag)
+                self._ghost_hits.clear()
+                return
+
     def _build_refinery(self) -> None:
         b = self.bot
         if not b.can_afford(U.REFINERY):
@@ -523,6 +708,67 @@ class MacroExecutor:
             return
         b.workers.random.move(b.enemy_start_locations[0])
         self._scout_sent = True
+
+    def _muster(self, wanted: int) -> None:
+        """Keep ``wanted`` SCVs attacking the raiders; send the rest back."""
+        if wanted <= 0 and not self._militia:
+            return
+        b = self.bot
+        workers = {w.tag: w for w in b.workers}
+        target = self.threat_position
+        if wanted <= 0 or target is None:
+            self._stand_down(workers, list(self._militia))
+            return
+        self._stand_down(
+            workers,
+            [
+                tag
+                for tag in self._militia
+                if tag not in workers or workers[tag].health < _MILITIA_LEAVE_HEALTH
+            ],
+        )
+        now = b.time
+        need = wanted - len(self._militia)
+        if need > 0:
+            self._militia_calls = [
+                t for t in self._militia_calls if now - t < _MILITIA_RECRUIT_WINDOW
+            ]
+            need = min(need, _MILITIA_RECRUIT_LIMIT - len(self._militia_calls))
+        if need > 0:
+            recruits = sorted(
+                (
+                    w
+                    for w in workers.values()
+                    if w.tag not in self._militia
+                    and not w.is_constructing_scv
+                    and w.health >= _MILITIA_JOIN_HEALTH
+                ),
+                key=lambda w: w.distance_to(target),
+            )
+            for w in recruits[:need]:
+                self._militia[w.tag] = -_MILITIA_REORDER_SECONDS
+                self._militia_calls.append(now)
+        elif need < 0:
+            far = sorted(self._militia, key=lambda t: -workers[t].distance_to(target))
+            self._stand_down(workers, far[:-need])
+        for tag, last in self._militia.items():
+            worker = workers[tag]
+            if worker.is_idle or now - last >= _MILITIA_REORDER_SECONDS:
+                worker.attack(target)
+                self._militia[tag] = now
+
+    def _stand_down(self, workers: dict, tags: list[int]) -> None:
+        b = self.bot
+        for tag in tags:
+            self._militia.pop(tag, None)
+            worker = workers.get(tag)
+            if worker is None:
+                continue
+            if b.townhalls and b.mineral_field:
+                hall = b.townhalls.closest_to(worker)
+                worker.gather(b.mineral_field.closest_to(hall))
+            else:
+                worker.stop()
 
     # ------------------------------------------------------------------
     # upkeep -- mechanical chores with no decision in them
@@ -619,6 +865,38 @@ class MacroExecutor:
                 if good:
                     return pos
         return await b.find_placement(U.SUPPLYDEPOT, Point2(origin), placement_step=2)
+
+    async def _bunker_site(self) -> Optional[Point2]:
+        """In front of the base nearest the enemy; on one base, at the top of
+        the ramp."""
+        b = self.bot
+        if not b.townhalls:
+            return None
+        enemy = b.enemy_start_locations[0]
+        front = min(b.townhalls, key=lambda t: (t.position.distance_to(enemy), t.tag))
+        on_one_base = front.position.distance_to(b.start_location) < 5.0
+        if on_one_base and self._pending(U.COMMANDCENTER) > 0:
+            # The expansion is on its way: wait and cover that instead.
+            return None
+        ramp = getattr(b, "main_base_ramp", None)
+        if on_one_base and ramp is not None:
+            near = ramp.top_center.towards(front.position, 4.0)
+        else:
+            near = front.position.towards(b.game_info.map_center, 7.0)
+        return await b.find_placement(U.BUNKER, near, max_distance=6, placement_step=1)
+
+    async def _turret_site(self) -> Optional[Point2]:
+        """In the mineral line of the first base that has no Turret: that is
+        where cloaked units and air raids do their damage."""
+        b = self.bot
+        turrets = b.structures(U.MISSILETURRET)
+        for hall in b.townhalls.ready:
+            if turrets and turrets.closer_than(10.0, hall):
+                continue
+            res = b.resources.closer_than(10.0, hall)
+            near = hall.position.towards(res.center, 4.0) if res else hall.position
+            return await b.find_placement(U.MISSILETURRET, near, max_distance=5, placement_step=1)
+        return None
 
     async def _production_site(self, building: UnitTypeId) -> Optional[Point2]:
         """A lattice site with room for an add-on and a lane to walk out by."""

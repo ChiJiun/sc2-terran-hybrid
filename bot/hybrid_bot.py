@@ -27,7 +27,16 @@ from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
 from bot.micro.scripted import ScriptedMicro
-from bot.tactics.army import Hunt, Regroup, Role, Squads, as_xy, centre_and_spread, engaged_masks
+from bot.tactics.army import (
+    Hunt,
+    Regroup,
+    Role,
+    Squads,
+    as_xy,
+    centre_and_spread,
+    engaged_masks,
+    support_point,
+)
 
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 
@@ -73,6 +82,14 @@ doing both in one step is what the ladder's per-step time limit punishes; a
 build decision loses nothing by being 0.18 s older.
 """
 
+BUNKER_BOARDING_SECONDS = 12.0
+"""A Marine sent into a Bunker is left alone this long to get there."""
+
+BUNKER_REACH = 30.0
+
+MEDIVAC_ARRIVED = 3.0
+MEDIVAC_RETREAT_HEALTH = 0.35
+
 CHORES_EVERY_N_STEPS = 8
 """Worker distribution and upkeep run every eighth step (~1.4 s of game time).
 
@@ -110,6 +127,9 @@ class TerranHybridBot(BotAI):
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
         self._policy_failures = 0
+        self._boarding: dict[int, tuple[int, float]] = {}
+        self._timeline: list[str] = []
+        self._scans = 0
 
     # ------------------------------------------------------------------
 
@@ -148,6 +168,10 @@ class TerranHybridBot(BotAI):
         intents = self.planner.plan(state)
         self._stance = intents[-1]
         self._state = state
+        if state.game_seconds >= 60.0 * len(self._timeline):
+            self._timeline.append(self._timeline_entry(state, intents))
+        if state.hidden_threat:
+            self._scans += intents.count(Intent.SCAN)
 
         await self.executor.execute(intents, state)
         if iteration % CHORES_EVERY_N_STEPS == 0:
@@ -171,9 +195,16 @@ class TerranHybridBot(BotAI):
             self._engagement_start = None
             self.squads.reset()
             self.regroup.reset()
+            if state.medivacs:
+                self._lead_medivacs(as_xy([]), np.zeros(0, dtype=bool))
             return
 
         units = list(army)
+        if state.bunkers or self._boarding:
+            self._fill_bunkers(units)
+            units = [u for u in units if u.tag not in self._boarding]
+            if not units:
+                return
         xy = as_xy([(u.position.x, u.position.y) for u in units])
         stance = self._stance
         rally = self._rally_point()
@@ -203,6 +234,55 @@ class TerranHybridBot(BotAI):
             self._engagement_start = None
 
         self._march_army(units, xy, fighting, at_home, rally)
+        if state.medivacs:
+            self._lead_medivacs(xy, fighting)
+
+    def _lead_medivacs(self, xy: np.ndarray, fighting: np.ndarray) -> None:
+        """Keep the Medivacs with the infantry. They are moved by this rule and
+        never handed to micro, whose policy has only ever seen Marines and
+        Marauders. An attack-move makes a Medivac heal what it passes."""
+        medivacs = self.units.of_type(UnitTypeId.MEDIVAC)
+        if not medivacs:
+            return
+        home = self._rally_point()
+        dest = Point2(support_point(xy, fighting, (home.x, home.y)))
+        for medivac in medivacs:
+            if medivac.health_percentage < MEDIVAC_RETREAT_HEALTH:
+                self._march(medivac, home, attack=False)
+            else:
+                self._march(medivac, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+
+    def _fill_bunkers(self, units: list) -> None:
+        """Send the nearest Marines into any Bunker with room.
+
+        They stay there for the rest of the game: four Marines behind 400 hit
+        points are the garrison that holds the front base while the army is
+        away. Units on their way in are kept out of micro and marching orders,
+        which would otherwise cancel the order to board.
+        """
+        now = float(self.time)
+        for tag in [t for t, (_, until) in self._boarding.items() if now > until]:
+            del self._boarding[tag]
+        marines = None
+        for bunker in self.structures(UnitTypeId.BUNKER).ready:
+            coming = sum(1 for b, _ in self._boarding.values() if b == bunker.tag)
+            room = bunker.cargo_left - coming
+            if room <= 0:
+                continue
+            if marines is None:
+                marines = [
+                    u for u in units
+                    if u.type_id == UnitTypeId.MARINE and u.tag not in self._boarding
+                ]
+            marines.sort(key=lambda u: u.distance_to(bunker))
+            sent = 0
+            for marine in marines[:room]:
+                if marine.distance_to(bunker) > BUNKER_REACH:
+                    break
+                marine.smart(bunker)
+                self._boarding[marine.tag] = (bunker.tag, now + BUNKER_BOARDING_SECONDS)
+                sent += 1
+            marines = marines[sent:]
 
     def _march_army(self, units, xy, fighting, at_home, rally: Point2) -> None:
         stance = self._stance
@@ -255,11 +335,13 @@ class TerranHybridBot(BotAI):
             else:
                 self._march(unit, rally, attack=True)
 
-    def _march(self, unit, dest: Point2, *, attack: bool) -> None:
+    def _march(
+        self, unit, dest: Point2, *, attack: bool, arrived: float = MARCH_ARRIVED
+    ) -> None:
         """Order ``unit`` to ``dest`` unless it is already on its way there."""
         now = float(self.time)
         if unit.is_idle:
-            if unit.distance_to(dest) < MARCH_ARRIVED:
+            if unit.distance_to(dest) < arrived:
                 return
         else:
             last = self._marching.get(unit.tag)
@@ -363,10 +445,29 @@ class TerranHybridBot(BotAI):
 
     async def on_unit_destroyed(self, unit_tag: int) -> None:
         self._marching.pop(unit_tag, None)
+        self._boarding.pop(unit_tag, None)
         if self.executor is not None:
             self.executor.forget_enemy(unit_tag)
 
     # ------------------------------------------------------------------
+
+    def _timeline_entry(self, state, intents) -> str:
+        """One line of the per-minute summary printed at the end of the game:
+        workers/bases/army supply/known enemy army, the stance, and flags for a
+        rush alert (R), cloaked enemies seen (C), enemies at home (!) and SCVs
+        fighting (m<count>)."""
+        militia = intents.count(Intent.MILITIA)
+        flags = (
+            ("R" if self.planner.rush_active else "")
+            + ("C" if state.cloak_tech_seen else "")
+            + ("!" if state.enemy_in_our_base else "")
+            + (f"m{militia}" if militia else "")
+        )
+        return (
+            f"{int(state.game_seconds // 60)}:{state.workers}w/{state.bases}b/"
+            f"{state.army_supply:.0f}a/{state.enemy_army_supply_known:.0f}e/"
+            f"{self._stance.name[0]}{flags}"
+        )
 
     async def on_end(self, result) -> None:
         orders = self.dispatcher.orders_issued if self.dispatcher else 0
@@ -374,4 +475,11 @@ class TerranHybridBot(BotAI):
         print(
             f"Result: {result} | micro={self.micro_mode} "
             f"orders={orders} skipped={skipped} time={self.time_formatted}"
+        )
+        print(
+            f"TIMELINE scans={self._scans}"
+            f" bunkers={len(self.structures(UnitTypeId.BUNKER))}"
+            f" turrets={len(self.structures(UnitTypeId.MISSILETURRET))}"
+            f" medivacs={len(self.units(UnitTypeId.MEDIVAC))} "
+            + " ".join(self._timeline)
         )

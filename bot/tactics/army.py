@@ -72,6 +72,33 @@ def centre_and_spread(xy: np.ndarray) -> tuple[tuple[float, float], float]:
     return (cx, cy), float(np.percentile(d, 75))
 
 
+def support_point(
+    xy: np.ndarray,
+    fighting: np.ndarray,
+    home: tuple[float, float],
+    standoff: float = 3.0,
+) -> tuple[float, float]:
+    """Where healers belong: just behind the fight if there is one, otherwise
+    with the bulk of the army; at ``home`` when there is no army.
+
+    The bulk is the per-axis median, not the mean: with half the army at home
+    and half at the enemy base the mean is an empty spot in the middle of the
+    map, and a Medivac sent there heals nobody.
+    """
+    if len(xy) == 0:
+        return (float(home[0]), float(home[1]))
+    if fighting.any():
+        cx, cy = float(xy[fighting, 0].mean()), float(xy[fighting, 1].mean())
+    else:
+        cx, cy = float(np.median(xy[:, 0])), float(np.median(xy[:, 1]))
+        return (cx, cy)
+    dx, dy = home[0] - cx, home[1] - cy
+    d = float(np.hypot(dx, dy))
+    if d > standoff:
+        cx, cy = cx + dx / d * standoff, cy + dy / d * standoff
+    return (cx, cy)
+
+
 class Regroup:
     """Should the main body stop and gather before moving on?
 

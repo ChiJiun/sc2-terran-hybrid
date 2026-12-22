@@ -225,3 +225,40 @@ def test_hunt_is_deterministic_on_ties():
 def test_masks_are_numpy_bool_arrays():
     own_mask, enemy_mask = engaged_masks(as_xy([(0, 0)]), as_xy([(1, 1)]))
     assert own_mask.dtype == np.bool_ and enemy_mask.dtype == np.bool_
+
+
+# --------------------------------------------------------------------------
+# support_point
+# --------------------------------------------------------------------------
+
+
+def test_healers_go_home_when_there_is_no_army():
+    from bot.tactics.army import support_point
+
+    assert support_point(as_xy([]), np.zeros(0, dtype=bool), (10.0, 20.0)) == (10.0, 20.0)
+
+
+def test_healers_stand_just_behind_the_fight():
+    from bot.tactics.army import support_point
+
+    xy = as_xy([(50, 50), (52, 50), (10, 10)])
+    fighting = np.array([True, True, False])
+    x, y = support_point(xy, fighting, (11.0, 50.0), standoff=3.0)
+    # centre of the two fighters is (51, 50); home is straight to the west
+    assert (round(x, 3), round(y, 3)) == (48.0, 50.0)
+
+
+def test_healers_follow_the_bulk_of_a_split_army_not_the_empty_middle():
+    """Mean of four at home and five at the enemy base is nobody's position."""
+    from bot.tactics.army import support_point
+
+    xy = as_xy([(10, 10)] * 4 + [(100, 100)] * 5)
+    assert support_point(xy, np.zeros(9, dtype=bool), (10.0, 10.0)) == (100.0, 100.0)
+
+
+def test_healers_do_not_overshoot_home_when_the_fight_is_on_top_of_it():
+    from bot.tactics.army import support_point
+
+    xy = as_xy([(11, 10), (12, 10)])
+    x, y = support_point(xy, np.array([True, True]), (10.0, 10.0), standoff=3.0)
+    assert (x, y) == (11.5, 10.0)

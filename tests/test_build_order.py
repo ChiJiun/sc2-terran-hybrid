@@ -29,8 +29,9 @@ def state(**kw) -> MacroState:
         minerals=450, vespene=200,
         supply_used=60, supply_cap=100, supply_left=40,
         workers=32, ideal_workers=32, bases=2,
-        supply_depots=6, refineries=2,
+        supply_depots=6, refineries=2, bunkers=1,
         barracks=3, barracks_reactors=2, barracks_techlabs=1,
+        factories=1, starports=1, medivacs=2,
         army_supply=10.0, marines=8, marauders=1,
         stimpack_done=True, combat_shield_done=True, concussive_done=True,
         game_seconds=200.0, enemy_base_known=True,
@@ -292,7 +293,7 @@ def test_one_barracks_before_the_expansion(planner: MacroPlanner):
 
 
 def test_more_barracks_once_the_expansion_is_down(planner: MacroPlanner):
-    s = opening(minerals=300, bases_pending=1, barracks=1, supply_depots=1,
+    s = opening(minerals=300, bases_pending=1, barracks=1, supply_depots=1, bunkers=1,
                 supply_cap=23, supply_left=3, supply_used=20)
     assert planner.barracks_target(s) == planner.cfg.two_base_barracks
     assert Intent.BUILD_BARRACKS in planner.plan(s)
@@ -551,10 +552,12 @@ def test_upgrade_price_follows_the_level(planner: MacroPlanner):
 
 
 def test_factory_then_armory_once_upgrades_start(planner: MacroPlanner):
-    assert Intent.BUILD_FACTORY not in planner.plan(state())
+    # Two Barracks: too few for the Starport to ask for the Factory by itself.
+    bare = dict(factories=0, starports=0, medivacs=0, barracks=2, minerals=800)
+    assert Intent.BUILD_FACTORY not in planner.plan(state(**bare))
     started = dict(engineering_bays=1, infantry_weapons_pending=True)
-    assert Intent.BUILD_FACTORY in planner.plan(state(**started))
-    assert Intent.BUILD_ARMORY not in planner.plan(state(**started)), "needs the Factory first"
+    assert Intent.BUILD_FACTORY in planner.plan(state(**started, **bare))
+    assert Intent.BUILD_ARMORY not in planner.plan(state(**started, **bare)), "needs the Factory first"
     plan = planner.plan(state(**started, factories=1))
     assert Intent.BUILD_ARMORY in plan and Intent.BUILD_FACTORY not in plan
     assert Intent.BUILD_ARMORY not in planner.plan(state(**started, factories=1, armories_pending=1))
@@ -821,3 +824,249 @@ def test_every_priced_intent_has_a_price():
 
     for intent, key in _PRICE_KEYS.items():
         assert key in DEFAULT_PRICES, f"{intent} -> {key}"
+
+
+# --------------------------------------------------------------------------
+# early attacks: bunker, rush alert, SCVs
+# --------------------------------------------------------------------------
+
+
+def natural_down(**kw) -> MacroState:
+    """Two minutes in: Barracks up, the expansion just started."""
+    base = dict(game_seconds=125.0, supply_used=20, supply_cap=23, supply_left=3,
+                supply_depots=1, barracks=1, barracks_slots_free=0, bases=1, bases_pending=1,
+                workers=19, ideal_workers=16, minerals=300)
+    base.update(kw)
+    return opening(**base)
+
+
+def test_one_bunker_goes_up_with_the_expansion(planner: MacroPlanner):
+    """Started when the attack is seen, a Bunker finishes after the attack."""
+    assert Intent.BUILD_BUNKER in planner.plan(natural_down())
+    assert planner.bunkers_wanted(natural_down(bunkers=1)) == 0
+    assert planner.bunkers_wanted(natural_down(bunkers_pending=1)) == 0
+
+
+def test_no_bunker_before_the_barracks_or_the_expansion(planner: MacroPlanner):
+    assert planner.bunkers_wanted(natural_down(barracks=0)) == 0
+    assert planner.bunkers_wanted(natural_down(bases_pending=0)) == 0
+
+
+def test_a_lost_bunker_is_not_rebuilt_late(planner: MacroPlanner):
+    late = natural_down(game_seconds=600.0, bases=3, bases_pending=0, barracks=8)
+    assert planner.bunkers_wanted(late) == 0
+
+
+def test_enemy_army_at_home_early_raises_the_rush_alert(planner: MacroPlanner):
+    quiet = natural_down()
+    assert not planner.rush_alert(quiet)
+    hit = natural_down(game_seconds=150.0, enemy_in_our_base=True, base_threat_supply=3.0,
+                       base_threat_melee_supply=3.0)
+    assert planner.rush_alert(hit)
+
+
+def test_the_rush_alert_outlives_the_first_wave(planner: MacroPlanner):
+    planner.rush_alert(natural_down(game_seconds=150.0, enemy_in_our_base=True,
+                                    base_threat_supply=3.0))
+    assert planner.rush_alert(natural_down(game_seconds=260.0))
+    assert not planner.rush_alert(natural_down(game_seconds=271.0))
+
+
+def test_a_big_army_scouted_early_raises_the_alert_but_two_queens_do_not(planner: MacroPlanner):
+    assert not planner.rush_alert(natural_down(game_seconds=170.0, enemy_army_supply_known=4.0))
+    assert planner.rush_alert(natural_down(game_seconds=170.0, enemy_army_supply_known=12.0))
+
+
+def test_an_attack_in_the_mid_game_is_not_a_rush(planner: MacroPlanner):
+    s = state(game_seconds=400.0, enemy_in_our_base=True, base_threat_supply=20.0,
+              enemy_army_supply_known=40.0)
+    assert not planner.rush_alert(s)
+
+
+def test_under_a_rush_alert_production_comes_before_economy(planner: MacroPlanner):
+    """Three Barracks at once, a second Bunker, and neither an expansion nor
+    add-ons until there is an army to defend them."""
+    planner.rush_active = True
+    one_base = opening(game_seconds=150.0, supply_used=19, supply_cap=23, supply_left=4,
+                       supply_depots=1, barracks=1, barracks_bare_idle=1, minerals=400,
+                       army_supply=2.0)
+    assert planner.barracks_target(one_base) == 3
+    assert not planner.should_expand(one_base)
+    assert planner.bunkers_wanted(one_base) == 1
+    assert planner.bunkers_wanted(natural_down(bunkers=1)) == 1
+    assert planner.bunkers_wanted(natural_down(bunkers=2)) == 0
+
+    plan = planner.plan(
+        opening(game_seconds=150.0, supply_used=19, supply_cap=23, supply_left=4,
+                supply_depots=1, barracks=1, barracks_bare_idle=1, barracks_slots_free=1,
+                minerals=600, vespene=100, army_supply=2.0, enemy_in_our_base=True,
+                base_threat_supply=2.0, base_threat_melee_supply=2.0)
+    )
+    assert Intent.BUILD_REACTOR not in plan and Intent.BUILD_TECHLAB not in plan
+    assert Intent.EXPAND not in plan
+    assert Intent.TRAIN_MARINE in plan
+
+
+def test_the_alert_stops_holding_the_build_back_once_there_is_an_army(planner: MacroPlanner):
+    planner.rush_active = True
+    s = opening(game_seconds=200.0, supply_used=40, supply_cap=46, supply_left=6,
+                supply_depots=4, barracks=3, minerals=400, army_supply=18.0)
+    assert planner.should_expand(s)
+
+
+def test_scvs_fight_only_the_part_of_an_early_attack_the_army_cannot(planner: MacroPlanner):
+    raid = dict(game_seconds=170.0, enemy_in_our_base=True, workers=20)
+    none = planner.militia_wanted(opening(**raid, base_threat_supply=4.0,
+                                          base_threat_melee_supply=4.0, army_supply=6.0))
+    some = planner.militia_wanted(opening(**raid, base_threat_supply=6.0,
+                                          base_threat_melee_supply=6.0, army_supply=3.0))
+    assert none == 0
+    assert some == 6
+
+
+def test_scvs_are_not_all_pulled(planner: MacroPlanner):
+    raid = dict(game_seconds=170.0, enemy_in_our_base=True, base_threat_supply=20.0,
+                base_threat_melee_supply=20.0, army_supply=0.0)
+    assert planner.militia_wanted(opening(**raid, workers=30)) == 12
+    assert planner.militia_wanted(opening(**raid, workers=10)) == 4
+    assert planner.militia_wanted(opening(**raid, workers=5)) == 0
+
+
+def test_scvs_do_not_chase_what_they_cannot_catch_or_fight_late(planner: MacroPlanner):
+    """Reapers, Marines, air: the executor reports no melee threat for those."""
+    air = opening(game_seconds=170.0, enemy_in_our_base=True, workers=20,
+                  base_threat_supply=6.0, base_threat_melee_supply=0.0)
+    late = state(game_seconds=400.0, enemy_in_our_base=True, workers=40,
+                 base_threat_supply=30.0, base_threat_melee_supply=30.0, army_supply=4.0)
+    assert planner.militia_wanted(air) == 0
+    assert planner.militia_wanted(late) == 0
+
+
+def test_the_plan_asks_for_one_militia_intent_per_scv_and_still_ends_with_a_stance(
+    planner: MacroPlanner,
+):
+    s = opening(game_seconds=170.0, enemy_in_our_base=True, workers=20, supply_depots=1,
+                base_threat_supply=6.0, base_threat_melee_supply=6.0, army_supply=3.0)
+    plan = planner.plan(s)
+    assert plan.count(Intent.MILITIA) == 6
+    assert plan[-1] in STANCES
+    quiet = planner.plan(opening(game_seconds=200.0, workers=20, supply_depots=1))
+    assert Intent.MILITIA not in quiet
+
+
+# --------------------------------------------------------------------------
+# detection: scans and turrets
+# --------------------------------------------------------------------------
+
+
+def test_scans_when_something_hidden_is_hurting_us(planner: MacroPlanner):
+    s = state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=1)
+    plan = planner.plan(s)
+    assert plan.count(Intent.SCAN) == 1
+    assert Intent.CALL_MULE not in plan
+    assert Intent.SCAN not in planner.plan(state(orbital_energy_charges=2))
+
+
+def test_does_not_stack_scans(planner: MacroPlanner):
+    """A scan lasts twelve seconds; a second one a step later buys nothing."""
+    first = state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=3,
+                  game_seconds=400.0)
+    assert Intent.SCAN in planner.plan(first)
+    again = state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=2,
+                  game_seconds=403.0)
+    assert Intent.SCAN not in planner.plan(again)
+    later = state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=2,
+                  game_seconds=410.0)
+    assert Intent.SCAN in planner.plan(later)
+
+
+def test_cannot_scan_without_energy(planner: MacroPlanner):
+    s = state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=0)
+    assert Intent.SCAN not in planner.plan(s)
+    # ...and asking again when the energy arrives is not blocked by a cooldown
+    # that never started.
+    assert Intent.SCAN in planner.plan(
+        state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=1, game_seconds=201.0)
+    )
+
+
+def test_all_energy_goes_to_mules_until_cloak_is_seen(planner: MacroPlanner):
+    assert planner.mules_wanted(state(orbital_energy_charges=3)) == 3
+    assert planner.mules_wanted(state(orbital_energy_charges=3, cloak_tech_seen=True)) == 2
+    assert planner.mules_wanted(state(orbital_energy_charges=1, cloak_tech_seen=True)) == 0
+    assert planner.mules_wanted(state(orbital_energy_charges=3, cloak_tech_seen=True), 1) == 1
+
+
+def test_an_emergency_still_scans(planner: MacroPlanner):
+    s = state(hidden_threat=True, cloak_tech_seen=True, orbital_energy_charges=1,
+              enemy_in_our_base=True, base_threat_supply=30.0, army_supply=4.0)
+    assert planner.is_emergency(s)
+    assert Intent.SCAN in planner.plan(s)
+
+
+def test_turrets_in_every_mineral_line_once_cloak_is_seen(planner: MacroPlanner):
+    quiet = state(engineering_bays=1)
+    assert planner.turrets_wanted(quiet) == 0
+    seen = dict(cloak_tech_seen=True, engineering_bays=1, bases=3)
+    assert planner.turrets_wanted(state(**seen)) == 1
+    assert planner.turrets_wanted(state(**seen, missile_turrets=2)) == 1
+    assert planner.turrets_wanted(state(**seen, missile_turrets=3)) == 0
+    assert planner.turrets_wanted(state(**seen, missile_turrets_pending=1)) == 0
+    assert Intent.BUILD_MISSILE_TURRET in planner.plan(state(**seen, minerals=1000))
+
+
+def test_cloak_brings_the_engineering_bay_forward(planner: MacroPlanner):
+    """Turrets need it, and it is otherwise not built before four minutes."""
+    early = dict(game_seconds=150.0, engineering_bays=0, stimpack_done=False)
+    assert Intent.BUILD_ENGINEERING_BAY not in planner.plan(state(**early))
+    assert planner.turrets_wanted(state(**early, cloak_tech_seen=True)) == 0
+    assert Intent.BUILD_ENGINEERING_BAY in planner.plan(state(**early, cloak_tech_seen=True))
+
+
+# --------------------------------------------------------------------------
+# medivacs
+# --------------------------------------------------------------------------
+
+
+def bio(**kw) -> MacroState:
+    """Two bases, three Barracks, Stimpack on the way: time for air support."""
+    base = dict(minerals=600, vespene=300, stimpack_done=False, stimpack_pending=True,
+                game_seconds=260.0, factories=0, starports=0, medivacs=0)
+    base.update(kw)
+    return state(**base)
+
+
+def test_factory_then_starport_once_the_infantry_core_exists(planner: MacroPlanner):
+    assert Intent.BUILD_FACTORY in planner.plan(bio())
+    with_factory = planner.plan(bio(factories=1))
+    assert Intent.BUILD_STARPORT in with_factory and Intent.BUILD_FACTORY not in with_factory
+    assert Intent.BUILD_STARPORT not in planner.plan(bio(factories=1, starports_pending=1))
+    assert Intent.BUILD_STARPORT not in planner.plan(bio(factories=1, starports=1))
+
+
+def test_no_starport_before_stim_three_barracks_and_a_second_base(planner: MacroPlanner):
+    for kw in (dict(stimpack_pending=False), dict(barracks=2), dict(bases=1)):
+        plan = planner.plan(bio(factories=1, **kw))
+        assert Intent.BUILD_STARPORT not in plan, kw
+
+
+def test_medivac_count_follows_the_army_between_two_limits(planner: MacroPlanner):
+    port = dict(factories=1, starports=1, starports_idle=1)
+    assert planner.medivac_target(bio(starports=0, army_supply=80.0)) == 0
+    assert planner.medivac_target(bio(**port, army_supply=6.0)) == 2
+    assert planner.medivac_target(bio(**port, army_supply=48.0)) == 4
+    assert planner.medivac_target(bio(**port, army_supply=150.0)) == 6
+
+
+def test_trains_medivacs_only_up_to_the_target_and_only_from_idle_starports(planner: MacroPlanner):
+    port = dict(factories=1, starports=1, army_supply=30.0)
+    assert planner.plan(bio(**port, starports_idle=1, medivacs=0)).count(Intent.TRAIN_MEDIVAC) == 1
+    assert Intent.TRAIN_MEDIVAC not in planner.plan(bio(**port, starports_idle=0, medivacs=0))
+    assert Intent.TRAIN_MEDIVAC not in planner.plan(bio(**port, starports_idle=1, medivacs=2))
+
+
+def test_no_medivacs_in_an_emergency(planner: MacroPlanner):
+    s = bio(factories=1, starports=1, starports_idle=1, army_supply=4.0,
+            enemy_in_our_base=True, base_threat_supply=30.0)
+    assert planner.is_emergency(s)
+    assert Intent.TRAIN_MEDIVAC not in planner.plan(s)
