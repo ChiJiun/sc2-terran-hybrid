@@ -119,7 +119,8 @@ class RolloutBuffer:
             step = self._steps[t]
             after = 0.0 if step.done else carry
             tail[t] = after
-            # The reward is shared, so every row of a step holds the same number.
+            # The squad's reward for the step. Rows are equal when the reward is
+            # fully shared, and average to it when part is paid per unit.
             team_reward = float(step.reward.mean()) if step.reward.size else 0.0
             carry = team_reward + self.gamma * after
         return tail, team_bootstrap

@@ -123,3 +123,83 @@ def test_the_default_protocol_is_the_ladder_condition():
     assert args.stim == "on"
     assert args.decision_frames == 8
     assert not args.no_rotate
+
+
+# --------------------------------------------------------------------------
+# the "step back while reloading" reference
+# --------------------------------------------------------------------------
+
+
+def _unit(tag, x, y, *, cooldown=0.0, kind="MARINE"):
+    from bot.common.unit_types import FakeUnit, Vec2
+
+    return FakeUnit(tag=tag, position=Vec2(x, y), weapon_cooldown=cooldown, _type_name=kind)
+
+
+def _masks(n, *, stim=False):
+    import numpy as np
+
+    from bot.micro.actions import ACTION_DIM, MicroAction
+
+    masks = np.ones((n, ACTION_DIM), dtype=bool)
+    masks[:, int(MicroAction.STIM)] = stim
+    return masks
+
+
+def test_kite_shoots_when_the_weapon_is_ready_however_close_the_enemy():
+    from bot.micro.actions import MicroAction
+    from train.evaluate import kite_actions
+
+    units = [_unit(1, 0.0, 0.0)]
+    foe = [_unit(50, 0.5, 0.0, kind="ZEALOT")]
+    assert kite_actions(units, foe, _masks(1), radius=2.5) == [int(MicroAction.ATTACK_NEAREST)]
+
+
+def test_kite_steps_away_from_a_close_enemy_while_reloading():
+    from bot.micro.actions import MicroAction
+    from train.evaluate import kite_actions
+
+    foe = [_unit(50, 1.0, 0.0, kind="ZEALOT")]
+    assert kite_actions([_unit(1, 0.0, 0.0, cooldown=4.0)], foe, _masks(1), radius=2.5) == [
+        int(MicroAction.MOVE_W)
+    ]
+    foe = [_unit(50, 0.0, -1.0, kind="ZEALOT")]
+    assert kite_actions([_unit(1, 0.0, 0.0, cooldown=4.0)], foe, _masks(1), radius=2.5) == [
+        int(MicroAction.MOVE_N)
+    ]
+
+
+def test_kite_stands_its_ground_against_an_enemy_at_shooting_distance():
+    """What keeps it from giving up shots in a ranged fight."""
+    from bot.micro.actions import MicroAction
+    from train.evaluate import kite_actions
+
+    foe = [_unit(50, 5.0, 0.0)]
+    assert kite_actions([_unit(1, 0.0, 0.0, cooldown=4.0)], foe, _masks(1), radius=2.5) == [
+        int(MicroAction.ATTACK_NEAREST)
+    ]
+
+
+def test_kite_stims_whenever_the_mask_allows():
+    from bot.micro.actions import MicroAction
+    from train.evaluate import kite_actions
+
+    units = [_unit(1, 0.0, 0.0, cooldown=4.0), _unit(2, 0.0, 1.0)]
+    foe = [_unit(50, 1.0, 0.0, kind="ZEALOT")]
+    assert kite_actions(units, foe, _masks(2, stim=True), radius=2.5) == [int(MicroAction.STIM)] * 2
+
+
+def test_kite_is_a_policy_spec_with_an_optional_radius():
+    from train.evaluate import KitePolicy, load_policy
+
+    assert parse_policy("kite:3.5") == ("kite_3.5", "kite:3.5")
+    assert parse_policy("kite") == ("kite", "kite")
+    assert isinstance(load_policy("kite"), KitePolicy) and load_policy("kite").radius == 2.5
+    assert load_policy("kite:3.5").radius == 3.5
+
+
+def test_the_protocol_accepts_matchups_by_name():
+    from train.scenarios import all_scenarios
+
+    args = build_parser().parse_args(["--policy", "attack", "--scenarios", "vs_zealots,even_fight"])
+    assert all(name in all_scenarios() for name in args.scenarios.split(","))

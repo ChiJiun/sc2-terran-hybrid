@@ -113,6 +113,7 @@ def worker_main(conn, worker_id: int, cfg: dict) -> None:
 
     from train.env import MicroTrainerBot
     from train.mappo import MAPPO, MAPPOConfig
+    from train.reward import RewardConfig
     from train.scenarios import CURRICULUM, Curriculum, CurriculumConfig, stages_by_name
 
     agent = MAPPO(MAPPOConfig(**{**cfg["mappo"], "device": "cpu"}))
@@ -152,6 +153,7 @@ def worker_main(conn, worker_id: int, cfg: dict) -> None:
                 sync=sync,
                 stim_prob=cfg["stim_prob"],
                 attack_prob=cfg["attack_prob"],
+                reward_config=RewardConfig(own_weight=float(cfg.get("own_reward", 0.0))),
             )
             run_game(
                 maps.get(cfg["map"]),

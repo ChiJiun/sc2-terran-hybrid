@@ -80,3 +80,16 @@ def test_a_lowered_depot_is_still_the_placeholder():
     assert "SUPPLYDEPOTLOWERED" in ENV_SOURCE
     assert "!= PLACEHOLDER_STRUCTURE" not in ENV_SOURCE
     assert ENV_SOURCE.count("not in PLACEHOLDER_TYPES") >= 2
+
+
+def test_the_trainer_pays_units_through_the_shared_reward_function():
+    """The per-unit split lives in train/reward.py, where it is tested. The
+    environment only has to hand it the two snapshots of the step being paid,
+    and the snapshots have to carry the cooldowns the split reads shots from."""
+    (call,) = _calls("unit_rewards")
+    assert ast.unparse(call.args[0]) == "*self._transition"
+    assert "np.full(n, breakdown.total" not in ENV_SOURCE
+    assert "ally_cooldown=" in ENV_SOURCE
+    assert ENV_SOURCE.index("self._transition = (self._prev_snapshot, snapshot)") < ENV_SOURCE.index(
+        "self.on_transition(breakdown, done)"
+    )

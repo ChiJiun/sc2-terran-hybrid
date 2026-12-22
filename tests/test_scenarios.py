@@ -323,3 +323,58 @@ def test_an_unknown_stage_name_is_an_error():
 
     with pytest.raises(ValueError):
         stages_by_name(["even_fight", "no_such_fight"])
+
+
+# --------------------------------------------------------------------------
+# match-ups against the other races
+# --------------------------------------------------------------------------
+
+
+def test_matchups_are_registered_but_stay_out_of_the_curriculum_and_default_protocol():
+    from train.evaluate import DEFAULT_SCENARIOS
+    from train.scenarios import DRILLS, MATCHUPS, all_scenarios
+
+    assert len(MATCHUPS) == 6
+    assert not set(MATCHUPS) & (set(SCENARIOS) | set(DRILLS))
+    assert not set(MATCHUPS) & set(DEFAULT_SCENARIOS)
+    assert set(all_scenarios()) == set(SCENARIOS) | set(DRILLS) | set(MATCHUPS)
+    for s in MATCHUPS.values():
+        assert s not in CURRICULUM
+
+
+def test_every_matchup_fields_the_same_squad_with_stim():
+    """So that a row of the results table is one squad against six armies."""
+    from train.scenarios import MATCHUPS
+
+    for s in MATCHUPS.values():
+        assert s.allies == EVEN_FIGHT.allies
+        assert s.allow_stim and s.randomize_counts
+        assert s.separation == EVEN_FIGHT.separation and s.max_seconds == EVEN_FIGHT.max_seconds
+
+
+def test_matchup_enemies_are_units_the_encoder_knows():
+    """An unknown name would be encoded as a worker and cost one supply."""
+    from bot.common.unit_types import UnitBucket, classify
+    from bot.micro.encoder import _SUPPLY_COST
+    from train.scenarios import MATCHUPS
+
+    for s in MATCHUPS.values():
+        for g in s.enemies:
+            assert classify(g.unit_type) in (UnitBucket.GROUND_LIGHT, UnitBucket.GROUND_ARMORED), g
+            assert g.unit_type in _SUPPLY_COST, g
+
+
+def test_the_melee_matchups_are_the_ones_without_a_ranged_unit():
+    from train.scenarios import MATCHUPS, MELEE_MATCHUPS
+
+    melee_units = {"ZERGLING", "BANELING", "ZEALOT"}
+    for name, s in MATCHUPS.items():
+        all_melee = all(g.unit_type in melee_units for g in s.enemies)
+        assert (name in MELEE_MATCHUPS) == all_melee
+
+
+def test_matchups_can_be_used_as_training_stages():
+    from train.scenarios import stages_by_name
+
+    stages = stages_by_name(["vs_zealots", "even_fight", "vs_zealots"])
+    assert [s.name for s in stages] == ["vs_zealots", "even_fight", "vs_zealots"]

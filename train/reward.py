@@ -66,6 +66,11 @@ class RewardConfig:
 
     time_penalty: float = -0.02
 
+    own_weight: float = 0.0
+    """How much of the damage, kill and death terms a unit is paid for its *own*
+    part in them rather than for the squad's; see ``unit_rewards``. Zero is the
+    fully shared reward this module started with."""
+
     @property
     def scale(self) -> float:
         """Damage is normalised by this so coefficients stay O(1).
@@ -83,6 +88,9 @@ class CombatSnapshot:
 
     ally_health: dict = field(default_factory=dict)
     enemy_health: dict = field(default_factory=dict)
+    ally_cooldown: dict = field(default_factory=dict)
+    """Weapon cooldown per ally tag, in game frames. Only used to tell which
+    units fired between two snapshots; may be left empty."""
 
     @property
     def ally_total(self) -> float:
@@ -192,3 +200,78 @@ def distribute(team_reward: float, unit_tags: list) -> dict:
     if not unit_tags:
         return {}
     return {tag: float(team_reward) for tag in unit_tags}
+
+
+def fired_between(before: CombatSnapshot, after: CombatSnapshot) -> set:
+    """Tags of our units that fired a shot between the two snapshots.
+
+    A weapon cooldown only counts down, so one that is higher than it was has
+    been reset by a shot in between. With a decision every 8 frames and no
+    cooldown in this squad shorter than 9, a unit fires at most once per step
+    and every shot is seen.
+    """
+    out = set()
+    for tag, cd_after in after.ally_cooldown.items():
+        cd_before = before.ally_cooldown.get(tag)
+        if cd_before is not None and float(cd_after) > float(cd_before) + 1e-6:
+            out.add(tag)
+    return out
+
+
+def unit_rewards(
+    before: CombatSnapshot,
+    after: CombatSnapshot,
+    team: RewardBreakdown,
+    unit_tags,
+    *,
+    config: RewardConfig | None = None,
+) -> list:
+    """Reward for each unit that acted at ``before``, in the order of ``unit_tags``.
+
+    With ``own_weight`` at zero every unit gets ``team.total``, the shared
+    reward. Above zero, that fraction of the damage, kill and death terms is
+    paid by responsibility instead:
+
+    * damage dealt and kills are split among the units that fired this step
+      (among the survivors when no shot was seen, e.g. a projectile in flight);
+    * damage taken is the unit's own lost health;
+    * the death penalty goes to the unit that died.
+
+    A unit's own part is multiplied by the number of units acting, so it is on
+    the scale of the squad's term it replaces, and the *mean* over the units is
+    always exactly ``team.total`` -- which is what the rollout buffer hands a
+    dead unit for the rest of the episode. The win/loss and time terms are never
+    split: they are nobody's in particular.
+
+    Why: with ten units sharing one number, a Marine that steps away from a
+    Zealot and takes no hit changes its own reward by a tenth of what it saved,
+    under the noise of what the other nine did. Its own health is a signal it
+    fully controls.
+    """
+    cfg = config or RewardConfig()
+    tags = [int(t) for t in unit_tags]
+    n = len(tags)
+    if n == 0:
+        return []
+    w = float(cfg.own_weight)
+    if w <= 0.0:
+        return [float(team.total)] * n
+
+    alive = [t for t in tags if t in after.ally_health]
+    shooters = fired_between(before, after) & set(tags)
+    credited = shooters or set(alive) or set(tags)
+    dealt_each = (team.damage_dealt + team.kills) / len(credited)
+
+    splittable = team.damage_dealt + team.kills + team.damage_taken + team.deaths
+    shared = team.terminal + team.time + (1.0 - w) * splittable
+    out = []
+    for tag in tags:
+        own = dealt_each if tag in credited else 0.0
+        if tag in after.ally_health:
+            lost = float(before.ally_health.get(tag, 0.0)) - float(after.ally_health[tag])
+            if lost > 0.0:
+                own += cfg.damage_taken * (lost / cfg.scale)
+        else:
+            own += cfg.ally_died
+        out.append(shared + w * n * own)
+    return out

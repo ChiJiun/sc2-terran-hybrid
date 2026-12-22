@@ -190,13 +190,66 @@ SQUAD_DOWN_ONE = Scenario(
 DRILLS: dict[str, Scenario] = {s.name: s for s in (SQUAD_EVEN, SQUAD_MIXED, SQUAD_DOWN_ONE)}
 
 
+# --------------------------------------------------------------------------
+# Match-ups against the other races
+# --------------------------------------------------------------------------
+# Everything above pits Marines and Marauders against Marines and Marauders (or
+# a few Zerglings). In that fight "Stim, then shoot the nearest enemy" is close
+# to all there is: both sides have the same range and speed, so stepping back
+# only gives up shots. These exist to ask where that stops being true -- against
+# melee units, which a stimmed Marine outruns, and against the common ranged
+# units -- and to train on the answers.
+#
+# Our side is the same squad in every one, so a row of the results table reads
+# as "this squad against that army". The enemy counts were set by measurement:
+# attack-move should win somewhere around a third to a half of the time, which
+# leaves room to see a policy do better or worse.
+
+_SQUAD = (UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2))
+
+
+def _matchup(name: str, *enemies: UnitGroup) -> Scenario:
+    return Scenario(
+        name=name,
+        allies=_SQUAD,
+        enemies=tuple(enemies),
+        separation=16.0,
+        max_seconds=45.0,
+        allow_stim=True,
+        randomize_counts=True,
+    )
+
+
+VS_ZERGLINGS = _matchup("vs_zerglings", UnitGroup("ZERGLING", 24, spread=4.0))
+VS_BANELINGS = _matchup(
+    "vs_banelings", UnitGroup("ZERGLING", 10, spread=4.0), UnitGroup("BANELING", 5)
+)
+VS_ZEALOTS = _matchup("vs_zealots", UnitGroup("ZEALOT", 6))
+VS_ROACHES = _matchup("vs_roaches", UnitGroup("ROACH", 7))
+VS_HYDRALISKS = _matchup("vs_hydralisks", UnitGroup("HYDRALISK", 6))
+VS_STALKERS = _matchup("vs_stalkers", UnitGroup("STALKER", 6))
+
+MATCHUPS: dict[str, Scenario] = {
+    s.name: s
+    for s in (VS_ZERGLINGS, VS_BANELINGS, VS_ZEALOTS, VS_ROACHES, VS_HYDRALISKS, VS_STALKERS)
+}
+
+MELEE_MATCHUPS = ("vs_zerglings", "vs_banelings", "vs_zealots")
+"""The match-ups whose enemies have to touch us to hurt us."""
+
+
+def all_scenarios() -> dict[str, Scenario]:
+    """Every scenario that can be asked for by name."""
+    return {**SCENARIOS, **DRILLS, **MATCHUPS}
+
+
 def stages_by_name(names) -> tuple[Scenario, ...]:
     """Build a stage list from scenario names; a name may appear more than once.
 
     Repeating a name is how a mix is weighted: with replay reaching back over
     the whole list, every entry is drawn equally often.
     """
-    known = {**SCENARIOS, **DRILLS}
+    known = all_scenarios()
     unknown = [n for n in names if n not in known]
     if unknown:
         raise ValueError(f"unknown scenario(s) {unknown}; choose from {sorted(known)}")

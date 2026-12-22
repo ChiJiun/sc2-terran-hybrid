@@ -28,8 +28,9 @@ Usage::
 
 Policy specs: ``scripted`` (bot/micro/scripted.py), ``attack`` (every unit
 attacks its nearest enemy every step -- the "no micro" reference),
-``ckpt:PATH`` (a training checkpoint, greedy) and ``onnx:PATH`` (an exported
-graph through the bot's own ``OnnxPolicy``).
+``kite[:RADIUS]`` (attack-move that steps back from an enemy within RADIUS
+while reloading), ``ckpt:PATH`` (a training checkpoint, greedy) and
+``onnx:PATH`` (an exported graph through the bot's own ``OnnxPolicy``).
 """
 
 from __future__ import annotations
@@ -149,6 +150,44 @@ class AttackPolicy:
         return [int(MicroAction.ATTACK_NEAREST)] * len(allies)
 
 
+def kite_actions(units, enemies, masks, *, radius: float) -> list[int]:
+    """Stim when legal, shoot the nearest enemy, step away from it while reloading.
+
+    The step back is taken only when that enemy is within ``radius``. This is
+    the reference for "is there anything to gain over attack-move here": it is
+    attack-move plus the one habit a human adds against melee units, and it
+    reads nothing the policy's observation does not contain.
+    """
+    from bot.micro.actions import MicroAction
+    from bot.micro.scripted import _compass
+
+    out = []
+    for unit, mask in zip(units, masks):
+        if mask[int(MicroAction.STIM)]:
+            out.append(int(MicroAction.STIM))
+            continue
+        action = int(MicroAction.ATTACK_NEAREST)
+        if enemies and float(getattr(unit, "weapon_cooldown", 0.0)) > 0.0:
+            ux, uy = float(unit.position.x), float(unit.position.y)
+            foe = min(
+                enemies,
+                key=lambda e: ((e.position.x - ux) ** 2 + (e.position.y - uy) ** 2, e.tag),
+            )
+            dx, dy = ux - float(foe.position.x), uy - float(foe.position.y)
+            if dx * dx + dy * dy <= radius * radius:
+                action = _compass(dx, dy)
+        out.append(action)
+    return out
+
+
+class KitePolicy:
+    def __init__(self, radius: float = 2.5):
+        self.radius = float(radius)
+
+    def act(self, obs, masks, allies, enemies, spec):
+        return kite_actions(allies, enemies, masks, radius=self.radius)
+
+
 class OnnxEvalPolicy:
     def __init__(self, path: str):
         from bot.micro.rl_policy import OnnxPolicy
@@ -175,7 +214,10 @@ def parse_policy(arg: str) -> tuple[str, str]:
         name, spec = arg.split("=", 1)
         return name.strip(), spec.strip()
     spec = arg.strip()
-    name = Path(spec.split(":", 1)[1]).stem if ":" in spec else spec
+    if spec.startswith("kite"):
+        name = spec.replace(":", "_")
+    else:
+        name = Path(spec.split(":", 1)[1]).stem if ":" in spec else spec
     return name, spec
 
 
@@ -185,6 +227,8 @@ def load_policy(spec: str):
     if spec == "attack":
         return AttackPolicy()
     kind, _, path = spec.partition(":")
+    if kind == "kite":
+        return KitePolicy(float(path)) if path else KitePolicy()
     path = str(Path(path).expanduser())
     if kind == "onnx":
         return OnnxEvalPolicy(path)
@@ -219,8 +263,12 @@ def run_protocol(
 
     from train.env import ScenarioBot
     from train.episode import sample_episode
-    from train.scenarios import SCENARIOS
+    from train.scenarios import all_scenarios
 
+    known = all_scenarios()
+    unknown = [s for s in scenarios if s not in known]
+    if unknown:
+        raise ValueError(f"unknown scenario(s) {unknown}; choose from {sorted(known)}")
     plan = [
         (name, policy, scenario, i)
         for name, policy in policies
@@ -237,7 +285,7 @@ def run_protocol(
             name, policy, scenario, i = plan[state["cursor"]]
             self._policy = policy
             return sample_episode(
-                SCENARIOS[scenario],
+                known[scenario],
                 random.Random(episode_seed(seed, scenario, i)),
                 rotate=rotate,
                 stim_prob=1.0 if stim else 0.0,

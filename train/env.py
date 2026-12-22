@@ -60,7 +60,7 @@ from bot.micro.dispatcher import MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
 from train.buffer import RolloutBuffer, Step
 from train.episode import EpisodeResult, EpisodeSpec, sample_episode
-from train.reward import CombatSnapshot, RewardBreakdown, RewardConfig, step_reward
+from train.reward import CombatSnapshot, RewardBreakdown, RewardConfig, step_reward, unit_rewards
 from train.scenarios import Curriculum
 
 SCENARIO_ENEMY_OWNER = 3
@@ -123,6 +123,7 @@ class ScenarioBot(BotAI):
         self._phase = "setup"
         self._spec: Optional[EpisodeSpec] = None
         self._prev_snapshot: Optional[CombatSnapshot] = None
+        self._transition: Optional[tuple] = None  # (before, after) of the step being rewarded
         self._episode_start_time = 0.0
         self._decisions = 0
         self._spawn_wait = 0
@@ -375,6 +376,7 @@ class ScenarioBot(BotAI):
                 self._prev_snapshot, snapshot, config=self.reward_cfg, done=done
             )
             self.episode_reward += breakdown.total
+            self._transition = (self._prev_snapshot, snapshot)
             self.on_transition(breakdown, done)
 
         if done:
@@ -443,6 +445,7 @@ class ScenarioBot(BotAI):
         return CombatSnapshot(
             ally_health={u.tag: float(u.health + u.shield) for u in allies},
             enemy_health={u.tag: float(u.health + u.shield) for u in enemies},
+            ally_cooldown={u.tag: float(u.weapon_cooldown) for u in allies},
         )
 
 
@@ -533,7 +536,6 @@ class MicroTrainerBot(ScenarioBot):
         self.reward_totals["terminal"] += breakdown.terminal
         self.reward_totals["time"] += breakdown.time
 
-        n = len(p["tags"])
         self.buffer.add(
             Step(
                 obs=p["obs"],
@@ -541,10 +543,13 @@ class MicroTrainerBot(ScenarioBot):
                 action=p["action"],
                 log_prob=p["log_prob"],
                 value=p["value"],
-                # Shared team reward: micro outcomes are genuinely joint, and
-                # crediting the unit that landed the last shot would reward
-                # timing rather than positioning.
-                reward=np.full(n, breakdown.total, dtype=np.float32),
+                # The squad's reward, shared -- or, with ``own_weight`` set,
+                # partly paid by each unit's own part in it. Either way the
+                # mean over the units is the squad's reward.
+                reward=np.asarray(
+                    unit_rewards(*self._transition, breakdown, p["tags"], config=self.reward_cfg),
+                    dtype=np.float32,
+                ),
                 done=done,
                 unit_tags=p["tags"],
             )

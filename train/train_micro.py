@@ -102,6 +102,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--start-stage", type=int, default=None,
         help="curriculum stage index to begin at (fresh curriculum state)",
     )
+    p.add_argument(
+        "--own-reward",
+        type=float,
+        default=0.0,
+        help="fraction of the damage/kill/death reward paid to each unit for its own "
+        "part instead of shared by the squad (0 = fully shared; see train/reward.py)",
+    )
+    p.add_argument(
+        "--checkpoint-every", type=int, default=CHECKPOINT_EVERY_STEPS,
+        help="unit-steps between checkpoints",
+    )
     p.add_argument("--promote-win-rate", type=float, default=0.7)
     p.add_argument("--window", type=int, default=100, help="episodes in the promotion window")
     p.add_argument("--min-episodes", type=int, default=200, help="floor on episodes per stage")
@@ -287,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         f"entropy_coef={agent.cfg.entropy_coef} value_norm={agent.cfg.value_norm} "
         f"epochs={agent.cfg.epochs_per_update} minibatch={agent.cfg.minibatch_size} "
         f"workers={args.workers} rollout={args.rollout_steps} "
-        f"decision_frames={args.decision_frames}",
+        f"decision_frames={args.decision_frames} own_reward={args.own_reward}",
         flush=True,
     )
 
@@ -329,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
         "map": args.map,
         "stim_prob": args.stim_prob,
         "attack_prob": args.attack_prob,
+        "own_reward": args.own_reward,
     }
 
     pool = WorkerPool(args.workers, worker_cfg)
@@ -410,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
                     flush=True,
                 )
 
-            if advanced or agent.state.global_step - last_saved >= CHECKPOINT_EVERY_STEPS:
+            if advanced or agent.state.global_step - last_saved >= args.checkpoint_every:
                 save()
             message = weights_message(agent, curriculum)
             if agent.state.global_step < target_steps:
