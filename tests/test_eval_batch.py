@@ -406,3 +406,33 @@ def test_arena_module_exposes_the_cli():
     assert arena.main is not None
     with pytest.raises(SystemExit):
         arena.main(["--help"])
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "killpg"), reason="process groups are POSIX-only")
+def test_a_game_spawned_after_an_interrupt_is_killed_at_once(tmp_path):
+    """Race seen in a real run: the batch was interrupted while a thread was
+    between its interrupted check and the spawn. The cleanup had already
+    run, so the new game would have played to the end unattended."""
+    import os
+    import time
+
+    fake_python = tmp_path / "fake_python"
+    fake_python.write_text("#!/bin/sh\nsleep 60\n")
+    os.chmod(fake_python, 0o755)
+    interrupted = threading.Event()
+    interrupted.set()
+    registered, unregistered = [], []
+    spec = MatchSpec(Arm("scripted", "scripted"), "AutomatonLE", "Zerg", "Hard", 0, 1)
+    ctx = {
+        "run_dir": tmp_path / "run", "timeout": 120, "python": str(fake_python),
+        "code_dir": tmp_path, "game_time_limit": 1800, "ai_build": "Macro",
+        "register": registered.append, "unregister": unregistered.append,
+        "interrupted": interrupted,
+        "replay": "replays/g.SC2Replay", "log": "logs/g.log",
+    }
+    started = time.monotonic()
+    out = batch.subprocess_runner(spec, ctx)
+    assert out == {"interrupted": True}
+    assert time.monotonic() - started < 30
+    assert len(registered) == 1 and unregistered == registered
+    assert registered[0].poll() is not None  # the worker is gone

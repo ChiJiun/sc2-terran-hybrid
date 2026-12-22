@@ -549,6 +549,14 @@ def subprocess_runner(spec: MatchSpec, ctx: dict) -> dict:
             start_new_session=True,
         )
         ctx["register"](proc)
+        interrupted = ctx.get("interrupted")
+        if interrupted is not None and interrupted.is_set():
+            # The batch was interrupted between the check in play_once and the
+            # spawn; its cleanup may already have run, so nobody else will
+            # kill this game.
+            _kill_tree(proc)
+            ctx["unregister"](proc)
+            return {"interrupted": True}
         try:
             code = proc.wait(timeout=ctx["timeout"])
         except subprocess.TimeoutExpired:
