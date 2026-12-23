@@ -136,3 +136,97 @@ def test_lifting_the_limit_twice_wraps_only_once(monkeypatch):
     wrapped = aiohttp.ClientSession.ws_connect
     run.lift_ws_message_limit()
     assert aiohttp.ClientSession.ws_connect is wrapped
+
+
+# --------------------------------------------------------------------------
+# ladder entry point
+# --------------------------------------------------------------------------
+
+LADDER_ARGV = ["--GamePort", "5677", "--StartPort", "5690",
+               "--LadderServer", "10.0.0.7", "--OpponentId", "abc123"]
+
+
+def test_ladder_ports_follow_the_start_port_convention():
+    """Both bots derive the ports from --StartPort; a different layout cannot join."""
+    pytest.importorskip("sc2")
+    config = run.ladder_portconfig(5690)
+    assert config.shared == 5691
+    assert config.server == [5692, 5693]
+    assert config.players == [[5694, 5695]]
+
+
+def test_the_ladder_command_line_reaches_the_ladder_launcher(monkeypatch):
+    """The match runner's own arguments used to be rejected by argparse."""
+    seen = {}
+    monkeypatch.setattr(run, "_run_ladder", lambda *args: seen.setdefault("args", args))
+    monkeypatch.setattr(run, "_run_local", lambda *a, **k: pytest.fail("ran a local game"))
+    assert run.main(LADDER_ARGV) == 0
+    assert seen["args"] == (5677, 5690, "10.0.0.7", "abc123", False)
+
+
+def test_ladder_options_the_bot_does_not_know_are_ignored(monkeypatch):
+    """An argument error on the ladder is a forfeit, so extras must not be fatal."""
+    seen = {}
+    monkeypatch.setattr(run, "_run_ladder", lambda *args: seen.setdefault("args", args))
+    argv = LADDER_ARGV + ["--RealTime", "--ComputerRace", "Zerg", "--SomethingNew", "1"]
+    assert run.main(argv) == 0
+    assert seen["args"] == (5677, 5690, "10.0.0.7", "abc123", True)
+
+
+def test_a_typo_in_a_local_run_is_still_an_error(monkeypatch):
+    monkeypatch.setattr(run, "_run_local", lambda *a, **k: pytest.fail("ran a local game"))
+    with pytest.raises(SystemExit) as exit_info:
+        run.main(["--local", "--dificulty", "Hard"])
+    assert exit_info.value.code == 2
+
+
+def test_no_arguments_explains_itself_instead_of_crashing(monkeypatch, capsys):
+    monkeypatch.setattr(run, "_run_ladder", lambda *a: pytest.fail("joined without ports"))
+    with pytest.raises(SystemExit) as exit_info:
+        run.main([])
+    assert exit_info.value.code == 2
+    assert "--local" in capsys.readouterr().err
+
+
+def test_the_ladder_launcher_joins_the_game_the_ladder_created(monkeypatch):
+    """Runs the real ``_run_ladder`` against the installed python-sc2.
+
+    Only the network call is replaced, and ``monkeypatch.setattr`` refuses to
+    replace a name the library does not have -- which is how the previous
+    launcher failed: it imported ``sc2.main.run_ladder_game``, which never existed.
+    """
+    main_module = pytest.importorskip("sc2.main")
+    from sc2.data import Race
+
+    from bot.hybrid_bot import TerranHybridBot
+
+    seen = {}
+
+    async def fake_play(ws_connection, player, realtime, portconfig, **kwargs):
+        seen.update(url=ws_connection, player=player, realtime=realtime,
+                    portconfig=portconfig, kwargs=kwargs)
+        return "Victory"
+
+    monkeypatch.setattr(main_module, "play_from_websocket", fake_play)
+    run._run_ladder(5677, 5690, "10.0.0.7", "abc123", True)
+
+    assert seen["url"] == "ws://10.0.0.7:5677/sc2api"
+    assert seen["realtime"] is True
+    assert seen["kwargs"] == {}
+    assert seen["player"].race == Race.Terran
+    assert isinstance(seen["player"].ai, TerranHybridBot)
+    assert seen["player"].ai.opponent_id == "abc123"
+    assert seen["portconfig"].server == [5692, 5693]
+    assert seen["portconfig"].players == [[5694, 5695]]
+
+
+def test_the_ladder_server_defaults_to_this_machine(monkeypatch):
+    main_module = pytest.importorskip("sc2.main")
+    seen = {}
+
+    async def fake_play(ws_connection, player, realtime, portconfig, **kwargs):
+        seen["url"] = ws_connection
+
+    monkeypatch.setattr(main_module, "play_from_websocket", fake_play)
+    run._run_ladder(5677, 5690)
+    assert seen["url"] == "ws://127.0.0.1:5677/sc2api"

@@ -356,6 +356,21 @@ try:
 except Exception:
     report["burnysc2"] = None
 import run  # the entry module imports cleanly
+# The ladder path, with only the network call replaced: the match runner's own
+# command line has to parse, and the library function run.py calls has to exist.
+import sc2.main as sc2_main
+assert callable(sc2_main.play_from_websocket)
+ladder = {}
+async def fake_play(ws, player, realtime, portconfig, **kwargs):
+    ladder.update(url=ws, server=portconfig.server, players=portconfig.players,
+                  opponent=player.ai.opponent_id)
+sc2_main.play_from_websocket = fake_play
+run.main(["--GamePort", "5677", "--StartPort", "5690",
+          "--LadderServer", "127.0.0.1", "--OpponentId", "smoke"])
+report["ladder_entry_ok"] = ladder == {
+    "url": "ws://127.0.0.1:5677/sc2api", "server": [5692, 5693],
+    "players": [[5694, 5695]], "opponent": "smoke",
+}
 from bot.hybrid_bot import TerranHybridBot
 TerranHybridBot()
 from bot.micro.encoder import OBS_DIM
@@ -413,6 +428,8 @@ def smoke_problems(result: dict, *, expect_policy: bool) -> list[str]:
             )
         elif not result.get("inference_ok"):
             problems.append("policy loaded but inference returned invalid actions")
+    if not result.get("ladder_entry_ok"):
+        problems.append("run.py did not reach the ladder join with the match runner's arguments")
     return problems
 
 

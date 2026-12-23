@@ -96,15 +96,58 @@ def _resolve_map(name: str):
         ) from exc
 
 
-def _run_ladder() -> None:
-    """Play a ladder match, using the connection details the ladder supplies."""
+def ladder_portconfig(start_port: int):
+    """The ports both bots must send when joining, derived from ``--StartPort``.
+
+    Every participant has to send the identical set or the join fails. The layout
+    is the convention of the python-sc2 ladder launcher that AI Arena bots have
+    used since Sc2LadderServer: ``start + 1`` is the unused legacy shared port,
+    ``start + 2, + 3`` the host pair and ``start + 4, + 5`` the guest pair.
+    Passing both pairs explicitly also keeps ``Portconfig`` from picking random
+    free ports of its own.
+    """
+    from sc2.portconfig import Portconfig
+
+    ports = [start_port + offset for offset in range(1, 6)]
+    config = Portconfig(server_ports=[ports[1], ports[2]], player_ports=[[ports[3], ports[4]]])
+    config.shared = ports[0]
+    return config
+
+
+def _run_ladder(
+    game_port: int,
+    start_port: int,
+    ladder_server: str | None = None,
+    opponent_id: str | None = None,
+    realtime: bool = False,
+) -> None:
+    """Join the match the ladder has already created.
+
+    The ladder starts StarCraft II and creates the game itself; the bot only
+    connects to the websocket at ``--GamePort`` and joins. python-sc2 ships no
+    launcher for that (``run_ladder_game`` lives in bot templates, not in the
+    library), so this calls ``play_from_websocket`` directly.
+    """
+    import asyncio
+
     from sc2.data import Race
-    from sc2.main import run_ladder_game
+    from sc2.main import play_from_websocket
     from sc2.player import Bot
 
     from bot.hybrid_bot import TerranHybridBot
 
-    run_ladder_game(Bot(Race.Terran, TerranHybridBot()))
+    ai = TerranHybridBot()
+    ai.opponent_id = opponent_id
+    host = ladder_server or "127.0.0.1"
+    result = asyncio.run(
+        play_from_websocket(
+            f"ws://{host}:{game_port}/sc2api",
+            Bot(Race.Terran, ai),
+            realtime,
+            ladder_portconfig(start_port),
+        )
+    )
+    print(f"Result: {result}")
 
 
 def lift_ws_message_limit() -> None:
@@ -216,14 +259,31 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="play against the bot yourself; needs the retail (windowed) client",
     )
-    args = parser.parse_args(argv)
+    ladder = parser.add_argument_group("ladder", "supplied by the AI Arena match runner")
+    ladder.add_argument("--GamePort", type=int, default=None)
+    ladder.add_argument("--StartPort", type=int, default=None)
+    ladder.add_argument("--LadderServer", default=None)
+    ladder.add_argument("--OpponentId", default=None)
+    ladder.add_argument("--RealTime", action="store_true")
+    # The ladder may pass options this bot has no use for (--ComputerOpponent and
+    # friends), and an argument error there forfeits the match. A typo in a local
+    # run should still be reported, so only the ladder path tolerates extras.
+    args, extras = parser.parse_known_args(argv)
+    local = args.local or args.human
+    if local and extras:
+        parser.error(f"unrecognized arguments: {' '.join(extras)}")
+    if not local and (args.GamePort is None or args.StartPort is None):
+        parser.error(
+            "no --local or --human, and the ladder's --GamePort/--StartPort are missing; "
+            "for a game on this machine use: python run.py --local"
+        )
 
     if args.micro:
         os.environ["MICRO_MODE"] = args.micro
     if args.model:
         os.environ["MICRO_MODEL_PATH"] = args.model
 
-    if args.local or args.human:
+    if local:
         _run_local(
             args.map,
             args.difficulty,
@@ -233,7 +293,13 @@ def main(argv: list[str] | None = None) -> int:
             versus_human=args.human,
         )
     else:
-        _run_ladder()
+        _run_ladder(
+            args.GamePort,
+            args.StartPort,
+            args.LadderServer,
+            args.OpponentId,
+            args.RealTime,
+        )
     return 0
 
 

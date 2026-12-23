@@ -326,8 +326,19 @@ def test_smoke_test_loads_the_bot_from_a_clean_directory(archive: Path):
     result = smoke_test(archive)
     assert result["returncode"] == 0, result.get("stderr")
     assert result["model_present"] is False  # scripted-only archive
+    assert result["ladder_entry_ok"] is True
     assert smoke_problems(result, expect_policy=False) == []
     assert not result["dir"].startswith(str(PROJECT_ROOT))
+
+
+def test_smoke_problems_reports_a_ladder_entry_that_does_not_start():
+    """Importing ``run`` was never enough: the ladder path used to fail at launch."""
+    from scripts.package import smoke_problems
+
+    loaded = {"returncode": 0, "policy_loaded": True, "inference_ok": True}
+    probs = smoke_problems(loaded, expect_policy=True)
+    assert len(probs) == 1 and "ladder" in probs[0]
+    assert smoke_problems({**loaded, "ladder_entry_ok": True}, expect_policy=True) == []
 
 
 def test_smoke_problems_reports_a_policy_that_did_not_load():

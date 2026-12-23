@@ -237,7 +237,10 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
 
 ### 沒驗證到的部分
 
-- **天梯模式本身**：`run_ladder_game`，也就是經由 `--GamePort/--StartPort` 加入由 match controller 開好的對局，這部分沒有模擬。實際對局用的是 `--local`，所以 run.py 的天梯分支只驗證到「可以匯入」，沒有實際連線過。
+- **天梯模式本身**（2026-12-24 更正）：這一節原本寫 run.py 的天梯分支「可以匯入」，這句不成立。獨立 review 查出當時的 `run.py` 既不接受 `--GamePort` 等參數，又匯入 python-sc2 沒有的 `run_ladder_game`，所以這裡與第 10 節打包的 zip 在天梯上都無法啟動。
+  - 修正後的 `run.py` 改用 `sc2.main.play_from_websocket` 加入對局，`scripts/package.py --smoke` 也改成實際走這條路徑。
+  - 驗證：把修正後的 zip 解壓到空目錄，用 burnysc2 7.2.1 的環境，由一支模擬 match runner 的腳本開兩個星海、建立雙人對局，再以 `--GamePort --StartPort --LadderServer --OpponentId` 各啟動一個行程。`run.py` 加入對局、載入模型、打完並獲勝，結束碼 0。對手是一支不動的蟲族 bot。
+  - 仍沒有驗證：真正的 AI Arena docker 映像與它的 proxy。
 - **burnysc2 版本**：上面那場是在 7.2.1 下打完的，表示目前的 bot 在 7.2.1 下至少能完整打完一場對 VeryEasy；其他情境沒有測。
 - **每步時間**：沒有量測整個 bot（含 macro）的單步耗時，無法確認符合 40 ms 的 frame time。
 - **地圖**：AI Arena 2026 Season 2 的 7 張 AIE 地圖本機都沒有，bot 從來沒在這些地圖上打過。
@@ -279,7 +282,7 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
 - **replay 4 MiB 修正**（commit fda74bf）：
   - 用單元測試和本機 websocket 驗證過，沒有用真實星海打一場超過 4 MiB 的對局驗證。
   - 已完成的基準 A/B 用的是修正前的快照，但所有 replay 都小於 1.2 MB，不受影響。
-- **天梯模式**：`run_ladder_game` 經由 `--GamePort` 加入對局的流程，沒有模擬過。
+- **天梯模式**（2026-12-24 更正）：當時的 `run.py` 無法以天梯參數啟動，見上面「沒驗證到的部分」的更正；修正後已用模擬的雙人對局實際連線一場。
 - **單步耗時**：沒有量測整個 bot 的單步耗時，無法確認是否符合 40 ms 的 frame time。
 - **AIE 地圖**：地圖池的 7 張 AIE 地圖本機都沒有，bot 沒在這些地圖上打過。
 - **零售版觀看 replay**：沒有實際用零售版打開 replay，步驟見第 6 節。
