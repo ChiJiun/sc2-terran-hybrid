@@ -1,0 +1,44 @@
+{
+  "config": {
+    "name": "final-ab-harder-veryhard",
+    "arms": [
+      {
+        "label": "scripted",
+        "micro_mode": "scripted",
+        "model_path": null
+      },
+      {
+        "label": "rl",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/m3_254k_5340444.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Zerg",
+      "Terran",
+      "Protoss"
+    ],
+    "difficulties": [
+      "Harder",
+      "VeryHard"
+    ],
+    "games_per_cell": 6,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/5340444",
+    "bot_hash": "40f47aeacc4aafa437511f994fc06f08b7bf17c31dfee3b120fb876a6049bfe9",
+    "commit": "5340444c70b90477eeb8671420abb30636d3b63c",
+    "bot_dirty": false,
+    "snapshot": "git archive 5340444"
+  },
+  "models": {
+    "rl": "7be733f0f1ba154fa6e1f4ca0e487f8f8a62c3d7c23333b5263a7efc4365a265"
+  },
+  "started_at": "2026-12-04T02:56:52+00:00"
+}

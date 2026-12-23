@@ -316,3 +316,142 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
   - 單獨重跑 5 次，失敗 1 次。
   - 這個測試量的是 1 個單位的推論時間，只有幾十微秒，很容易受機器負載影響。這不是 eval-pack 改到的檔案，我沒有修改。建議負責的 session 把小樣本的計時改成取多次的中位數，或放寬比例門檻。
 - **eval-pack 自己的測試**（`tests/test_evaluation.py`、`tests/test_eval_batch.py`、`tests/test_package.py`）每次都通過。
+
+## 10. 最終 A/B 與重新打包（2026-12-04 開始，2026-12-23 收尾）
+
+### 結論
+
+- **依事先定的判定規則（兩個 arm 的 95% Wilson 區間不重疊才算分出高下）：分不出高下。** `rl` 26/33（78.8%，[62.2%, 89.3%]），`scripted` 16/34（47.1%，[31.5%, 63.3%]）。兩個區間只重疊 1.1 個百分點。
+- **補充證據都偏向 `rl` 較好**，但不是事先定的判定規則，所以只當參考：
+  - 差值（`rl` − `scripted`）+31.7 個百分點，Newcombe 95% 區間 [+8.6, +50.6]，不含 0。
+  - 同格同場次（同 seed）配對 33 組：`rl` 勝而 `scripted` 敗 10 組，反過來 0 組，其餘 23 組結果相同。精確符號檢定雙尾 p = 0.002。這是我事後手算的，`evaluation.arena report` 不會產出。
+- **只打了 67/144 場**（約 47%）。依指示在 12/23 08:15 停止派新場次，沒有補滿。
+- **這個 A/B 量的是 commit `5340444` 的 bot 加模型 `7be733f0…a265`，不是這次打包的 HEAD。** HEAD `fd17462` 的 macro（`bot/macro/build_order.py`、`bot/macro/executor.py`、`bot/tactics/army.py`）和 `models/policy.onnx` 都已經改過（commit a00facd、1609592）。所以上面的勝率不能直接當成 zip 的實力。
+
+### 設定
+
+已寫入 `evaluation/reports/final-ab-harder-veryhard/config.json`：
+
+- 程式碼：commit `5340444` 的 `git archive` 快照，路徑 `~/sc2/eval_snapshots/5340444`，bot hash `40f47aeacc4a…`。12/22 續跑前重新核對過，快照的 bot hash 和模型 sha256 都和 config.json 一致。
+- arm：
+  - `scripted`。
+  - `rl`：模型 `~/sc2/eval_models/m3_254k_5340444.onnx`，sha256 `7be733f0f1ba154fa6e1f4ca0e487f8f8a62c3d7c23333b5263a7efc4365a265`，是當時 HEAD 的 `models/policy.onnx`。
+- 對手：內建 AI，Zerg、Terran、Protoss，難度 Harder 與 VeryHard，build Macro。
+- 地圖：AutomatonLE、KairosJunctionLE。
+- 規模：每格預定 6 場，共 144 場；遊戲時間上限 1800 遊戲秒，到上限算和局，和局算沒贏。
+- 選這些難度的原因：macro 報告顯示新 macro 對 Hard 到 VeryHard 約 7/9。MediumHard 以下兩個 arm 都可能接近全勝，分不出差別。
+
+### 執行紀錄
+
+- **12/04**：用 `--jobs 3` 開跑。完成 4 場有效場次（AutomatonLE 對 Zerg 第 0 場，兩個 arm 的 Harder、VeryHard 都勝）後，依使用者指示關閉 WSL，批次中止。
+  - 另有 1 次錯誤嘗試：`rl|AutomatonLE|Zerg|VeryHard|000` 第 1 次在連線星海時就失敗（`WSServerHandshakeError: 404`，107 秒）。推論是 3 場並行時星海啟動的時序問題，不是 bot 的問題。第 2 次重試成功，所以這一場有效。
+- **12/22 23:49**：用同一個 `--name`、`--jobs 3` 續跑，已完成的場次自動跳過。
+- **12/23 00:03 左右**：依父 session 指示把並行數降為 2（因為 micro 訓練和 macro 也要用星海）。做法是讓批次不再派新場次，等進行中的 3 場自然打完並記錄後才停止，所以沒有中斷任何打到一半的場次。
+  - 停止時發現一個競態：中斷訊號到達的瞬間，剛好有一個新場次的子行程啟動，它沒被殺掉，主行程因此卡住。當下手動結束這個子行程（它才剛啟動，沒有對局內容）。
+  - 根本修正是 commit `f25e1bb`：子行程登記後如果發現批次已經被中斷，就立刻結束它。測試是 `tests/test_eval_batch.py::test_a_game_spawned_after_an_interrupt_is_killed_at_once`。
+- **12/23 00:03–00:05**：`--jobs 2` 時 WSL 的可用記憶體掉到約 270 MB。當時 WSL 總記憶體只有約 5.9 GB，加上其他 session 的星海，共 5 個星海在跑。依指示改成 1 場並行。
+  - 停止時中斷了 2 場剛開始約 2–3 分鐘的對局。中斷的場次不寫紀錄，之後用同一個 seed 從頭重打，所以不影響統計。
+- **12/23 00:05–08:16**：`--jobs 1` 跑了約 8 小時，完成 60 場，沒有錯誤場次，也沒有再發生記憶體嚴重不足。
+- **12/23 08:15**：依指示停止派新場次，等進行中的那 1 場打完並記錄（08:16）後才停止批次。
+- **紀錄**：`results.jsonl` 有 68 行，包括 67 場定案場次和 1 次錯誤嘗試。`summary.md` 和 `report.json` 已在 08:17 用 `python -m evaluation.arena report` 重建。
+
+### 勝率
+
+錯誤場次不計入勝率與區間，也不算敗場。
+
+| Arm | 勝場／有效場次 | 勝率 | 95% Wilson 區間 | 和局 | 錯誤 | 長度中位數 |
+|---|---|---|---|---|---|---|
+| `scripted` | 16/34 | 47.1% | [31.5%, 63.3%] | 0 | 0 | 16.1 分 |
+| `rl` | 26/33 | 78.8% | [62.2%, 89.3%] | 2 | 0 | 12.9 分 |
+
+- `rl` 的 2 場和局都是打到 1800 遊戲秒上限：AutomatonLE 對 Terran VeryHard，以及 KairosJunctionLE 對 Protoss VeryHard。
+- 錯誤嘗試共 1 次（上面提到的 404），重試後成功，所以沒有錯誤場次。
+
+### 細分
+
+各組的場數只有 10–18 場，區間都很寬，下面沒有任何一組依判定規則分出高下。
+
+| 分組 | `scripted` | `rl` |
+|---|---|---|
+| 對 Zerg | 9/12（75.0%，[46.8, 91.1]） | 11/12（91.7%，[64.6, 98.5]） |
+| 對 Terran | 2/12（16.7%，[4.7, 44.8]） | 6/11（54.5%，[28.0, 78.7]） |
+| 對 Protoss | 5/10（50.0%，[23.7, 76.3]） | 9/10（90.0%，[59.6, 98.2]） |
+| Harder | 6/17（35.3%，[17.3, 58.7]） | 13/17（76.5%，[52.7, 90.4]） |
+| VeryHard | 10/17（58.8%，[36.0, 78.4]） | 13/16（81.2%，[57.0, 93.4]） |
+| AutomatonLE | 11/18（61.1%，[38.6, 79.7]） | 17/18（94.4%，[74.2, 99.0]） |
+| KairosJunctionLE | 5/16（31.2%，[14.2, 55.6]） | 9/15（60.0%，[35.7, 80.2]） |
+
+- 對 Terran 兩個 arm 都最弱。KairosJunctionLE 對 Terran Harder 兩個 arm 都是 0/3。
+- Harder 的勝率反而比 VeryHard 低。推論：每組只有 17 場左右，這個差距在雜訊範圍內，不代表 Harder 比較難。
+
+### 每格實際場數
+
+- 24 格（2 arm × 2 地圖 × 3 種族 × 2 難度）每格預定 6 場，實際每格 2 或 3 場。
+- 第 0、1 場：24 格全部打完。第 2 場：打完 19 格，缺下面 5 格。第 3–5 場：都沒打。
+  - 這是因為批次依「場次編號 → 地圖 → 種族 → 難度 → arm」的順序派場，中途停止時各格大致平衡。
+- 只有 2 場的格：KairosJunctionLE 對 Protoss 的 Harder 與 VeryHard（兩個 arm 都是），以及 `rl` 的 KairosJunctionLE 對 Terran VeryHard。
+- 每格的勝負見 `evaluation/reports/final-ab-harder-veryhard/summary.md` 的「Per cell」表。
+
+### 怎麼補完
+
+在 WSL 用同一個 `--name` 再跑一次，已完成的 67 場會跳過，從第 2 場缺的 5 格開始。照目前 1 場並行約 8 分鐘一場的速度，剩下 77 場約需 10 小時。
+
+```bash
+cd ~/sc2/eval_snapshots/5340444 && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
+  ~/sc2/venv/bin/python -m evaluation.arena run --name final-ab-harder-veryhard \
+  --out-root /mnt/c/Users/USER/sc2-terran-hybrid/evaluation/reports --code-dir . --jobs 1
+```
+
+如果要評估的是 HEAD 的 bot 而不是 `5340444`，應該用 HEAD 建新快照、匯出 HEAD 的模型，用新的 `--name` 從頭跑，不要接在這個 run 後面。
+
+### 重新打包（HEAD `fd17462`）
+
+- 12/04 曾用 `5340444` 打包過一次（zip sha256 `f4781454…c89c`）。因為之後 bot 和模型都改過，12/23 改用當時的 HEAD 重新打包。
+- **對應的程式碼**：commit `fd174622aa5908bf616da067ddeb8b63b7313106`。用 `git archive` 匯出到 `~/sc2/pack_snapshots/fd17462` 後在那裡打包，避免打包到工作區裡別的 session 還沒提交的修改。
+- **指令**：
+
+```bash
+python scripts/package.py -o dist/TerranHybrid.zip --require-model --model models/policy.onnx \
+  --wheel ~/sc2/ladder_env/wheels/onnxruntime-1.28.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl \
+  --smoke --smoke-python ~/sc2/ladder_env/py312/bin/python
+```
+
+- **產出**：`dist/TerranHybrid.zip`
+  - 大小 19,601,630 bytes（19142 KiB，50 MB 上限的 37.4%），341 個檔案。
+  - zip 的 sha256：`4b191b95aab318286aa8c34e103fb5a7147c2fcd88784c020ce4cdd4391abf62`。
+  - zip 內 `models/policy.onnx` 的 sha256：`eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b`，和 `fd17462` 的 `models/policy.onnx` 相同。**這和 A/B 用的 `7be733f0…a265` 不同。**
+  - `dist/` 已被 `.gitignore` 排除，所以 zip 沒有提交，也沒有上傳到 aiarena.net。
+- **smoke**：通過，結束碼 0。
+  - 環境：Python 3.12.16、numpy 2.4.4、burnysc2 7.2.1。
+  - onnxruntime 1.28.0 從 zip 內載入（`onnxruntime_from_zip: true`）。
+  - `policy_loaded: true`、`inference_ok: true`。
+
+### 從 zip 解壓實際打一場
+
+**通過。**
+
+- **做法**：
+  - 用 `python -I -m zipfile -e` 把上面那個 zip 解壓到新的空目錄 `~/sc2/zip_game_fd17462/bot`。WSL 沒有 `unzip`。
+  - 在解壓目錄執行，不設 `PYTHONPATH`，用模擬天梯的 Python 3.12 環境（`~/sc2/ladder_env/py312`，burnysc2 7.2.1，環境裡沒有安裝 onnxruntime，只能用 zip 內附的）：
+
+```bash
+cd ~/sc2/zip_game_fd17462/bot && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
+  ~/sc2/ladder_env/py312/bin/python run.py --local --difficulty VeryEasy --map AutomatonLE \
+  --race Zerg --replay ~/sc2/zip_game_fd17462/game.SC2Replay
+```
+
+- **結果**（12/23 08:18–08:20）：
+  - log 有 `MICRO: rl policy loaded (356 KiB)`。
+  - `Result: Result.Victory | micro=rl orders=3129 skipped=0 time=09:27`：全程是 `rl` micro，沒有退回 scripted，沒有被略過的指令。遊戲時間 9 分 27 秒。
+  - burnysc2 回報 `Victory`，replay 存檔成功（40,522 bytes），星海正常關閉，結束碼 0。log 沒有 Traceback 或錯誤。
+- 對手是 VeryEasy，只是功能驗證，不代表實力。
+
+### 測試（12/23）
+
+指令：`~/sc2/venv/bin/python -m pytest -p no:cacheprovider -rfE`（WSL，工作區是 HEAD `fd17462` 加上這份報告的修改）。結果：**680 項全部通過**，2 個 DeprecationWarning（來自 `train/export.py` 的 ONNX 匯出），結束碼 0。這次 `tests/test_export.py::test_latency_scales_sanely_with_army_size` 沒有失敗。
+
+### 沒做完或沒驗證的部分
+
+- A/B 只打了 67/144 場，依判定規則分不出高下。
+- A/B 量的是 `5340444`，不是 zip 對應的 `fd17462`。HEAD 的 bot 對 Harder／VeryHard 的勝率沒有量過。
+- zip 的實際對局只打 1 場 VeryEasy，只能證明 zip 在模擬天梯的環境下能載入模型並打完一場，不能證明實力。真正的天梯環境（aiarena 的 docker 映像、AIE 地圖、對手是其他 bot）沒有測過。
