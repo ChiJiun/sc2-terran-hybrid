@@ -78,14 +78,23 @@ The entropy coefficient is 0.015, bracketed from both sides by two failed runs (
 
 ## Status
 
-### Current state (2026-12-04)
+### Current state (2026-12-23)
 
 Three reports in `docs/reports/` hold the details and the raw numbers; `docs/PLAYING.md` explains how to actually start a game.
 
 - **The three training runs below are not evidence of strength.** The scenario environment they ran in was wrong in ways that inflated or invalidated their win rates: enemy units were taken over by the built-in AI and walked home instead of fighting, Stimpack was never researched so `STIM` was a no-op, the first episode of every game was a free win, and units that died lost the team reward that came after their death (which rewards hiding). All are fixed and pinned by tests; see `docs/reports/micro-train.md`. The run tables are kept as a record of what was tried.
-- **Shipped model: run m3, `ckpt_000254149.pt`.** Under a fixed protocol (deterministic policy, identical openings for every policy, 100 episodes per scenario) it wins 59% / 49% / 9% on even_fight / slight_disadvantage / outnumbered, against 46% / 25% / 1% for plain attack-move, 34% / 16% / 0% for the previously shipped model and 25% / 9% / 0% for the scripted micro. The honest caveat: an untrained network with the same action prior ("Stim if you can, otherwise attack the nearest enemy") scores 59% / 49% / 8%. The gain comes from the fixed environment and the prior, not from what PPO learned afterwards.
-- **Macro was rewritten** (target counts with prerequisites instead of a fixed script, reserved budget for expansions, predictive supply, upgrades, attack timing with hysteresis, squads and regrouping). Against the built-in AI at Hard / Harder / VeryHard across the three races, same seeds, scripted micro: 0/9 before, 7/9 after. Not done: rush defence, detection, any unit beyond Marines and Marauders.
-- **Final A/B of RL micro against scripted micro on the new macro:** see `evaluation/reports/final-ab-harder-veryhard/summary.md`.
+- **Shipped model: run n1 at 672k steps** (commit `1609592`), which replaced m3 `ckpt_000254149.pt`. Under a fixed protocol (deterministic policy, identical openings for every policy, 100 episodes per scenario):
+
+  | Policy | Zerglings | Zerglings + Banelings | Zealots | Roaches | Hydralisks | Stalkers | even | slight | outnumbered |
+  |---|---|---|---|---|---|---|---|---|---|
+  | n1 @672k (shipped) | 91 | 99 | 95 | 40 | 47 | 57 | 58 | 48 | 8 |
+  | m3 @254k (previous) | 49 | 49 | 50 | 45 | 52 | 53 | 59 | 49 | 9 |
+  | attack-move, no Stim | 7 | 49 | 24 | 17 | 33 | 45 | – | – | – |
+
+  The gain against melee opponents comes from imitating a hand-written "back off while shooting" rule (`train/imitate.py`); the PPO run that followed is indistinguishable from the imitation-only model on the final seeds. Earlier, m3's own gain over the older models came from the fixed environment and an action prior, not from PPO either. Against Roaches and Hydralisks n1 is about five points behind m3, a difference that is not significant.
+- **Macro was rewritten** (target counts with prerequisites instead of a fixed script, reserved budget for expansions, predictive supply, upgrades, attack timing with hysteresis, squads and regrouping): against the built-in AI at Hard / Harder / VeryHard across the three races, same seeds, scripted micro, 0/9 before and 7/9 after. A second round (commit `a00facd`) added rush defence (bunker, rush alert, worker pull against Zerglings and Zealots), detection (scans and missile turrets) and Medivacs: 6/12 before, 10/12 after on the same seeds, intervals overlapping, so the supported claim is "not worse". Still losing: Terran rushes at VeryHard. Not done: long games after the bases mine out.
+- **RL micro against scripted micro in full games** (code at `5340444`, model m3, Harder and VeryHard, three races, two maps, 67 of 144 planned games): RL 26/33, scripted 16/34. The pre-registered rule (non-overlapping 95% Wilson intervals) calls it inconclusive by 1.1 points; the difference interval [+8.6, +50.6] and the paired comparison on shared seeds (10 pairs RL-only wins, 0 the other way) both favour RL. Details in `evaluation/reports/final-ab-harder-veryhard/summary.md` and `docs/reports/eval-pack.md` §10.
+- **Not yet measured:** the shipped combination (n1 with the `a00facd` macro) has no A/B of its own; it has only been played for a handful of games to confirm that it runs.
 
 ### First full training run (2026-08-07, WSL, 3.04M steps, ~3 h)
 

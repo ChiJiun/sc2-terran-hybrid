@@ -38,8 +38,11 @@
 
 可用地圖（放在專案的 `maps\`）：`AutomatonLE`、`KairosJunctionLE`、`BlueshiftLE`、`CeruleanFallLE`、`ParaSiteLE`、`PortAleksanderLE`、`StasisLE`、`CyberForestLE`、`KingsCoveLE`、`NewRepugnancyLE`、`YearZeroLE`。
 
-**實測過（2026-12-04，最新程式）：** 對蟲族 Easy，`--micro rl` 9:07 獲勝、`--micro scripted` 10:17 獲勝，replay 都有存下來。
-**沒測過：** 零售版上 Easy 以外的難度、蟲族以外的對手、AutomatonLE 以外的地圖、bot 對電腦時加 `--realtime`。
+**實測過：**
+- 2026-12-23，目前的程式與模型：對蟲族 Hard，`--micro rl` 11:16 獲勝，replay 有存下來。
+- 2026-12-04，前一版程式與模型：對蟲族 Easy，`--micro rl` 9:07 獲勝、`--micro scripted` 10:17 獲勝。
+
+**沒測過：** 零售版上 Hard 以上的難度、蟲族以外的對手、AutomatonLE 以外的地圖、bot 對電腦時加 `--realtime`；目前的程式在零售版用 `--micro scripted`。
 
 ## 2. 自己下場跟 AI 打
 
@@ -53,7 +56,7 @@
 - 要存 replay 一樣加 `--replay replays\檔名.SC2Replay`。
 - 打完（或按 F10 投降）後兩個視窗會自己關掉。
 
-**實測過（2026-12-04，最新程式、`--micro rl`）：** 兩個視窗都進入對局，模型載入成功，AI 運作兩分半沒有出錯。
+**實測過（2026-12-04，前一版程式與模型、`--micro rl`）：** 兩個視窗都進入對局，模型載入成功，AI 運作兩分半沒有出錯。目前的程式沒有重測這個模式。
 **沒測過：** 真的有人操作打到結束、結束後存 replay。我沒辦法代替你打，這一段要請你實際打一場確認。
 
 ## 3. 讓朋友跟 AI 打
@@ -84,7 +87,7 @@
 ## 4. 看 replay
 
 - 零售版打出來的 replay 在專案的 `replays\`。先從 Battle.net 啟動並登入星海，再雙擊 `.SC2Replay` 檔。
-- 已經有兩個可以看：`replays\retail_rl_easy.SC2Replay`（模型控兵）與 `replays\retail_scripted_easy.SC2Replay`（手寫控兵）。
+- 已經有三個可以看：`replays\retail_final_rl_hard.SC2Replay`（目前的模型，對 Hard）、`replays\retail_rl_easy.SC2Replay`（前一版模型，對 Easy）、`replays\retail_scripted_easy.SC2Replay`（手寫控兵，對 Easy）。
 - WSL 批次評估的 replay 在 `evaluation\reports\<名稱>\replays\`，是 4.10 版，零售版要先下載舊版資料才能播，步驟在 `docs\reports\eval-pack.md` 第 6 節。
 
 **沒測過：** 我沒有實際用零售版打開任何一個 replay（需要你登入 Battle.net）。
@@ -113,7 +116,7 @@ wsl.exe -e bash -lc 'cd /mnt/c/Users/USER/sc2-terran-hybrid && export SC2PATH=$H
 |---|---|
 | `TimeoutError: Websocket` | 星海還在下載資料或啟動太慢。等視窗裡的下載跑完，再執行一次 |
 | `OpenBLAS error: Memory allocation still failed` | 電腦記憶體不夠（同時開太多程式）。先執行下面兩行再跑，或關掉其他程式 |
-| 結果是 `Tie` | 打太久被判和局。舊模型會這樣，現在的模型實測沒有再發生 |
+| 結果是 `Tie` | 對局拖太久沒分出勝負。最早的模型常這樣；之後的模型在 VeryHard 的 33 場裡出現過 2 場 |
 | 終端機顯示 `MICRO: scripted` 但你指定了 `rl` | 模型載入失敗，自動改用手寫控兵。確認 `models\policy.onnx` 存在 |
 
 記憶體不足時先執行：
@@ -130,6 +133,10 @@ $env:OMP_NUM_THREADS = '1'
 
 數字都來自 WSL 4.10、對內建電腦，場數很少，只能看大概位置。詳細在 `docs\reports\` 的三份報告。
 
-- 整場對局（手寫控兵、三個種族）：對 Hard／Harder／VeryHard，舊版 macro 0/9，新版 7/9。
-- 控兵（小規模交戰，各 100 場）：新模型在兵力相等時 59%、略少時 49%、明顯少時 9%；純 a-move 是 46%／25%／1%。
-- 沒做的：對快攻的防守、偵測隱形單位、槍兵與掠奪者以外的兵種。遇到這些情況會輸。
+更新於 2026-12-23。
+
+- 整場對局，模型控兵對手寫控兵（Harder／VeryHard、三個種族、兩張地圖）：模型 26/33，手寫 16/34。同樣開局的配對裡，模型贏而手寫輸的有 10 組，反過來 0 組。這是 12/04 的程式與上一版模型量的。
+- 整場對局，macro 的兩輪改進（手寫控兵）：對 Hard／Harder／VeryHard 從 0/9 到 7/9；再加上快攻防守、偵測、醫療艇後，同樣 12 場從 6/12 到 10/12（場數少，只能說沒有變差）。
+- 控兵（小規模交戰，各 100 場）：現行模型對小狗 91%、小狗加毒爆 99%、狂戰士 95%（上一版約 49%）；對蟑螂 40%、刺蛇 47%、追獵者 57%；兵力相等的人族內戰 58%、略少 48%、明顯少 8%。
+- 仍然會輸的：VeryHard 的人族快攻、打到礦採完的長局。
+- 還沒量過的：現行模型加上最新 macro 這個組合的整場勝率；對其他人寫的 bot 或真人的實力。
