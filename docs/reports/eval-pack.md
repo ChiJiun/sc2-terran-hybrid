@@ -453,5 +453,110 @@ cd ~/sc2/zip_game_fd17462/bot && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 
 ### 沒做完或沒驗證的部分
 
 - A/B 只打了 67/144 場，依判定規則分不出高下。
-- A/B 量的是 `5340444`，不是 zip 對應的 `fd17462`。HEAD 的 bot 對 Harder／VeryHard 的勝率沒有量過。
+- A/B 量的是 `5340444`，不是 zip 對應的 `fd17462`。HEAD 的 bot 對 Harder／VeryHard 的勝率沒有量過（12/23 晚間已補量，見第 11 節）。
+
+## 11. 最終組合評估：n1 模型加 a00facd 的 macro（2026-12-23）
+
+### 結論
+
+- **依判定規則（兩個 arm 的 95% Wilson 區間不重疊才算分出高下）：`rl` 比 `scripted` 好。**
+  - `rl` 31/36（86.1%，[71.3%, 93.9%]）。
+  - `scripted` 14/36（38.9%，[24.8%, 55.1%]）。
+  - 兩個區間沒有重疊。這是這份報告所有 A/B 裡第一次依規則分出高下。
+- 補充分析（不是判定規則）：
+  - 差值 +47.2 個百分點，Newcombe 95% 區間 [+25.3, +63.3]。
+  - 同 seed 配對 36 組：`rl` 勝而 `scripted` 沒勝 17 組，反過來 0 組，其餘 19 組結果相同。精確符號檢定雙尾 p ≈ 1.5×10⁻⁵。
+- **跨版本比較（事後補充）：新版 `rl` 和上一輪的舊版 `rl` 分不出差別，`scripted` 也一樣。** 詳見下面「跨版本比較」。
+- 72/72 場全部打完，0 場錯誤，2 場和局。
+
+### 設定
+
+已寫入 `evaluation/reports/final-combo-n1-a00facd/config.json`：
+
+- 程式碼：HEAD `80d7329caf7c67f095ee0f74dcc9cad18d07a50b` 的 `git archive` 快照，路徑 `~/sc2/eval_snapshots/80d7329`，bot hash `1889ecc40947…`。
+  - 和 `fd17462` 相比只多了 README 與 `docs/PLAYING.md`，`bot/` 與 `models/policy.onnx` 都相同，所以結果也適用於第 10 節打包的 zip。
+- arm：
+  - `scripted`。
+  - `rl`：模型 `~/sc2/eval_models/n1_80d7329.onnx`，是從快照複製的 `models/policy.onnx`。sha256 是 `eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b`，已核對和 HEAD、zip 內的模型相同。
+- 格子和 `final-ab-harder-veryhard` 相同：
+  - 地圖：AutomatonLE、KairosJunctionLE。
+  - 對手：內建 AI 的 Zerg、Terran、Protoss，難度 Harder、VeryHard，build Macro。
+  - 遊戲時間上限 1800 遊戲秒，到上限算和局，和局算沒贏。
+- 每格 3 場（場次 0–2），共 72 場。seed 只由「地圖、種族、難度、場次」決定，和 arm、run 名稱無關，所以和上一輪同場次的 seed 相同（例如 AutomatonLE Zerg Harder 第 0 場兩輪都是 543837850）。
+- 指令：
+
+```bash
+cd ~/sc2/eval_snapshots/80d7329 && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
+  ~/sc2/venv/bin/python -m evaluation.arena run --name final-combo-n1-a00facd \
+  --out-root /mnt/c/Users/USER/sc2-terran-hybrid/evaluation/reports --code-dir . \
+  --arm scripted --arm rl=rl:$HOME/sc2/eval_models/n1_80d7329.onnx \
+  --maps AutomatonLE,KairosJunctionLE --race Zerg,Terran,Protoss --difficulty Harder,VeryHard \
+  --ai-build Macro --games 3 --game-time-limit 1800 --jobs 3
+```
+
+### 執行紀錄
+
+- 12/23 19:19 開跑，22:01 結束，約 2 小時 42 分，牆鐘上限 10 小時沒有用到。
+- 全程 `--jobs 3`，沒有降過。
+  - 每 30 分鐘檢查一次，WSL 的可用記憶體最低約 2.1 GB（總共 5.9 GB），沒有低於 600 MB 的警戒線。
+  - 這段時間沒有其他 session 使用星海。
+- 錯誤嘗試 0 次，也沒有存 replay 失敗（`post_game_error`）的場次。
+- `rl` arm 的 36 場全部是 `final_micro_mode: rl`，`policy_failures: 0`，沒有退回 scripted。
+
+### 勝率
+
+| Arm | 勝場／有效場次 | 勝率 | 95% Wilson 區間 | 和局 | 錯誤 | 長度中位數 |
+|---|---|---|---|---|---|---|
+| `scripted` | 14/36 | 38.9% | [24.8%, 55.1%] | 1 | 0 | 16.6 分 |
+| `rl` | 31/36 | 86.1% | [71.3%, 93.9%] | 1 | 0 | 12.3 分 |
+
+和局：`scripted|KairosJunctionLE|Zerg|VeryHard|002`、`rl|KairosJunctionLE|Protoss|Harder|002`，都是打到 1800 遊戲秒上限。
+
+### 細分
+
+每組 12 或 18 場。依同一個規則（區間不重疊），「對 Protoss」「Harder」「VeryHard」「KairosJunctionLE」這 4 組分得出 `rl` 較好；「對 Zerg」「對 Terran」「AutomatonLE」這 3 組 `rl` 也比較高，但區間重疊。
+
+| 分組 | `scripted` | `rl` |
+|---|---|---|
+| 對 Zerg | 7/12（58.3%，[32.0, 80.7]） | 12/12（100%，[75.8, 100]） |
+| 對 Terran | 4/12（33.3%，[13.8, 60.9]） | 8/12（66.7%，[39.1, 86.2]） |
+| 對 Protoss | 3/12（25.0%，[8.9, 53.2]） | 11/12（91.7%，[64.6, 98.5]） |
+| Harder | 6/18（33.3%，[16.3, 56.3]） | 15/18（83.3%，[60.8, 94.2]） |
+| VeryHard | 8/18（44.4%，[24.6, 66.3]） | 16/18（88.9%，[67.2, 96.9]） |
+| AutomatonLE | 11/18（61.1%，[38.6, 79.7]） | 17/18（94.4%，[74.2, 99.0]） |
+| KairosJunctionLE | 3/18（16.7%，[5.8, 39.2]） | 14/18（77.8%，[54.8, 91.0]） |
+
+- 這些分組是事後看的，而且同時比了 7 組，沒有做多重比較校正。所以這 4 組「分得出」只當參考。
+- `rl` 最弱的是對 Terran（8/12）。KairosJunctionLE 對 Terran VeryHard，兩個 arm 都只有 1/3。
+- 每格的勝負見 `evaluation/reports/final-combo-n1-a00facd/summary.md` 的「Per cell」表，24 格每格都是 3 場。
+
+### 跨版本比較（和第 10 節的上一輪比，事後補充）
+
+**注意：這是兩個不同 run 的事後比較，不是事先設計的 A/B。**
+
+- 上一輪是 `5340444` 的 bot 加 m3 模型（`7be733f0…`）。這一輪是 `80d7329` 的 bot（含 a00facd 的 macro）加 n1 模型（`eb74a558…`）。
+- 上一輪有 5 格只有 2 場，所以只比兩輪都有打的同格同場次（同 seed）：
+  - `rl` 少 3 組：KairosJunctionLE 對 Protoss Harder／VeryHard 第 2 場，以及對 Terran VeryHard 第 2 場。
+  - `scripted` 少 2 組：KairosJunctionLE 對 Protoss Harder／VeryHard 第 2 場。
+- 兩輪的執行條件不完全一樣：上一輪大多是 1 場並行，這一輪是 3 場並行。推論：對局不是即時模式，並行數照理不影響勝負，但這點沒有驗證。
+
+| 比較 | 共同場次 | 新版勝場 | 舊版勝場 | 差值（Newcombe 95%） | 只有新版勝 | 只有舊版勝 | 符號檢定 p |
+|---|---|---|---|---|---|---|---|
+| `rl`：n1 + 新 macro 對 m3 + 舊 macro | 33 | 30/33 | 26/33 | +12.1 [−5.8, +29.7] | 5 | 1 | 0.22 |
+| `scripted`：新 macro 對舊 macro | 34 | 14/34 | 16/34 | −5.9 [−27.8, +16.9] | 4 | 6 | 0.75 |
+
+- **`rl` 新對舊**：新版多贏 4 場，但差值區間含 0，配對檢定也不顯著。分不出差別。
+- **`scripted` 新對舊**：新版少贏 2 場，同樣分不出差別。
+  - 推論：a00facd 的 macro 改動在 Harder／VeryHard 沒有看到明顯的正面或負面效果。但每邊只有 34 場，差值區間的半寬約 22 個百分點，比這小的影響量不出來。
+- 兩輪都是 `rl` 明顯高於 `scripted`（上一輪 +31.7、這一輪 +47.2 個百分點）。推論：這次能依規則分出高下，主要是因為 `scripted` 這一輪比較低（38.9% 對 47.1%），以及場數從 33–34 增加到 36。這不是 `rl` 自己大幅進步造成的。
+
+### 測試
+
+評估結束後，在 WSL 執行 `~/sc2/venv/bin/python -m pytest -p no:cacheprovider -rfE`（HEAD `80d7329` 加這份報告的修改）：680 項全部通過，結束碼 0。這一輪沒有修改任何程式碼。
+
+### 沒做完或沒驗證的部分
+
+- 只量了內建 AI 的 Harder、VeryHard，以及 2 張地圖。天梯的 AIE 圖池和其他 bot 對手都沒有量過。
+- 跨版本比較同時換了 macro 和模型，無法分開各自的貢獻。如果要分開，需要再跑「新 macro + m3 模型」這個 arm。
+- 並行數不同（1 對 3）對結果有沒有影響，沒有驗證。
 - zip 的實際對局只打 1 場 VeryEasy，只能證明 zip 在模擬天梯的環境下能載入模型並打完一場，不能證明實力。真正的天梯環境（aiarena 的 docker 映像、AIE 地圖、對手是其他 bot）沒有測過。
