@@ -92,6 +92,22 @@ The entropy coefficient is 0.015, bracketed from both sides by two failed runs (
 
 **Selection and export.** Candidates are compared with `python -m train.evaluate`: deterministic (argmax) play, 100 episodes per scenario, and every policy faces the identical openings, so results can be compared game by game. Models were picked on seeds 4242 and 777; the table under *Current state* uses seed 20261117, which was not used for picking. `scripts/export_checkpoint.py` then writes the ONNX file and refuses to replace `models/policy.onnx` unless it reproduces the PyTorch actor's actions.
 
+**Time and hardware.** Everything ran on one laptop (Intel i5-1235U, 32 GB RAM, no GPU used), inside WSL, with one or two StarCraft II instances; the machine's memory, not its CPU or the lack of a GPU, is what capped the number of instances. A "step" below is one decision by one unit; two instances on an otherwise idle machine collect about 220–250 of them per second.
+
+| Part | Steps or data | Wall-clock time |
+|---|---|---|
+| Stage 1, PPO from the action prior (m3 up to 254k) | 254k steps | about 20 min (estimated from the step rate; not timed separately) |
+| Stage 2, recording the imitation data | 250,003 decisions, ~1,200 episodes | about 55 min, one instance |
+| Stage 2, fitting the actor (three passes, 170 epochs in all) | same data | not timed; CPU only, no game running |
+| Stage 3, critic-only warm-up | 50k steps | not timed separately |
+| Stage 3, PPO fine-tuning (n1) | 360k steps | 61 min |
+| One evaluation of one policy (9 scenarios × 100 episodes) | 900 episodes | about 20 min |
+| **Lineage of the shipped model, total** | **about 0.67M steps + 0.25M labelled decisions** | **roughly 2.5–3 hours of game simulation** |
+
+That total is only the path that led to the shipped file. The runs that were tried and discarded cost several times more: the three early runs (3.0M, 1.8M and about 2.0M steps of their own; the first alone took about 3 hours), runs m1–m5 (3.3M steps, about 5.5 hours) and run n2 (0.68M steps, 78 min). Measuring full-game win rates is separate again: the 72-game comparison under *Current state* took 2 h 42 min with three games in parallel.
+
+For scale, the network that is shipped has **90,637 parameters** (356 KiB). AlphaStar's has been reported as 139 million in total, 55 million of them in the policy — about 600 times this one's actor — and its final version trained each agent for 44 days on 32 TPUs with thousands of games in parallel. The comparison is one of size only: AlphaStar plays the whole game from the network, while this network decides nothing except what each unit does inside a fight.
+
 **What actually produced the strength.** Stage 2 did: against Zerglings, Banelings and Zealots the win rate went from about 49% to 91–99%, and that is the teacher's rule copied into the network (with the radius hand-tuned from 2.5 to 4). Neither PPO stage has a confirmed effect: m3 matches the untrained prior, and n1 is indistinguishable from bc1_r4 on the final seed (543 vs 546 wins over 900 episodes). So the shipped policy is best described as a distilled hand-written rule, trained and evaluated in the real engine — not as behaviour discovered by reinforcement learning. Whether the per-unit reward helps is unanswered; no run without it was made.
 
 **Not part of this model:** the promotion curriculum under *Curriculum* (used by the early runs listed below, which are not evidence of strength), self-play, and any opponent other than the nine scenarios. Commands to reproduce each stage are in `docs/reports/micro-train.md` §4 and §8.8; the datasets and checkpoints live outside the repository under `~/sc2/` in WSL.
