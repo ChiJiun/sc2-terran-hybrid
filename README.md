@@ -76,6 +76,26 @@ Promotion requires a 70% win rate over 50 episodes *and* a 100-episode floor per
 
 The entropy coefficient is 0.015, bracketed from both sides by two failed runs (see *Status*): at 0.01 the policy collapsed to one losing behaviour on a stage it could not yet win; at 0.03 the bonus dissolved a skill it already had. A checkpoint stores the coefficient it was trained with, and `--entropy-coef` on a resumed run overrides it (it used to be silently ignored).
 
+## How the shipped model was trained
+
+`models/policy.onnx` is run **n1 at 672k steps**. It was trained from randomly initialised weights on this machine: no pretrained weights from anyone else, and no human or bot replays. Only the micro network is trained; macro is hand-written rules and involves no learning. The whole pipeline is three stages on top of one environment, and it is worth being exact about which stage produced what.
+
+**Environment (the same for every stage).** Training runs in the real game: Blizzard's headless Linux build 4.10 under WSL, CPU only, one or two game instances. Each episode spawns two small armies on the empty map `Flat64` with the debug API — ours is 8 Marines + 2 Marauders (±1), the enemy depends on the scenario — at a random orientation, with Stimpack already researched. The enemy is not a learner: it attack-moves at us. Every 8 game frames each of our units gets its own 83-dim observation and picks one of the 13 actions; all units share one network. An episode ends when one side is dead or the clock runs out; a win means the enemy is dead and we still have a unit.
+
+**Algorithm.** MAPPO: PPO with one shared actor (2×256 MLP) and a centralised critic that sees the whole group, GAE (γ 0.99, λ 0.95), clip 0.2, value normalisation, illegal actions masked. The reward is the one under *Reward* above, shared by the team; a unit that dies still receives the team's later reward, otherwise hiding would pay.
+
+| Stage | What was done | Result |
+|---|---|---|
+| 1. Action prior + PPO (run m3) | The actor's output biases were set so that an untrained network already prefers "Stim if available, otherwise attack the nearest enemy" (`--action-prior ATTACK_NEAREST=4,STIM=4`). PPO then ran for 254k unit-steps, mostly on the mirror match. | m3 @254k. Plays exactly like the prior; PPO moved nothing measurable. |
+| 2. Imitation (`train/imitate.py`) | A hand-written teacher rule, *kite*: Stim if possible; if the weapon is on cooldown and the nearest enemy is within 4 cells, step directly away; otherwise attack the nearest enemy. 250,003 unit-decisions (about 1,200 episodes) were recorded in the game, half the episodes driven by the teacher and half by the student, always labelled with what the teacher would have done (the DAgger recipe). The actor was fitted to those labels with class-weighted cross-entropy; the critic was left alone. | bc1_r4. Agrees with the teacher on 99.4% of the recorded decisions. |
+| 3. PPO fine-tuning (run n1) | Twelve scenario slots drawn uniformly (Zerglings, Banelings and Zealots twice each; Roaches, Hydralisks, Stalkers once each; the mirror match twice; one extra enemy Marine once). Half of the damage, kill, damage-taken and death terms is credited to the unit responsible instead of the team (`--own-reward 0.5`). 50k steps updating the critic only, then 360k steps with actor learning rate 1e-4, entropy 0.01, rollouts of 8192, 4 epochs, minibatch 2048. About an hour. | n1 @672k, the shipped model. |
+
+**Selection and export.** Candidates are compared with `python -m train.evaluate`: deterministic (argmax) play, 100 episodes per scenario, and every policy faces the identical openings, so results can be compared game by game. Models were picked on seeds 4242 and 777; the table under *Current state* uses seed 20261117, which was not used for picking. `scripts/export_checkpoint.py` then writes the ONNX file and refuses to replace `models/policy.onnx` unless it reproduces the PyTorch actor's actions.
+
+**What actually produced the strength.** Stage 2 did: against Zerglings, Banelings and Zealots the win rate went from about 49% to 91–99%, and that is the teacher's rule copied into the network (with the radius hand-tuned from 2.5 to 4). Neither PPO stage has a confirmed effect: m3 matches the untrained prior, and n1 is indistinguishable from bc1_r4 on the final seed (543 vs 546 wins over 900 episodes). So the shipped policy is best described as a distilled hand-written rule, trained and evaluated in the real engine — not as behaviour discovered by reinforcement learning. Whether the per-unit reward helps is unanswered; no run without it was made.
+
+**Not part of this model:** the promotion curriculum under *Curriculum* (used by the early runs listed below, which are not evidence of strength), self-play, and any opponent other than the nine scenarios. Commands to reproduce each stage are in `docs/reports/micro-train.md` §4 and §8.8; the datasets and checkpoints live outside the repository under `~/sc2/` in WSL.
+
 ## Status
 
 ### Current state (2026-12-23)
