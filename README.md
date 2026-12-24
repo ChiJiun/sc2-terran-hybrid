@@ -1,12 +1,14 @@
 # SC2 Terran Hybrid
 
+English | [繁體中文](README.zh-TW.md)
+
 A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scripted macro, learned micro**.
 
 Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~360 KB ONNX graph that runs on CPU.
 
 ## Why this split
 
-Full-game reinforcement learning is not available to us. AlphaStar used 16 TPUs for weeks and on the order of 10¹¹ steps. The budget here is a Colab session and a few million steps, so RL is spent where it buys the most per step — a 30-second engagement with a dense damage signal — and macro is written by hand, where rules are near-optimal anyway and instantly debuggable.
+Full-game reinforcement learning is not available to us. AlphaStar used 16 TPUs for weeks and on the order of 10¹¹ steps. The budget here is one laptop and a few million steps, so RL is spent where it buys the most per step — a 30-second engagement with a dense damage signal — and macro is written by hand, where rules are near-optimal anyway and instantly debuggable.
 
 Two hard constraints shaped every design decision:
 
@@ -24,7 +26,7 @@ Two hard constraints shaped every design decision:
                     └────────────────────────────────────────────────────────┘
                               ▲                                  ▲
    ┌──────────────────────────┴──────────┐      ┌───────────────┴─────────────────┐
-   │  TRAINING (Colab, GPU)              │      │  LADDER (AI Arena, CPU)         │
+   │  TRAINING (WSL, CPU)                │      │  LADDER (AI Arena, CPU)         │
    │                                     │      │                                 │
    │  train/env.py      scenarios via    │      │  bot/hybrid_bot.py              │
    │                    debug API        │      │    ├── macro/  scripted         │
@@ -301,6 +303,7 @@ train/                    NOT shipped — needs torch
   episode.py              episode layout from a seed, outcome classification (pure)
   parallel.py             multi-process collection, one SC2 instance per worker
   evaluate.py             fixed micro evaluation protocol
+  imitate.py              imitation learning: record the teacher's labels, fit the actor
   mappo.py                PPO + centralised critic + checkpointing
   networks.py             actor, critic, export wrapper
   buffer.py               rollout storage, per-unit GAE
