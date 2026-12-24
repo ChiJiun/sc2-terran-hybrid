@@ -225,6 +225,181 @@ def _run_local(
         print("Open it in the retail StarCraft II client to watch the bot play.")
 
 
+NET_BASE_PORT = 14380
+"""First of the four consecutive ports a game across two computers uses."""
+
+
+def net_portconfig(base_port: int):
+    """The ports of a game across two computers: ``base`` .. ``base + 3``.
+
+    Host and guest have to send the identical set, so it is derived from one
+    number both sides can agree on instead of being picked at random.
+    """
+    from sc2.portconfig import Portconfig
+
+    return Portconfig(
+        server_ports=[base_port, base_port + 1],
+        player_ports=[[base_port + 2, base_port + 3]],
+    )
+
+
+def detect_lan_ip() -> str | None:
+    """This machine's address on its default route, or None when it has none.
+
+    Connecting a UDP socket sends nothing; it only makes the OS pick the
+    interface it would use. On a VPN or with several adapters the answer may be
+    the wrong one, which is why ``--host-ip`` can override it.
+    """
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))  # TEST-NET-1, never routed
+            return probe.getsockname()[0]
+    except OSError:
+        return None
+
+
+def join_through_host(host_ip: str):
+    """Context manager: make this process's join request name the host's address.
+
+    StarCraft II connects the two game clients to each other itself; the join
+    request only has to say where the creator of the game is (``host_ip``, which
+    defaults to localhost). python-sc2's ``Client.join_game`` has no parameter
+    for that field, so it is filled in on the way out.
+    """
+    import contextlib
+
+    from sc2.client import Client
+
+    @contextlib.contextmanager
+    def patched():
+        original = Client._execute
+
+        async def execute(self, **kwargs):
+            request = kwargs.get("join_game")
+            if request is not None:
+                request.host_ip = host_ip
+            return await original(self, **kwargs)
+
+        Client._execute = execute
+        try:
+            yield
+        finally:
+            Client._execute = original
+
+    return patched()
+
+
+def _absolute_replay(replay: str | None) -> str | None:
+    if not replay:
+        return None
+    # The client writes the replay itself and does not create directories.
+    replay = str(Path(replay).resolve())
+    Path(replay).parent.mkdir(parents=True, exist_ok=True)
+    return replay
+
+
+def _run_net_host(
+    map_name: str,
+    host_ip: str | None,
+    base_port: int,
+    *,
+    replay: str | None = None,
+) -> None:
+    """Create a game here, let the bot play it, and wait for a friend to join.
+
+    The friend runs ``python run.py --join <this machine's address>`` on their own
+    computer with their own copy of the game. Only this side needs the model.
+    """
+    import asyncio
+
+    ensure_sc2_path()
+    lift_ws_message_limit()
+
+    from sc2.data import CreateGameError, Race
+    from sc2.main import play_from_websocket
+    from sc2.player import Bot, Human
+    from sc2.sc2process import SC2Process
+
+    from bot.hybrid_bot import TerranHybridBot
+
+    address = host_ip or detect_lan_ip()
+    if not address:
+        raise SystemExit("Could not work out this computer's address; pass it with --host-ip.")
+    replay = _absolute_replay(replay)
+    game_map = _resolve_map(map_name)
+    bot = Bot(Race.Terran, TerranHybridBot())
+
+    async def play():
+        async with SC2Process() as server:
+            await server.ping()
+            # The guest's race is whatever they join with; Random is a placeholder.
+            created = await server.create_game(game_map, [bot, Human(Race.Random)], True)
+            if created.create_game.HasField("error"):
+                reason = CreateGameError(created.create_game.error).name
+                details = created.create_game.error_details
+                raise SystemExit(f"Could not create the game: {reason} {details}".rstrip())
+            print(
+                f"Waiting for your friend. They run:\n"
+                f"    python run.py --join {address} --net-port {base_port} --race Zerg\n"
+                f"Ports {base_port}-{base_port + 3} (TCP and UDP) must be reachable on both computers.",
+                flush=True,
+            )
+            with join_through_host(address):
+                return await play_from_websocket(
+                    server._ws, bot, True, net_portconfig(base_port),
+                    save_replay_as=replay, should_close=False,
+                )
+
+    result = asyncio.run(play())
+    print(f"Result: {result}")
+    if replay:
+        print(f"Replay: {replay}")
+
+
+def _run_net_join(
+    host_ip: str,
+    race: str,
+    base_port: int,
+    *,
+    replay: str | None = None,
+) -> None:
+    """Join a game a friend is hosting, as the human player.
+
+    Starts this computer's own StarCraft II and connects it to the host. Nothing
+    from ``bot/`` is imported, so the joining side needs no model and no
+    onnxruntime -- only python-sc2 and this file.
+    """
+    import asyncio
+
+    ensure_sc2_path()
+    lift_ws_message_limit()
+
+    from sc2.data import Race
+    from sc2.main import play_from_websocket
+    from sc2.player import Human
+    from sc2.sc2process import SC2Process
+
+    replay = _absolute_replay(replay)
+    player = Human(Race[race])
+
+    async def play():
+        async with SC2Process() as server:
+            await server.ping()
+            print(f"Joining the game at {host_ip} (ports {base_port}-{base_port + 3}) ...", flush=True)
+            with join_through_host(host_ip):
+                return await play_from_websocket(
+                    server._ws, player, True, net_portconfig(base_port),
+                    save_replay_as=replay, should_close=False,
+                )
+
+    result = asyncio.run(play())
+    print(f"Result: {result}")
+    if replay:
+        print(f"Replay: {replay}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="TerranHybrid bot launcher")
     parser.add_argument("--local", action="store_true", help="play the built-in AI locally")
@@ -259,6 +434,30 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="play against the bot yourself; needs the retail (windowed) client",
     )
+    net = parser.add_argument_group("two computers", "the bot plays here, a friend joins from theirs")
+    net.add_argument(
+        "--host-game",
+        action="store_true",
+        help="create a game on this computer and wait for a friend to --join it",
+    )
+    net.add_argument(
+        "--join",
+        default=None,
+        metavar="HOST_IP",
+        help="join the game a friend is hosting; --race is the race you play",
+    )
+    net.add_argument(
+        "--host-ip",
+        default=None,
+        help="with --host-game: the address your friend reaches this computer at "
+             "(default: the address of the default network adapter)",
+    )
+    net.add_argument(
+        "--net-port",
+        type=int,
+        default=NET_BASE_PORT,
+        help=f"first of four consecutive ports, the same on both computers (default {NET_BASE_PORT})",
+    )
     ladder = parser.add_argument_group("ladder", "supplied by the AI Arena match runner")
     ladder.add_argument("--GamePort", type=int, default=None)
     ladder.add_argument("--StartPort", type=int, default=None)
@@ -270,9 +469,14 @@ def main(argv: list[str] | None = None) -> int:
     # run should still be reported, so only the ladder path tolerates extras.
     args, extras = parser.parse_known_args(argv)
     local = args.local or args.human
-    if local and extras:
+    networked = args.host_game or args.join is not None
+    if (local or networked) and extras:
         parser.error(f"unrecognized arguments: {' '.join(extras)}")
-    if not local and (args.GamePort is None or args.StartPort is None):
+    if args.host_game and args.join is not None:
+        parser.error("--host-game and --join are the two sides of one game; pick one")
+    if networked and local:
+        parser.error("--host-game/--join cannot be combined with --local or --human")
+    if not (local or networked) and (args.GamePort is None or args.StartPort is None):
         parser.error(
             "no --local or --human, and the ladder's --GamePort/--StartPort are missing; "
             "for a game on this machine use: python run.py --local"
@@ -283,7 +487,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.model:
         os.environ["MICRO_MODEL_PATH"] = args.model
 
-    if local:
+    if args.host_game:
+        _run_net_host(args.map, args.host_ip, args.net_port, replay=args.replay)
+    elif args.join is not None:
+        _run_net_join(args.join, args.race, args.net_port, replay=args.replay)
+    elif local:
         _run_local(
             args.map,
             args.difficulty,

@@ -230,3 +230,225 @@ def test_the_ladder_server_defaults_to_this_machine(monkeypatch):
     monkeypatch.setattr(main_module, "play_from_websocket", fake_play)
     run._run_ladder(5677, 5690)
     assert seen["url"] == "ws://127.0.0.1:5677/sc2api"
+
+
+# --------------------------------------------------------------------------
+# a game across two computers
+# --------------------------------------------------------------------------
+
+
+class _FakeServer:
+    """Stands in for the Controller a started StarCraft II hands back."""
+
+    def __init__(self, error: bool = False):
+        self._ws = object()
+        self.created = None
+        self._error = error
+
+    async def ping(self):
+        return None
+
+    async def create_game(self, game_map, players, realtime):
+        self.created = (game_map, players, realtime)
+        error = self._error
+
+        class _Create:
+            error_details = "no such map"
+
+            def HasField(self, name):
+                return error and name == "error"
+
+            @property
+            def error(self):
+                return 2  # CreateGameError.InvalidMapPath
+
+        class _Response:
+            create_game = _Create()
+
+        return _Response()
+
+
+def _fake_sc2process(monkeypatch, server):
+    process_module = pytest.importorskip("sc2.sc2process")
+
+    class _Process:
+        async def __aenter__(self):
+            return server
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(process_module, "SC2Process", _Process)
+
+
+def test_net_ports_are_four_consecutive_ports_from_the_base():
+    """Host and guest only agree on one number, so the layout must be fixed."""
+    pytest.importorskip("sc2")
+    config = run.net_portconfig(15000)
+    assert config.server == [15000, 15001]
+    assert config.players == [[15002, 15003]]
+
+
+def test_host_game_reaches_the_host_launcher(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(run, "_run_net_host", lambda *a, **k: seen.update(args=a, kwargs=k))
+    monkeypatch.setattr(run, "_run_local", lambda *a, **k: pytest.fail("ran a local game"))
+    monkeypatch.setattr(run, "_run_ladder", lambda *a: pytest.fail("joined the ladder"))
+    argv = ["--host-game", "--map", "KairosJunctionLE", "--host-ip", "10.0.0.5",
+            "--net-port", "15000", "--replay", "r.SC2Replay"]
+    assert run.main(argv) == 0
+    assert seen["args"] == ("KairosJunctionLE", "10.0.0.5", 15000)
+    assert seen["kwargs"] == {"replay": "r.SC2Replay"}
+
+
+def test_join_reaches_the_join_launcher_with_the_default_port(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(run, "_run_net_join", lambda *a, **k: seen.update(args=a, kwargs=k))
+    monkeypatch.setattr(run, "_run_ladder", lambda *a: pytest.fail("joined the ladder"))
+    assert run.main(["--join", "10.0.0.5", "--race", "Protoss"]) == 0
+    assert seen["args"] == ("10.0.0.5", "Protoss", run.NET_BASE_PORT)
+    assert seen["kwargs"] == {"replay": None}
+
+
+@pytest.mark.parametrize("argv", [
+    ["--host-game", "--join", "10.0.0.5"],
+    ["--host-game", "--local"],
+    ["--join", "10.0.0.5", "--human"],
+    ["--join", "10.0.0.5", "--rase", "Zerg"],
+    ["--host-game", "--net-prot", "15000"],
+])
+def test_contradictory_or_misspelt_network_options_are_errors(monkeypatch, argv):
+    for name in ("_run_net_host", "_run_net_join", "_run_local", "_run_ladder"):
+        monkeypatch.setattr(run, name, lambda *a, **k: pytest.fail("started a game"))
+    with pytest.raises(SystemExit) as exit_info:
+        run.main(argv)
+    assert exit_info.value.code == 2
+
+
+def test_join_through_host_names_the_host_in_the_join_request_only(monkeypatch):
+    """python-sc2 has no parameter for host_ip; without it the guest looks on localhost."""
+    import asyncio
+
+    client_module = pytest.importorskip("sc2.client")
+    from s2clientprotocol import sc2api_pb2 as sc_pb
+
+    sent = []
+
+    async def record(self, **kwargs):
+        sent.append(kwargs)
+
+    monkeypatch.setattr(client_module.Client, "_execute", record)
+    join = sc_pb.RequestJoinGame()
+    other = sc_pb.RequestObservation()
+
+    async def use():
+        with run.join_through_host("10.0.0.5"):
+            assert client_module.Client._execute is not record
+            await client_module.Client._execute(None, join_game=join)
+            await client_module.Client._execute(None, observation=other)
+
+    asyncio.run(use())
+    assert client_module.Client._execute is record  # restored afterwards
+    assert sent == [{"join_game": join}, {"observation": other}]
+    assert join.host_ip == "10.0.0.5"
+
+
+def test_the_host_creates_a_two_player_game_and_joins_it_through_its_own_address(
+    monkeypatch, tmp_path, capsys
+):
+    main_module = pytest.importorskip("sc2.main")
+    client_module = pytest.importorskip("sc2.client")
+    from sc2.data import Race
+    from sc2.player import Bot, Human
+
+    from bot.hybrid_bot import TerranHybridBot
+
+    server = _FakeServer()
+    _fake_sc2process(monkeypatch, server)
+    monkeypatch.setattr(run, "_resolve_map", lambda name: f"map:{name}")
+    unpatched = client_module.Client._execute
+    seen = {}
+
+    async def fake_play(ws_connection, player, realtime, portconfig, **kwargs):
+        seen.update(ws=ws_connection, player=player, realtime=realtime, portconfig=portconfig,
+                    kwargs=kwargs, patched=client_module.Client._execute is not unpatched)
+        return "Victory"
+
+    monkeypatch.setattr(main_module, "play_from_websocket", fake_play)
+    replay = tmp_path / "out" / "game.SC2Replay"
+    run._run_net_host("AutomatonLE", "10.0.0.5", 15000, replay=str(replay))
+
+    game_map, players, realtime = server.created
+    assert game_map == "map:AutomatonLE"
+    assert realtime is True
+    assert isinstance(players[0], Bot) and isinstance(players[0].ai, TerranHybridBot)
+    assert isinstance(players[1], Human)
+    assert seen["ws"] is server._ws
+    assert seen["player"] is players[0] and seen["player"].race == Race.Terran
+    assert seen["realtime"] is True
+    assert seen["portconfig"].server == [15000, 15001]
+    assert seen["portconfig"].players == [[15002, 15003]]
+    assert seen["kwargs"] == {"save_replay_as": str(replay.resolve()), "should_close": False}
+    assert seen["patched"] is True
+    assert replay.parent.is_dir()
+    out = capsys.readouterr().out
+    assert "python run.py --join 10.0.0.5 --net-port 15000" in out
+
+
+def test_the_host_stops_with_the_reason_when_the_game_cannot_be_created(monkeypatch):
+    main_module = pytest.importorskip("sc2.main")
+    _fake_sc2process(monkeypatch, _FakeServer(error=True))
+    monkeypatch.setattr(run, "_resolve_map", lambda name: name)
+
+    async def fake_play(*args, **kwargs):
+        pytest.fail("joined a game that was never created")
+
+    monkeypatch.setattr(main_module, "play_from_websocket", fake_play)
+    with pytest.raises(SystemExit) as exit_info:
+        run._run_net_host("Nowhere", "10.0.0.5", 15000)
+    assert "InvalidMapPath" in str(exit_info.value)
+    assert "no such map" in str(exit_info.value)
+
+
+def test_the_host_asks_for_an_address_when_none_can_be_detected(monkeypatch):
+    pytest.importorskip("sc2")
+    monkeypatch.setattr(run, "detect_lan_ip", lambda: None)
+    with pytest.raises(SystemExit) as exit_info:
+        run._run_net_host("AutomatonLE", None, 15000)
+    assert "--host-ip" in str(exit_info.value)
+
+
+def test_the_guest_joins_as_a_human_without_importing_the_bot(monkeypatch):
+    """The friend's computer has no model and no onnxruntime."""
+    main_module = pytest.importorskip("sc2.main")
+    client_module = pytest.importorskip("sc2.client")
+    from sc2.data import Race
+    from sc2.player import Human
+
+    server = _FakeServer()
+    _fake_sc2process(monkeypatch, server)
+    monkeypatch.setitem(sys.modules, "bot.hybrid_bot", None)  # importing it now raises
+    unpatched = client_module.Client._execute
+    seen = {}
+
+    async def fake_play(ws_connection, player, realtime, portconfig, **kwargs):
+        seen.update(ws=ws_connection, player=player, realtime=realtime, portconfig=portconfig,
+                    kwargs=kwargs, patched=client_module.Client._execute is not unpatched)
+        return "Defeat"
+
+    monkeypatch.setattr(main_module, "play_from_websocket", fake_play)
+    run._run_net_join("10.0.0.5", "Protoss", 15000)
+
+    assert server.created is None  # only the host creates the game
+    assert seen["ws"] is server._ws
+    assert isinstance(seen["player"], Human) and seen["player"].race == Race.Protoss
+    assert seen["realtime"] is True
+    assert seen["portconfig"].server == [15000, 15001]
+    assert seen["portconfig"].players == [[15002, 15003]]
+    assert seen["kwargs"] == {"save_replay_as": None, "should_close": False}
+    assert seen["patched"] is True
+
+
+def test_detect_lan_ip_returns_an_ipv4_address_or_none():
+    address = run.detect_lan_ip()
+    assert address is None or len(address.split(".")) == 4
