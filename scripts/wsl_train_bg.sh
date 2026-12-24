@@ -16,6 +16,11 @@
 #     bash wsl_train_bg.sh start 2000000
 #   RUN=v8 bash wsl_train_bg.sh status
 # Without RUN the original paths (checkpoints/, train_full.log) are used.
+#
+# The run no longer writes models/policy.onnx: the newest policy is not the best
+# one, and a run that ended badly overwrote the shipped model twice. Evaluate
+# the checkpoints (python -m train.evaluate) and export the one you choose with
+# scripts/export_checkpoint.py. Set EXPORT=path to get the old behaviour.
 set -u
 
 PREFIX="${SC2_PREFIX:-$HOME/sc2}"
@@ -54,7 +59,7 @@ case "$cmd" in
       --steps "$steps" \
       --checkpoint-dir "$CKPT" \
       --map Flat64 \
-      --export models/policy.onnx \
+      ${EXPORT:+--export "$EXPORT"} \
       $EXTRA \
       >> "$LOG" 2>&1 &
     echo $! > "$PIDFILE"
@@ -87,7 +92,8 @@ case "$cmd" in
       # SIGINT so the training loop's `finally: save()` runs and the newest
       # checkpoint is not lost.
       kill -INT "$(cat "$PIDFILE")" 2>/dev/null && echo "sent SIGINT, waiting for checkpoint..."
-      sleep 8
+      # The learner first tells every worker to leave its game, then saves.
+      sleep 45
       rm -f "$PIDFILE"
       tail -5 "$LOG"
     else

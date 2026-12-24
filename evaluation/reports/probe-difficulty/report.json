@@ -1,0 +1,175 @@
+{
+  "name": "probe-difficulty",
+  "generated_at": "2026-11-17T13:07:31+00:00",
+  "config": {
+    "name": "probe-difficulty",
+    "arms": [
+      {
+        "label": "scripted",
+        "micro_mode": "scripted",
+        "model_path": null
+      }
+    ],
+    "maps": [
+      "AutomatonLE"
+    ],
+    "races": [
+      "Zerg"
+    ],
+    "difficulties": [
+      "Medium",
+      "Hard",
+      "VeryHard"
+    ],
+    "games_per_cell": 2,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "planned_games": 6,
+  "finished_games": 6,
+  "errored_games": 0,
+  "arms": [
+    {
+      "label": "scripted",
+      "played": 6,
+      "wins": 2,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.3333333333333333,
+      "ci_low": 0.09676933255921683,
+      "ci_high": 0.7000116786584712,
+      "median_game_seconds": 928.3928571428572,
+      "results": [
+        {
+          "opponent": "Zerg/Hard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 821.25,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__Hard__000.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|Hard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/Hard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 975.5357142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__Hard__001.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|Hard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/Medium",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 1286.607142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__Medium__000.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|Medium|000"
+          }
+        },
+        {
+          "opponent": "Zerg/Medium",
+          "micro_mode": "scripted",
+          "won": true,
+          "game_seconds": 890.5357142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__Medium__001.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|Medium|001"
+          }
+        },
+        {
+          "opponent": "Zerg/VeryHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 966.2500000000001,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__VeryHard__000.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|VeryHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/VeryHard",
+          "micro_mode": "scripted",
+          "won": false,
+          "game_seconds": 763.2142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/scripted__AutomatonLE__Zerg__VeryHard__001.SC2Replay",
+          "details": {
+            "match_id": "scripted|AutomatonLE|Zerg|VeryHard|001"
+          }
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "cell": "AutomatonLE vs Zerg/Hard",
+      "label": "scripted",
+      "played": 2,
+      "wins": 0,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.6576280471103807,
+      "median_game_seconds": 898.3928571428571
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/Medium",
+      "label": "scripted",
+      "played": 2,
+      "wins": 2,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.34237195288961925,
+      "ci_high": 1.0,
+      "median_game_seconds": 1088.5714285714287
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/VeryHard",
+      "label": "scripted",
+      "played": 2,
+      "wins": 0,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.6576280471103807,
+      "median_game_seconds": 864.7321428571429
+    }
+  ],
+  "comparisons": [],
+  "errors": [],
+  "meta": {
+    "code": {
+      "code_dir": "/home/user/sc2/eval_snapshots/107e08a",
+      "bot_hash": "b607d75f39bcdbc6c4b7cdd4f5062e92e4bdecc1476de4f3cf4808220f883961",
+      "commit": "107e08a8b467d6de2108c993faf5db068c8109a1",
+      "bot_dirty": false,
+      "snapshot": "git archive HEAD"
+    },
+    "models": {},
+    "started_at": "2026-11-17T12:32:54+00:00"
+  }
+}

@@ -78,6 +78,25 @@ The entropy coefficient is 0.015, bracketed from both sides by two failed runs (
 
 ## Status
 
+### Current state (2026-12-23)
+
+Three reports in `docs/reports/` hold the details and the raw numbers; `docs/PLAYING.md` explains how to actually start a game.
+
+- **The three training runs below are not evidence of strength.** The scenario environment they ran in was wrong in ways that inflated or invalidated their win rates: enemy units were taken over by the built-in AI and walked home instead of fighting, Stimpack was never researched so `STIM` was a no-op, the first episode of every game was a free win, and units that died lost the team reward that came after their death (which rewards hiding). All are fixed and pinned by tests; see `docs/reports/micro-train.md`. The run tables are kept as a record of what was tried.
+- **Shipped model: run n1 at 672k steps** (commit `1609592`), which replaced m3 `ckpt_000254149.pt`. Under a fixed protocol (deterministic policy, identical openings for every policy, 100 episodes per scenario):
+
+  | Policy | Zerglings | Zerglings + Banelings | Zealots | Roaches | Hydralisks | Stalkers | even | slight | outnumbered |
+  |---|---|---|---|---|---|---|---|---|---|
+  | n1 @672k (shipped) | 91 | 99 | 95 | 40 | 47 | 57 | 58 | 48 | 8 |
+  | m3 @254k (previous) | 49 | 49 | 50 | 45 | 52 | 53 | 59 | 49 | 9 |
+  | attack-move, no Stim | 7 | 49 | 24 | 17 | 33 | 45 | – | – | – |
+
+  The gain against melee opponents comes from imitating a hand-written "back off while shooting" rule (`train/imitate.py`); the PPO run that followed is indistinguishable from the imitation-only model on the final seeds. Earlier, m3's own gain over the older models came from the fixed environment and an action prior, not from PPO either. Against Roaches and Hydralisks n1 is about five points behind m3, a difference that is not significant.
+- **Macro was rewritten** (target counts with prerequisites instead of a fixed script, reserved budget for expansions, predictive supply, upgrades, attack timing with hysteresis, squads and regrouping): against the built-in AI at Hard / Harder / VeryHard across the three races, same seeds, scripted micro, 0/9 before and 7/9 after. A second round (commit `a00facd`) added rush defence (bunker, rush alert, worker pull against Zerglings and Zealots), detection (scans and missile turrets) and Medivacs: 6/12 before, 10/12 after on the same seeds, intervals overlapping. Twelve games a side cannot separate the two, so this neither shows an improvement nor rules out a regression. Still losing: Terran rushes at VeryHard. Not done: long games after the bases mine out.
+- **RL micro against scripted micro in full games** (code at `5340444`, model m3, Harder and VeryHard, three races, two maps, 67 of 144 planned games): RL 26/33, scripted 16/34. The verdict rule fixed before the run (non-overlapping 95% Wilson intervals; the sample size was not fixed, the run was stopped early) calls it inconclusive by 1.1 points; the difference interval [+8.6, +50.6] and the paired comparison on shared seeds (10 pairs RL-only wins, 0 the other way) both favour RL. Details in `evaluation/reports/final-ab-harder-veryhard/summary.md` and `docs/reports/eval-pack.md` §10.
+- **The shipped combination** (n1 with the `a00facd` macro, same grid and seeds as above, 72 of 72 games, no errors): RL 31/36 (86.1%, [71.3%, 93.9%]), scripted 14/36 (38.9%, [24.8%, 55.1%]). The intervals do not overlap, so by the same rule **RL micro is better than scripted micro**. This run reuses the seeds of the one above, so it is not an independent replication; on shared seeds RL won 17 games that scripted did not, and none the other way. Weakest matchup for RL: Terran, 8/12. See `evaluation/reports/final-combo-n1-a00facd/summary.md`.
+- **What that does not show:** compared across the two runs on shared seeds, the new combination is not separable from the old one (RL 30 vs 26 of 33, scripted 14 vs 16 of 34), so the overnight macro and model changes have no demonstrated full-game effect of their own. Every number here is against the built-in AI on two 2018 maps; nothing has been played against other bots or on the ladder map pool.
+
 ### First full training run (2026-08-07, WSL, 3.04M steps, ~3 h)
 
 | Stage | Steps | Outcome |
@@ -97,16 +116,23 @@ Three things came out of it. The parity-to-40%-deficit jump was too big and got 
 
 The mirror image of the first run. Tripling the entropy coefficient did stop the collapse, but it was strong enough to pull a 64%-win policy towards random play on a stage only one Marine harder than the one it had just cleared. Stopped after 1.83M steps with no upward trend.
 
-### Run v8 (2026-10-18, same branch point, entropy 0.015, in progress)
+### Run v8 (2026-10-18, same branch point, entropy 0.015, stopped at 3.08M steps)
 
-```bash
-RUN=v8 EXTRA="--resume-from $HOME/sc2/checkpoints/ckpt_001085550.pt --entropy-coef 0.015" bash scripts/wsl_train_bg.sh start 2000000
-RUN=v8 bash scripts/wsl_train_bg.sh status
-```
+Cleared slight_disadvantage at about 1.79M steps and then sat at 0–10% on outnumbered. The clearance itself was an artefact of the free first episode described above.
+
+### Runs m1–m5 (2026-12-03, rewritten environment, 2 workers, ~5.5 h in total)
+
+| Run | Setup | Steps | Outcome |
+|---|---|---|---|
+| m1 | from scratch | 0.58M | stalled at 12% with near-uniform entropy |
+| m2 | attack-move + Stim action prior | 0.15M | win rate fell 66% → 24%; exposed the dead-unit reward bug |
+| m3 | same prior, bug fixed | 1.01M | stable; **checkpoint at 254k is the shipped model** |
+| m4 | sharper prior, entropy 0.001 | 0.62M | converged back onto the prior |
+| m5 | squad-sized practice scenarios | 0.98M | no measurable change |
 
 ### Offline test suite
 
-Passes with no StarCraft II installed.
+Passes with no StarCraft II installed. The transcript and the per-component counts below are from the 2026-08 snapshot; the suite has since grown past 600 tests (current figures are in `docs/reports/`).
 
 ```
 $ python -m pytest -q
@@ -173,19 +199,45 @@ pip install -e ".[dev,train]"
 python -m pytest -q
 ```
 
+### Train and evaluate micro (WSL)
+
+```bash
+RUN=m6 EXTRA="--workers 2 --rollout-steps 8192 --minibatch-size 1024 --action-prior ATTACK_NEAREST=4,STIM=4" \
+  bash scripts/wsl_train_bg.sh start 1000000
+RUN=m6 bash scripts/wsl_train_bg.sh status      # stop: same command with `stop`
+python -m train.evaluate --policy attack --policy scripted --policy new=ckpt:$HOME/sc2/ckpt_m6/<file>.pt
+```
+
+Training no longer writes `models/policy.onnx`. Pick a checkpoint with `train.evaluate`, then export it with `scripts/export_checkpoint.py`.
+
 ### Play a game (needs SC2)
 
 ```bash
 python run.py --local --difficulty Hard --micro scripted
-python run.py --local --difficulty Hard --micro rl
+python run.py --local --difficulty Hard --micro rl --replay replays/game.SC2Replay
+python run.py --human --race Zerg --micro rl    # you play; retail client only
 ```
+
+On Windows `run.py` finds the retail install through the registry and maps under `maps/`, so no environment variables are needed. `docs/PLAYING.md` is the step-by-step version, with what has and has not been verified.
+
+### Measure full-game win rate (WSL)
+
+```bash
+python -m evaluation.arena run --name my-ab --arm scripted --arm rl=rl:models/policy.onnx \
+  --maps AutomatonLE --race Zerg,Protoss,Terran --difficulty Harder --games 5 --jobs 2
+```
+
+Arms share seeds, errored games are kept out of the win rate, and an interrupted run resumes from where it stopped. Full usage: `docs/reports/eval-pack.md`.
 
 ### Package for the ladder
 
 ```bash
 python scripts/package.py --check              # validate, write nothing
-python scripts/package.py --require-model      # build dist/TerranHybrid.zip
+python scripts/package.py --model models/policy.onnx \
+  --wheel <onnxruntime cp312 manylinux x86_64 wheel> --smoke   # build dist/TerranHybrid.zip
 ```
+
+The ladder image has no onnxruntime, so the wheel is unpacked into the zip; without it the bot would silently fall back to scripted micro.
 
 Upload at <https://aiarena.net/botupload/>.
 
@@ -199,6 +251,8 @@ bot/
   common/unit_types.py    role buckets, duck-typed unit interface
   macro/build_order.py    pure decision logic (offline-testable)
   macro/executor.py       Intent → sc2 orders
+  macro/placement.py      building placement geometry (pure)
+  tactics/army.py         army movement outside fights: squads, regroup, hunt (pure)
   micro/encoder.py        83-dim observation (shared with training)
   micro/actions.py        13-action space (shared with training)
   micro/scripted.py       rule-based baseline / A-B control
@@ -206,6 +260,9 @@ bot/
   micro/dispatcher.py     action id → sc2 orders
 train/                    NOT shipped — needs torch
   env.py                  scenario runner and rollout collector
+  episode.py              episode layout from a seed, outcome classification (pure)
+  parallel.py             multi-process collection, one SC2 instance per worker
+  evaluate.py             fixed micro evaluation protocol
   mappo.py                PPO + centralised critic + checkpointing
   networks.py             actor, critic, export wrapper
   buffer.py               rollout storage, per-unit GAE
@@ -213,7 +270,10 @@ train/                    NOT shipped — needs torch
   scenarios.py            curriculum definitions
   export.py               ONNX export
   train_micro.py          training entry point (--resume-from branches a new run off an old checkpoint)
-evaluation/arena.py       batch matches, Wilson intervals, A/B verdicts
+evaluation/arena.py       matches, Wilson intervals, A/B verdicts; `python -m evaluation.arena run|report`
+evaluation/batch.py       batch scheduling, resume, retries, provenance checks
+docs/PLAYING.md           how to start a game, play against the bot, watch replays
+docs/reports/             micro-train, macro and eval-pack reports (2026-12)
 scripts/package.py        ladder zip builder and validator
 scripts/export_checkpoint.py  export a chosen checkpoint to ONNX with a parity check
 scripts/wsl_*.sh          WSL training environment: setup, smoke test, background runs

@@ -111,3 +111,106 @@ def test_without_overrides_the_checkpoint_config_is_kept(tmp_path):
     assert resumed.cfg.entropy_coef == 0.007
     assert resumed.cfg.lr_actor == 1e-4
     assert all(g["lr"] == 1e-4 for g in resumed.actor_opt.param_groups)
+
+
+# --------------------------------------------------------------------------
+# defaults that were wrong before
+# --------------------------------------------------------------------------
+
+
+def test_training_does_not_overwrite_the_shipped_model_unless_asked():
+    """--export used to default to models/policy.onnx, and a run that ended
+    badly replaced the model the bot ships with -- twice."""
+    assert build_parser().parse_args([]).export is None
+
+
+def test_the_default_decision_interval_is_the_ladder_bots():
+    assert build_parser().parse_args([]).decision_frames == 8
+
+
+def test_epochs_and_minibatch_are_overridable():
+    args = build_parser().parse_args(["--epochs", "5", "--minibatch-size", "2048"])
+    assert config_overrides(args) == {"epochs_per_update": 5, "minibatch_size": 2048}
+
+
+def test_new_runs_get_value_normalisation():
+    from train.train_micro import FRESH_RUN_DEFAULTS
+
+    assert FRESH_RUN_DEFAULTS["value_norm"] is True
+
+
+def test_the_default_worker_count_fits_this_machine():
+    """Two game instances is what the machine has memory for."""
+    assert build_parser().parse_args([]).workers <= 2
+
+
+def test_stop_signals_work_even_when_sigint_was_inherited_as_ignored():
+    """A job started with `&` from a script ignores SIGINT, and Python then
+    never raises KeyboardInterrupt: `wsl_train_bg.sh stop` did nothing."""
+    import os
+    import signal
+    import time
+
+    from train.train_micro import install_stop_signals
+
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        install_stop_signals()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            with pytest.raises(KeyboardInterrupt):
+                os.kill(os.getpid(), signum)
+                time.sleep(5)
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+
+
+# --------------------------------------------------------------------------
+# action prior
+# --------------------------------------------------------------------------
+
+
+def test_action_prior_parses_names_and_rejects_unknown_ones():
+    from train.train_micro import parse_action_prior
+
+    assert parse_action_prior(None) == {}
+    assert parse_action_prior("attack_nearest=4, STIM=2.5") == {"ATTACK_NEAREST": 4.0, "STIM": 2.5}
+    with pytest.raises(ValueError):
+        parse_action_prior("CHARGE=1")
+
+
+def test_action_prior_makes_the_fresh_policy_attack_and_stim():
+    import numpy as np
+
+    from bot.micro.actions import ACTION_DIM, MicroAction
+    from bot.micro.encoder import OBS_DIM
+    from train.train_micro import apply_action_prior
+
+    agent = MAPPO(MAPPOConfig(seed=0))
+    apply_action_prior(agent.actor, {"ATTACK_NEAREST": 4.0, "STIM": 4.0})
+    obs = torch.as_tensor(np.random.default_rng(0).uniform(-1, 1, (64, OBS_DIM)), dtype=torch.float32)
+
+    no_stim = torch.ones((64, ACTION_DIM), dtype=torch.bool)
+    no_stim[:, MicroAction.STIM] = False
+    with torch.no_grad():
+        probs = torch.softmax(agent.actor(obs, no_stim), dim=-1)
+    assert bool((probs.argmax(dim=-1) == MicroAction.ATTACK_NEAREST).all())
+    assert 0.75 < float(probs[:, MicroAction.ATTACK_NEAREST].mean()) < 0.9  # still explores
+
+    with torch.no_grad():
+        probs = torch.softmax(agent.actor(obs, torch.ones((64, ACTION_DIM), dtype=torch.bool)), dim=-1)
+    both = probs[:, MicroAction.ATTACK_NEAREST] + probs[:, MicroAction.STIM]
+    assert float(both.mean()) > 0.85
+    assert float(probs[:, MicroAction.STIM].mean()) > 0.35
+
+
+def test_action_prior_is_off_unless_asked_for():
+    assert build_parser().parse_args([]).action_prior is None
+
+
+def test_the_standard_curriculum_is_used_unless_stages_are_named():
+    args = build_parser().parse_args([])
+    assert args.stages is None and args.replay_depth is None
+    args = build_parser().parse_args(["--stages", "squad_even,even_fight", "--replay-depth", "1"])
+    assert args.stages == "squad_even,even_fight" and args.replay_depth == 1

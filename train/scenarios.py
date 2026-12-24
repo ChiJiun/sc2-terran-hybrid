@@ -149,6 +149,113 @@ CURRICULUM: tuple[Scenario, ...] = (
 SCENARIOS: dict[str, Scenario] = {s.name: s for s in CURRICULUM}
 
 
+# --------------------------------------------------------------------------
+# Small-squad drills
+# --------------------------------------------------------------------------
+# Not rungs of the curriculum and not what the evaluation protocol measures.
+# They exist for the learning signal: the reward is shared by the squad, so in a
+# ten-unit fight one unit's decision moves the outcome by a tenth and is buried
+# under what the other nine did. With four units it moves it by a quarter, and
+# an episode costs less than half as many unit-steps. The policy is per-unit and
+# its observation is egocentric, so what it learns here is the same function it
+# runs in the large fights.
+
+SQUAD_EVEN = Scenario(
+    name="squad_even",
+    allies=(UnitGroup("MARINE", 4),),
+    enemies=(UnitGroup("MARINE", 4),),
+    separation=14.0,
+    max_seconds=40.0,
+    allow_stim=True,
+)
+
+SQUAD_MIXED = Scenario(
+    name="squad_mixed",
+    allies=(UnitGroup("MARINE", 3), UnitGroup("MARAUDER", 1)),
+    enemies=(UnitGroup("MARINE", 3), UnitGroup("MARAUDER", 1)),
+    separation=14.0,
+    max_seconds=40.0,
+    allow_stim=True,
+)
+
+SQUAD_DOWN_ONE = Scenario(
+    name="squad_down_one",
+    allies=(UnitGroup("MARINE", 4),),
+    enemies=(UnitGroup("MARINE", 5),),
+    separation=14.0,
+    max_seconds=40.0,
+    allow_stim=True,
+)
+
+DRILLS: dict[str, Scenario] = {s.name: s for s in (SQUAD_EVEN, SQUAD_MIXED, SQUAD_DOWN_ONE)}
+
+
+# --------------------------------------------------------------------------
+# Match-ups against the other races
+# --------------------------------------------------------------------------
+# Everything above pits Marines and Marauders against Marines and Marauders (or
+# a few Zerglings). In that fight "Stim, then shoot the nearest enemy" is close
+# to all there is: both sides have the same range and speed, so stepping back
+# only gives up shots. These exist to ask where that stops being true -- against
+# melee units, which a stimmed Marine outruns, and against the common ranged
+# units -- and to train on the answers.
+#
+# Our side is the same squad in every one, so a row of the results table reads
+# as "this squad against that army". The enemy counts were set by measurement:
+# attack-move should win somewhere around a third to a half of the time, which
+# leaves room to see a policy do better or worse.
+
+_SQUAD = (UnitGroup("MARINE", 8), UnitGroup("MARAUDER", 2))
+
+
+def _matchup(name: str, *enemies: UnitGroup) -> Scenario:
+    return Scenario(
+        name=name,
+        allies=_SQUAD,
+        enemies=tuple(enemies),
+        separation=16.0,
+        max_seconds=45.0,
+        allow_stim=True,
+        randomize_counts=True,
+    )
+
+
+VS_ZERGLINGS = _matchup("vs_zerglings", UnitGroup("ZERGLING", 24, spread=4.0))
+VS_BANELINGS = _matchup(
+    "vs_banelings", UnitGroup("ZERGLING", 10, spread=4.0), UnitGroup("BANELING", 5)
+)
+VS_ZEALOTS = _matchup("vs_zealots", UnitGroup("ZEALOT", 6))
+VS_ROACHES = _matchup("vs_roaches", UnitGroup("ROACH", 7))
+VS_HYDRALISKS = _matchup("vs_hydralisks", UnitGroup("HYDRALISK", 6))
+VS_STALKERS = _matchup("vs_stalkers", UnitGroup("STALKER", 6))
+
+MATCHUPS: dict[str, Scenario] = {
+    s.name: s
+    for s in (VS_ZERGLINGS, VS_BANELINGS, VS_ZEALOTS, VS_ROACHES, VS_HYDRALISKS, VS_STALKERS)
+}
+
+MELEE_MATCHUPS = ("vs_zerglings", "vs_banelings", "vs_zealots")
+"""The match-ups whose enemies have to touch us to hurt us."""
+
+
+def all_scenarios() -> dict[str, Scenario]:
+    """Every scenario that can be asked for by name."""
+    return {**SCENARIOS, **DRILLS, **MATCHUPS}
+
+
+def stages_by_name(names) -> tuple[Scenario, ...]:
+    """Build a stage list from scenario names; a name may appear more than once.
+
+    Repeating a name is how a mix is weighted: with replay reaching back over
+    the whole list, every entry is drawn equally often.
+    """
+    known = all_scenarios()
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise ValueError(f"unknown scenario(s) {unknown}; choose from {sorted(known)}")
+    return tuple(known[n] for n in names)
+
+
 @dataclass
 class CurriculumConfig:
     promote_win_rate: float = 0.7
@@ -161,6 +268,21 @@ class CurriculumConfig:
     min_episodes_per_stage: int = 100
     """Floor on time spent per stage; prevents an early lucky streak from
     skipping a skill the later stages assume."""
+
+    replay_prob: float = 0.0
+    """Chance that an episode is drawn from an already-cleared stage instead of
+    the current one. Zero keeps the original strictly-sequential curriculum.
+
+    Without replay the final stage is *all* the policy trains on for the rest of
+    the run, and the final stage is the one it is meant to be losing. The model
+    that comes out is then a specialist in a fight the ladder bot should not be
+    taking, and has had hundreds of thousands of steps to forget the even fight
+    it will actually meet. Replayed episodes never count towards promotion.
+    """
+
+    replay_depth: int = 2
+    """How many stages back replay reaches. The earliest stages (Marines against
+    a handful of Zerglings) teach nothing once cleared, so they are not replayed."""
 
 
 class Curriculum:
@@ -194,6 +316,19 @@ class Curriculum:
             return 0.0
         window = self._results[-self.cfg.window :]
         return sum(window) / len(window)
+
+    def sample(self, rng) -> tuple[int, Scenario]:
+        """Stage index and scenario for the next episode.
+
+        Usually the current stage; with ``replay_prob`` one of the previous
+        ``replay_depth`` stages. The index is returned so the caller can tell a
+        replayed episode apart and keep it out of the promotion window.
+        """
+        lowest = max(0, self.index - self.cfg.replay_depth)
+        if self.index > lowest and rng.random() < self.cfg.replay_prob:
+            i = rng.randrange(lowest, self.index)
+            return i, self.stages[i]
+        return self.index, self.stages[self.index]
 
     def record(self, won: bool) -> bool:
         """Log an episode result. Returns True if the stage advanced."""

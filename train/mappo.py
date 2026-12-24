@@ -78,8 +78,82 @@ class MAPPOConfig:
     minibatch_size: int = 1024
     normalize_advantage: bool = True
 
+    value_norm: bool = False
+    """Train the critic on standardised returns (see ``ValueNorm``).
+
+    Off by default only so that checkpoints written before this existed, whose
+    stored config has no such key, load as what they are: critics that predict
+    raw returns. ``train_micro`` turns it on for every new run.
+    """
+
     seed: int = 0
     device: str = "cpu"
+
+
+class ValueNorm:
+    """Running mean and standard deviation of the return, for the critic.
+
+    Returns here span roughly -40 to +90 and their scale moves with the
+    curriculum stage, so a critic regressing on raw returns spends its capacity
+    chasing the scale: value loss sat between 10 and 170 for three whole runs.
+    Standardising the target is the first recommendation of Yu et al., "The
+    Surprising Effectiveness of PPO in Cooperative Multi-Agent Games" (2022).
+    The critic then predicts in standardised units and its output is mapped back
+    to return units wherever a value is used for GAE.
+
+    The idea, and the debiased exponential average, follow ``ValueNorm`` in the
+    authors' implementation (github.com/marlbenchmark/on-policy, MIT licence);
+    this is an independent numpy rewrite, not a copy.
+    """
+
+    def __init__(self, beta: float = 0.99, min_std: float = 0.1):
+        self.beta = beta
+        self.min_std = min_std
+        self.running_mean = 0.0
+        self.running_sq = 0.0
+        self.debias = 0.0
+
+    @property
+    def ready(self) -> bool:
+        return self.debias > 0.0
+
+    @property
+    def mean(self) -> float:
+        return self.running_mean / self.debias if self.ready else 0.0
+
+    @property
+    def std(self) -> float:
+        if not self.ready:
+            return 1.0
+        var = self.running_sq / self.debias - self.mean**2
+        return float(max(var, self.min_std**2) ** 0.5)
+
+    def update(self, returns: np.ndarray) -> None:
+        x = np.asarray(returns, dtype=np.float64)
+        if x.size == 0:
+            return
+        self.running_mean = self.beta * self.running_mean + (1 - self.beta) * float(x.mean())
+        self.running_sq = self.beta * self.running_sq + (1 - self.beta) * float((x**2).mean())
+        self.debias = self.beta * self.debias + (1 - self.beta)
+
+    def normalize(self, x):
+        return (x - self.mean) / self.std
+
+    def denormalize(self, x):
+        return x * self.std + self.mean
+
+    def state_dict(self) -> dict:
+        return {
+            "running_mean": self.running_mean,
+            "running_sq": self.running_sq,
+            "debias": self.debias,
+        }
+
+    def load_state_dict(self, state: Optional[dict]) -> None:
+        state = state or {}
+        self.running_mean = float(state.get("running_mean", 0.0))
+        self.running_sq = float(state.get("running_sq", 0.0))
+        self.debias = float(state.get("debias", 0.0))
 
 
 @dataclass
@@ -107,6 +181,7 @@ class MAPPO:
         self.critic_opt = torch.optim.Adam(
             self.critic.parameters(), lr=self.cfg.lr_critic, eps=1e-5
         )
+        self.value_norm = ValueNorm()
         self.state = TrainState()
 
     # ------------------------------------------------------------------
@@ -129,11 +204,15 @@ class MAPPO:
         t_obs = torch.as_tensor(obs, dtype=torch.float32, device=self.device)
         t_mask = torch.as_tensor(mask, dtype=torch.bool, device=self.device)
         action, log_prob = self.actor.act(t_obs, t_mask, deterministic=deterministic)
-        value = self.critic(t_obs)
+        # The batch is one group at one instant, so the critic's default
+        # context -- the mean observation of the batch -- is the group mean.
+        value = self.critic(t_obs).cpu().numpy()
+        if self.cfg.value_norm:
+            value = self.value_norm.denormalize(value)
         return (
             action.cpu().numpy().astype(np.int64),
             log_prob.cpu().numpy().astype(np.float32),
-            value.cpu().numpy().astype(np.float32),
+            value.astype(np.float32),
         )
 
     # ------------------------------------------------------------------
@@ -155,10 +234,28 @@ class MAPPO:
         old_value = torch.as_tensor(batch["value"], dtype=torch.float32, device=self.device)
         advantage = torch.as_tensor(batch["advantage"], dtype=torch.float32, device=self.device)
         returns = torch.as_tensor(batch["returns"], dtype=torch.float32, device=self.device)
+        # The critic's group context as it was when each value was predicted.
+        # A batch without one (hand-built in tests) treats every row as a group
+        # of one, which is at least well defined; what must never happen is
+        # letting the critic average over whatever rows share a minibatch.
+        ctx = torch.as_tensor(
+            batch["ctx"] if batch.get("ctx") is not None else batch["obs"],
+            dtype=torch.float32, device=self.device,
+        )
 
         n = obs.shape[0]
         if n == 0:
             raise ValueError("cannot update on an empty batch")
+
+        with torch.no_grad():
+            residual_var = float((returns - old_value).var()) if n > 1 else 0.0
+            return_var = float(returns.var()) if n > 1 else 0.0
+        explained = 1.0 - residual_var / return_var if return_var > 1e-8 else 0.0
+
+        if cfg.value_norm:
+            self.value_norm.update(batch["returns"])
+            returns = self.value_norm.normalize(returns)
+            old_value = self.value_norm.normalize(old_value)
 
         if cfg.normalize_advantage and n > 1:
             std = advantage.std()
@@ -203,7 +300,7 @@ class MAPPO:
 
                 # Value loss. Clipping is opt-in because it interacts badly with
                 # unnormalised returns -- see MAPPOConfig.value_clip.
-                value = self.critic(obs[mb])
+                value = self.critic(obs[mb], ctx[mb])
                 if cfg.value_clip is None:
                     value_loss = cfg.value_coef * ((value - returns[mb]) ** 2).mean()
                 else:
@@ -232,6 +329,10 @@ class MAPPO:
 
         for k in stats:
             stats[k] /= max(n_minibatches, 1)
+        # How much of the return's variance the critic that *collected* this
+        # batch explained, in return units. Unlike value_loss it is comparable
+        # across stages and across runs with and without value normalisation.
+        stats["explained_variance"] = explained
         self.state.updates += 1
         self.state.global_step += n
         return stats
@@ -257,6 +358,7 @@ class MAPPO:
             "critic": self.critic.state_dict(),
             "actor_opt": self.actor_opt.state_dict(),
             "critic_opt": self.critic_opt.state_dict(),
+            "value_norm": self.value_norm.state_dict(),
             "torch_rng": torch.get_rng_state(),
             "numpy_rng": np.random.get_state(),
             "extra": extra or {},
@@ -281,6 +383,7 @@ class MAPPO:
             group["lr"] = self.cfg.lr_actor
         for group in self.critic_opt.param_groups:
             group["lr"] = self.cfg.lr_critic
+        self.value_norm.load_state_dict(payload.get("value_norm"))
         self.state = TrainState(**payload["state"])
         if restore_rng:
             torch.set_rng_state(payload["torch_rng"].cpu().to(torch.uint8))

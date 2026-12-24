@@ -14,7 +14,9 @@ from train.reward import (
     CombatSnapshot,
     RewardConfig,
     distribute,
+    fired_between,
     step_reward,
+    unit_rewards,
 )
 
 
@@ -227,3 +229,106 @@ def test_reward_is_shared_equally_across_surviving_units():
 
 def test_distributing_to_a_wiped_out_squad_is_empty():
     assert distribute(5.0, []) == {}
+
+
+# --------------------------------------------------------------------------
+# per-unit credit
+# --------------------------------------------------------------------------
+
+
+def fight(cooldown_before: dict, cooldown_after: dict, allies_after: dict, enemies_after: dict):
+    """Three Marines against two enemies; returns (before, after, team reward)."""
+    before = CombatSnapshot(
+        ally_health={1: 45.0, 2: 45.0, 3: 45.0},
+        enemy_health={50: 45.0, 51: 45.0},
+        ally_cooldown=dict(cooldown_before),
+    )
+    after = CombatSnapshot(
+        ally_health=dict(allies_after), enemy_health=dict(enemies_after), ally_cooldown=dict(cooldown_after)
+    )
+    return before, after, step_reward(before, after)
+
+
+OWN = RewardConfig(own_weight=0.5)
+
+
+def test_a_cooldown_that_went_up_is_a_shot():
+    before = CombatSnapshot(ally_cooldown={1: 0.0, 2: 6.0, 3: 2.0})
+    after = CombatSnapshot(ally_cooldown={1: 2.1, 2: 0.0, 3: 3.1, 4: 9.0})
+    # 2 only counted down; 4 was not there before, so nothing is known about it.
+    assert fired_between(before, after) == {1, 3}
+
+
+def test_without_own_weight_the_reward_is_the_shared_one():
+    before, after, team = fight({1: 0, 2: 0, 3: 0}, {1: 5, 2: 0, 3: 0}, {1: 45, 2: 30, 3: 45}, {50: 39, 51: 45})
+    assert unit_rewards(before, after, team, [1, 2, 3]) == [pytest.approx(team.total)] * 3
+
+
+@pytest.mark.parametrize("weight", [0.25, 0.5, 1.0])
+def test_the_mean_over_the_units_is_always_the_team_reward(weight):
+    """The buffer pays a dead unit the squad's reward for the rest of the
+    episode and reads it off the mean of a step's rows."""
+    cfg = RewardConfig(own_weight=weight)
+    cases = [
+        fight({1: 0, 2: 0, 3: 0}, {1: 5, 2: 0, 3: 0}, {1: 45, 2: 30, 3: 45}, {50: 39, 51: 45}),
+        fight({1: 0, 2: 0, 3: 0}, {1: 5, 3: 5}, {1: 20, 3: 45}, {51: 12}),  # a death and a kill
+        fight({1: 3, 2: 3, 3: 3}, {1: 0, 2: 0, 3: 0}, {1: 45, 2: 45, 3: 45}, {50: 40, 51: 45}),
+        fight({1: 0, 2: 0, 3: 0}, {}, {}, {50: 45, 51: 45}),  # wiped out in one step
+    ]
+    for before, after, team in cases:
+        rewards = unit_rewards(before, after, team, [1, 2, 3], config=cfg)
+        assert sum(rewards) / 3 == pytest.approx(team.total, abs=1e-6)
+
+
+def test_the_unit_that_fired_is_paid_for_the_damage():
+    before, after, team = fight({1: 0, 2: 0, 3: 0}, {1: 5, 2: 0, 3: 0}, {1: 45, 2: 45, 3: 45}, {50: 39, 51: 45})
+    shooter, idle, also_idle = unit_rewards(before, after, team, [1, 2, 3], config=OWN)
+    assert shooter > idle == also_idle
+    # Half the damage term stays shared; the other half is all the shooter's.
+    assert shooter - idle == pytest.approx(0.5 * 3 * team.damage_dealt)
+
+
+def test_the_unit_that_was_hit_pays_for_it():
+    before, after, team = fight({1: 0, 2: 0, 3: 0}, {1: 0, 2: 0, 3: 0}, {1: 45, 2: 29, 3: 45}, {50: 45, 51: 45})
+    safe, hit, also_safe = unit_rewards(before, after, team, [1, 2, 3], config=OWN)
+    assert hit < safe == also_safe
+    assert safe - hit == pytest.approx(-0.5 * 3 * team.damage_taken)
+
+
+def test_stepping_out_of_a_hit_is_worth_more_to_the_unit_than_to_the_squad():
+    """The reason for all of this: the same saved hit, seen by the unit that
+    saved it, under the two schemes."""
+    hit = fight({1: 0, 2: 0, 3: 0}, {1: 0, 2: 0, 3: 0}, {1: 45, 2: 29, 3: 45}, {50: 45, 51: 45})
+    dodged = fight({1: 0, 2: 0, 3: 0}, {1: 0, 2: 0, 3: 0}, {1: 45, 2: 45, 3: 45}, {50: 45, 51: 45})
+    gain = lambda cfg: (  # noqa: E731
+        unit_rewards(*dodged, [1, 2, 3], config=cfg)[1] - unit_rewards(*hit, [1, 2, 3], config=cfg)[1]
+    )
+    assert gain(RewardConfig(own_weight=1.0)) == pytest.approx(3 * gain(RewardConfig()))
+
+
+def test_the_death_penalty_goes_to_the_unit_that_died():
+    before, after, team = fight({1: 0, 2: 0, 3: 0}, {1: 0, 3: 0}, {1: 45, 3: 45}, {50: 45, 51: 45})
+    survivor, dead, _ = unit_rewards(before, after, team, [1, 2, 3], config=OWN)
+    assert survivor - dead == pytest.approx(-0.5 * 3 * team.deaths)
+
+
+def test_damage_nobody_was_seen_firing_is_split_among_the_survivors():
+    """A Marauder's shell lands a step after the cooldown went up."""
+    before, after, team = fight({1: 5, 2: 5, 3: 5}, {1: 0, 3: 0}, {1: 45, 3: 45}, {50: 30, 51: 45})
+    a, dead, b = unit_rewards(before, after, team, [1, 2, 3], config=RewardConfig(own_weight=1.0))
+    assert a == b
+    assert a - dead == pytest.approx(3 * team.damage_dealt / 2 - 3 * team.deaths)
+
+
+def test_the_terminal_reward_is_never_split():
+    before = CombatSnapshot(ally_health={1: 45.0, 2: 45.0}, enemy_health={50: 5.0}, ally_cooldown={1: 0, 2: 0})
+    after = CombatSnapshot(ally_health={1: 45.0, 2: 45.0}, enemy_health={}, ally_cooldown={1: 5, 2: 0})
+    team = step_reward(before, after, done=True)
+    shooter, other = unit_rewards(before, after, team, [1, 2], config=RewardConfig(own_weight=1.0))
+    assert other == pytest.approx(team.terminal + team.time)
+    assert shooter == pytest.approx(team.terminal + team.time + 2 * team.kills)
+
+
+def test_no_units_no_rewards():
+    before, after, team = fight({}, {}, {}, {50: 45, 51: 45})
+    assert unit_rewards(before, after, team, [], config=OWN) == []

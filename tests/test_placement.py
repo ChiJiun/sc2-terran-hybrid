@@ -1,0 +1,81 @@
+"""Tests for building placement geometry.
+
+The executor asks the game which candidate sites are free; these tests pin the
+two properties the candidates themselves must have, which no placement query
+checks: production buildings never crowd each other's add-on or lane, and
+nothing is proposed in the mineral line.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+
+from bot.macro import placement
+
+TOWNHALL = (40.5, 40.5)
+RESOURCES = (40.5, 33.5)  # minerals to the south
+PRODUCTION = (40.5, 50.5)  # open ground to the north
+
+
+def test_production_sites_start_at_the_origin_and_move_outwards():
+    sites = placement.production_sites(PRODUCTION)
+    assert sites[0] == placement.snap_3x3(PRODUCTION)
+    dist = [math.dist(s, sites[0]) for s in sites]
+    assert dist == sorted(dist)
+
+
+def test_production_sites_sit_on_the_3x3_grid():
+    for x, y in placement.production_sites((40.2, 50.9)):
+        assert x % 1 == 0.5 and y % 1 == 0.5
+
+
+def test_no_two_production_sites_clash():
+    """Each site keeps its add-on spot and a lane clear of every other site."""
+    sites = placement.production_sites(PRODUCTION)
+    assert len(sites) == len(set(sites)) == 25
+    for a, b in itertools.combinations(sites, 2):
+        assert not placement.footprints_clash(a, b)
+
+
+def test_a_building_on_its_neighbours_addon_clashes():
+    barracks = (40.5, 50.5)
+    assert placement.footprints_clash(barracks, (43.5, 50.5)), "sits on the add-on"
+    assert placement.footprints_clash(barracks, (40.5, 53.5)), "no lane between rows"
+    assert not placement.footprints_clash(barracks, (47.5, 50.5))
+    assert not placement.footprints_clash(barracks, (40.5, 55.5))
+
+
+def test_addon_site_is_right_of_the_building_on_the_2x2_grid():
+    x, y = placement.addon_site((40.5, 50.5))
+    assert (x, y) == (43.0, 50.0)
+
+
+def test_mineral_line_is_between_townhall_and_resources():
+    assert placement.in_mineral_line((40.5, 36.5), TOWNHALL, RESOURCES)
+    assert placement.in_mineral_line((44.5, 35.5), TOWNHALL, RESOURCES)
+    assert not placement.in_mineral_line((40.5, 46.5), TOWNHALL, RESOURCES), "opposite side"
+    assert not placement.in_mineral_line((55.5, 36.5), TOWNHALL, RESOURCES), "far to the side"
+    assert not placement.in_mineral_line((40.5, 25.5), TOWNHALL, RESOURCES), "behind the minerals"
+
+
+def test_mineral_line_handles_a_base_with_no_resources():
+    assert not placement.in_mineral_line((40.5, 36.5), TOWNHALL, TOWNHALL)
+
+
+def test_depot_sites_avoid_the_mineral_line_and_the_production_side():
+    sites = placement.depot_sites(TOWNHALL, RESOURCES, PRODUCTION)
+    assert len(sites) >= 12, "enough room for a whole game's Depots"
+    assert len(sites) == len(set(sites))
+    for p in sites:
+        assert not placement.in_mineral_line(p, TOWNHALL, RESOURCES)
+        # Not within 60 degrees of straight towards production (north).
+        dx, dy = p[0] - TOWNHALL[0], p[1] - TOWNHALL[1]
+        assert dy / math.hypot(dx, dy) <= 0.6
+
+
+def test_depot_sites_sit_on_the_2x2_grid_nearest_ring_first():
+    sites = placement.depot_sites(TOWNHALL, RESOURCES, PRODUCTION)
+    for x, y in sites:
+        assert x == int(x) and y == int(y)
+    assert math.dist(sites[0], TOWNHALL) < math.dist(sites[-1], TOWNHALL)

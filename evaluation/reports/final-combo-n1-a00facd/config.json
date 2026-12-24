@@ -1,0 +1,44 @@
+{
+  "config": {
+    "name": "final-combo-n1-a00facd",
+    "arms": [
+      {
+        "label": "scripted",
+        "micro_mode": "scripted",
+        "model_path": null
+      },
+      {
+        "label": "rl",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_80d7329.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Zerg",
+      "Terran",
+      "Protoss"
+    ],
+    "difficulties": [
+      "Harder",
+      "VeryHard"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/80d7329",
+    "bot_hash": "1889ecc40947e122fe58b8c8c6001fa8638c8a4257796834ca3882b71ecf8957",
+    "commit": "80d7329caf7c67f095ee0f74dcc9cad18d07a50b",
+    "bot_dirty": false,
+    "snapshot": "git archive 80d7329"
+  },
+  "models": {
+    "rl": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+  },
+  "started_at": "2026-12-23T11:19:27+00:00"
+}

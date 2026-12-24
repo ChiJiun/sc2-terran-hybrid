@@ -40,7 +40,7 @@ timeout --signal=INT "$LIMIT" \
     --steps "$STEPS" \
     --checkpoint-dir "$CKPT" \
     --map "$MAP" \
-    --export models/policy.onnx \
+    ${EXPORT:+--export "$EXPORT"} \
     $EXTRA > "$LOG" 2>&1
 status=$?
 set -e

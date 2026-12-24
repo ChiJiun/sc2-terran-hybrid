@@ -248,3 +248,133 @@ def test_custom_scenario_composes_from_unit_groups():
     )
     assert custom.ally_count == 4
     assert custom.is_symmetric
+
+
+# --------------------------------------------------------------------------
+# replay of cleared stages
+# --------------------------------------------------------------------------
+
+
+def _at_stage(index: int, **cfg) -> Curriculum:
+    c = Curriculum(config=CurriculumConfig(**cfg))
+    c.index = index
+    return c
+
+
+def test_without_replay_every_episode_is_the_current_stage():
+    import random
+
+    c = _at_stage(3)
+    rng = random.Random(0)
+    assert {c.sample(rng)[0] for _ in range(200)} == {3}
+
+
+def test_replay_draws_only_from_the_stages_just_cleared():
+    import random
+
+    c = _at_stage(4, replay_prob=0.5, replay_depth=2)
+    rng = random.Random(0)
+    drawn = [c.sample(rng) for _ in range(2000)]
+    assert {i for i, _ in drawn} == {2, 3, 4}
+    assert all(scenario is c.stages[i] for i, scenario in drawn)
+    current = sum(1 for i, _ in drawn if i == 4) / len(drawn)
+    assert current == pytest.approx(0.5, abs=0.05)
+
+
+def test_the_first_stage_has_nothing_to_replay():
+    import random
+
+    c = _at_stage(0, replay_prob=1.0)
+    assert c.sample(random.Random(0)) == (0, c.stages[0])
+
+
+# --------------------------------------------------------------------------
+# small-squad drills
+# --------------------------------------------------------------------------
+
+
+def test_drills_are_small_and_kept_out_of_the_curriculum_and_the_protocol():
+    from train.scenarios import DRILLS
+
+    assert DRILLS and not set(DRILLS) & set(SCENARIOS)
+    for drill in DRILLS.values():
+        assert drill.ally_count <= 5, "the point is that one unit matters"
+        assert drill.allow_stim and drill.separation > 6.0
+        assert drill not in CURRICULUM
+
+
+def test_a_stage_list_can_be_built_by_name_with_repeats_as_weights():
+    import random
+
+    from train.scenarios import SQUAD_EVEN, stages_by_name
+
+    stages = stages_by_name(["squad_even", "squad_even", "even_fight"])
+    assert stages == (SQUAD_EVEN, SQUAD_EVEN, EVEN_FIGHT)
+
+    c = Curriculum(stages, config=CurriculumConfig(replay_prob=2 / 3, replay_depth=2))
+    c.index = 2
+    rng = random.Random(0)
+    names = [c.sample(rng)[1].name for _ in range(3000)]
+    assert names.count("squad_even") / len(names) == pytest.approx(2 / 3, abs=0.04)
+
+
+def test_an_unknown_stage_name_is_an_error():
+    from train.scenarios import stages_by_name
+
+    with pytest.raises(ValueError):
+        stages_by_name(["even_fight", "no_such_fight"])
+
+
+# --------------------------------------------------------------------------
+# match-ups against the other races
+# --------------------------------------------------------------------------
+
+
+def test_matchups_are_registered_but_stay_out_of_the_curriculum_and_default_protocol():
+    from train.evaluate import DEFAULT_SCENARIOS
+    from train.scenarios import DRILLS, MATCHUPS, all_scenarios
+
+    assert len(MATCHUPS) == 6
+    assert not set(MATCHUPS) & (set(SCENARIOS) | set(DRILLS))
+    assert not set(MATCHUPS) & set(DEFAULT_SCENARIOS)
+    assert set(all_scenarios()) == set(SCENARIOS) | set(DRILLS) | set(MATCHUPS)
+    for s in MATCHUPS.values():
+        assert s not in CURRICULUM
+
+
+def test_every_matchup_fields_the_same_squad_with_stim():
+    """So that a row of the results table is one squad against six armies."""
+    from train.scenarios import MATCHUPS
+
+    for s in MATCHUPS.values():
+        assert s.allies == EVEN_FIGHT.allies
+        assert s.allow_stim and s.randomize_counts
+        assert s.separation == EVEN_FIGHT.separation and s.max_seconds == EVEN_FIGHT.max_seconds
+
+
+def test_matchup_enemies_are_units_the_encoder_knows():
+    """An unknown name would be encoded as a worker and cost one supply."""
+    from bot.common.unit_types import UnitBucket, classify
+    from bot.micro.encoder import _SUPPLY_COST
+    from train.scenarios import MATCHUPS
+
+    for s in MATCHUPS.values():
+        for g in s.enemies:
+            assert classify(g.unit_type) in (UnitBucket.GROUND_LIGHT, UnitBucket.GROUND_ARMORED), g
+            assert g.unit_type in _SUPPLY_COST, g
+
+
+def test_the_melee_matchups_are_the_ones_without_a_ranged_unit():
+    from train.scenarios import MATCHUPS, MELEE_MATCHUPS
+
+    melee_units = {"ZERGLING", "BANELING", "ZEALOT"}
+    for name, s in MATCHUPS.items():
+        all_melee = all(g.unit_type in melee_units for g in s.enemies)
+        assert (name in MELEE_MATCHUPS) == all_melee
+
+
+def test_matchups_can_be_used_as_training_stages():
+    from train.scenarios import stages_by_name
+
+    stages = stages_by_name(["vs_zealots", "even_fight", "vs_zealots"])
+    assert [s.name for s in stages] == ["vs_zealots", "even_fight", "vs_zealots"]

@@ -1,0 +1,3 @@
+# Per-run scratch and lock files; replays/ and *.log are ignored by the root .gitignore.
+*/tmp/
+*/.lock
