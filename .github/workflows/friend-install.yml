@@ -63,8 +63,11 @@ jobs:
           from bot.micro.rl_policy import OnnxPolicy
           s = OnnxPolicy('models/policy.onnx').session
           print({i.name: (i.shape, i.type) for i in s.get_inputs()})
-          import bot.hybrid_bot, run
-          print('map:', run._resolve_map('AutomatonLE').path)"
+          import bot.hybrid_bot"
+      - name: The map is where the game will look
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then maps="$APP/maps"; else maps="$HOME/Games/battlenet/drive_c/Program Files (x86)/StarCraft II/Maps"; fi
+          grep -q not-a-real-map "$maps/AutomatonLE.SC2Map"
 
   windows:
     runs-on: windows-latest
@@ -75,7 +78,7 @@ jobs:
         shell: bash
         run: |
           python scripts/friend/build.py
-          unzip -q dist/sc2-ai-friend.zip -d "$RUNNER_TEMP/朋友 測試(1)"
+          python -X utf8 -m zipfile -e dist/sc2-ai-friend.zip "$RUNNER_TEMP/朋友 測試(1)"
           mkdir -p "$RUNNER_TEMP/朋友 測試(1)/sc2-ai/maps" "$RUNNER_TEMP/StarCraft II/Versions/Base99999"
           touch "$RUNNER_TEMP/朋友 測試(1)/sc2-ai/maps/AutomatonLE.SC2Map" "$RUNNER_TEMP/StarCraft II/Versions/Base99999/SC2_x64.exe"
       - name: Hide the runner's Python 3.13 so the script installs its own
