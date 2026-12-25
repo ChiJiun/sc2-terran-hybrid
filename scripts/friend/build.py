@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "dist" / "sc2-ai-friend.zip"
 BOT = ["run.py", "bot", "models/policy.onnx"]
-LAUNCHER = ["play.bat", "play.ps1", "requirements-friend.txt"]
+LAUNCHER = ["play.bat", "play.ps1", "play.sh", "requirements-friend.txt"]
 
 
 def main() -> None:
@@ -25,7 +25,11 @@ def main() -> None:
             zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as target:
         for name in source.namelist():
             if not name.endswith("/"):
-                target.writestr("sc2-ai/" + name.removeprefix("scripts/friend/"), source.read(name))
+                entry = zipfile.ZipInfo("sc2-ai/" + name.removeprefix("scripts/friend/"), (2026, 1, 1, 0, 0, 0))
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.create_system = 3  # Unix, or macOS and Linux ignore the mode below
+                entry.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
+                target.writestr(entry, source.read(name))
     with zipfile.ZipFile(OUT) as built:
         assert built.testzip() is None
         print(f"{OUT} ({OUT.stat().st_size:,} bytes, {len(built.namelist())} files)")
