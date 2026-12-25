@@ -8,6 +8,18 @@ Macro（建造順序、經濟、擴張、科技）是規則式的。交戰時的
 
 這份文件與英文版 `README.md` 內容相同；兩者有出入時，以英文版與 `docs/reports/` 裡的原始報告為準。
 
+## 跟它對打（Windows）
+
+不用懂程式。需要已安裝、更新到最新版的星海爭霸 II（零售版，免費版即可）。
+
+1. 從 [Releases](../../releases/latest) 下載 `sc2-ai-friend.zip`，按右鍵選「解壓縮全部」。
+2. 打開 `sc2-ai` 資料夾，點兩下 `play.bat`。第一次會自動安裝需要的東西，下載地圖前會請你同意暴雪的授權。
+3. 輸入數字選種族，遊戲會以全螢幕打開。AI 固定玩人族，在你的電腦上執行。
+
+詳細步驟與常見問題在 [`scripts/friend/README.md`](scripts/friend/README.md)。想看它打內建電腦，或讓朋友從另一台電腦連進來，看 [`docs/PLAYING.md`](docs/PLAYING.md)。
+
+**實力**：對內建電腦 Harder 與 VeryHard（不作弊的最高兩級）贏 31/36 場，對三個作弊級贏 29/54 場（Linux 4.10 版量測）。沒有量過對真人或其他 bot 的勝率。
+
 ## 為什麼這樣分工
 
 整場對局的強化學習不是我們負擔得起的。AlphaStar 用 16 個 TPU 訓練了好幾週，步數在 10¹¹ 的量級。這裡的預算是一台筆電和幾百萬步，所以把 RL 用在每一步最划算的地方：一場 30 秒左右、傷害訊號很密集的交戰。Macro 用手寫，因為規則本來就接近最佳，而且出錯時馬上找得到原因。
@@ -321,6 +333,7 @@ evaluation/batch.py       批次排程、續跑、重試、來源檢查
 docs/PLAYING.md           怎麼開對局、自己跟 bot 打、看 replay
 docs/reports/             micro-train、macro、eval-pack 三份報告（2026-12）
 scripts/package.py        天梯 zip 的打包與檢查
+scripts/friend/           給朋友的一鍵安裝與開打程式；build.py 產生 dist/sc2-ai-friend.zip
 scripts/export_checkpoint.py  把指定的 checkpoint 匯出成 ONNX，並檢查一致性
 scripts/wsl_*.sh          WSL 訓練環境：安裝、測試對局、背景執行
 notebooks/00_setup.ipynb  Colab 的啟動流程

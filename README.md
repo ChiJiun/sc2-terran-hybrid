@@ -6,6 +6,18 @@ A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scri
 
 Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~360 KB ONNX graph that runs on CPU.
 
+## Play against it (Windows)
+
+No programming needed. You need the retail StarCraft II (the free edition is enough), installed and up to date.
+
+1. Download `sc2-ai-friend.zip` from [Releases](../../releases/latest), right-click it and choose "Extract All".
+2. Open the `sc2-ai` folder and double-click `play.bat`. The first run installs what it needs, and asks you to accept Blizzard's licence before it downloads the map. The prompts are in Traditional Chinese.
+3. Type a number to pick your race (1 Zerg, 2 Protoss, 3 Terran). The game opens full screen. The AI always plays Terran and runs on your computer.
+
+Step by step, in Chinese: [`scripts/friend/README.md`](scripts/friend/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
+
+**Strength:** 31/36 wins against the built-in AI at Harder and VeryHard (the two highest levels that do not cheat) and 29/54 against the three cheating levels, measured on the Linux 4.10 build. It has not been measured against people or other bots.
+
 ## Why this split
 
 Full-game reinforcement learning is not available to us. AlphaStar used 16 TPUs for weeks and on the order of 10¹¹ steps. The budget here is one laptop and a few million steps, so RL is spent where it buys the most per step — a 30-second engagement with a dense damage signal — and macro is written by hand, where rules are near-optimal anyway and instantly debuggable.
@@ -317,6 +329,7 @@ evaluation/batch.py       batch scheduling, resume, retries, provenance checks
 docs/PLAYING.md           how to start a game, play against the bot, watch replays
 docs/reports/             micro-train, macro and eval-pack reports (2026-12)
 scripts/package.py        ladder zip builder and validator
+scripts/friend/           one-click install-and-play for a friend; build.py makes dist/sc2-ai-friend.zip
 scripts/export_checkpoint.py  export a chosen checkpoint to ONNX with a parity check
 scripts/wsl_*.sh          WSL training environment: setup, smoke test, background runs
 notebooks/00_setup.ipynb  Colab bootstrap
