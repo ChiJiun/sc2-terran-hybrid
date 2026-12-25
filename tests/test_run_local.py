@@ -284,7 +284,12 @@ class _FakeServer:
 def _fake_sc2process(monkeypatch, server):
     process_module = pytest.importorskip("sc2.sc2process")
 
+    launched = []
+
     class _Process:
+        def __init__(self, **options):
+            launched.append(options)
+
         async def __aenter__(self):
             return server
 
@@ -292,6 +297,7 @@ def _fake_sc2process(monkeypatch, server):
             return None
 
     monkeypatch.setattr(process_module, "SC2Process", _Process)
+    return launched
 
 
 def _fake_game(monkeypatch, result, during=None):
@@ -692,6 +698,22 @@ def test_the_host_asks_for_an_address_when_none_can_be_detected(monkeypatch):
     assert "--host-ip" in str(exit_info.value)
 
 
+def test_a_human_plays_full_screen_and_the_bot_does_not(monkeypatch):
+    """In a window the mouse cannot reach the top and bottom edges to scroll."""
+    main_module = pytest.importorskip("sc2.main")
+    from sc2.player import Human
+
+    seen = {}
+    monkeypatch.setattr(run, "_resolve_map", lambda name: name)
+    monkeypatch.setattr(main_module, "run_game", lambda m, players, **kw: seen.update(players=players, **kw))
+    run._run_local("AutomatonLE", "Hard", False, "Protoss", versus_human=True)
+
+    human, bot = seen["players"]
+    assert isinstance(human, Human) and human.fullscreen is True
+    assert bot.fullscreen is False
+    assert seen["realtime"] is True
+
+
 def test_the_guest_uploads_its_own_map_and_joins_as_a_human_without_the_bot(monkeypatch):
     """The friend's computer has no model and no onnxruntime."""
     pytest.importorskip("sc2")
@@ -699,7 +721,7 @@ def test_the_guest_uploads_its_own_map_and_joins_as_a_human_without_the_bot(monk
     from sc2.player import Human
 
     server = _FakeServer()
-    _fake_sc2process(monkeypatch, server)
+    launched = _fake_sc2process(monkeypatch, server)
     monkeypatch.setattr(run, "_resolve_map", lambda name: _FakeMap())
     monkeypatch.setitem(sys.modules, "bot.hybrid_bot", None)  # importing it now raises
     monkeypatch.setattr(run, "NET_GAME_PORT", _free_ports(4))
@@ -713,6 +735,7 @@ def test_the_guest_uploads_its_own_map_and_joins_as_a_human_without_the_bot(monk
         host.close()
 
     assert server.created is None  # only the host creates the game
+    assert launched == [{"fullscreen": True}]
     assert [request.map_path for request in server.saved] == [shared]
     assert seen["ws"] is server._ws
     assert isinstance(seen["player"], Human) and seen["player"].race == Race.Protoss

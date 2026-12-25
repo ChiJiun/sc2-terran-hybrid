@@ -1,8 +1,8 @@
 {
-  "name": "ab-baseline-mediumhard",
+  "name": "2026-12-03_early-rl-vs-scripted_mediumhard-zerg",
   "generated_at": "2026-12-03T17:48:31+00:00",
   "config": {
-    "name": "ab-baseline-mediumhard",
+    "name": "2026-12-03_early-rl-vs-scripted_mediumhard-zerg",
     "arms": [
       {
         "label": "scripted",

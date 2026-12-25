@@ -1,0 +1,120 @@
+# Installs scripts/one_click from the built zip on clean machines. There is no
+# StarCraft II here, so the game folder and the map pack are stand-ins and no
+# game is started.
+name: one-click-install
+on:
+  pull_request:
+    paths: ["scripts/one_click/**", "run.py", "bot/**", "models/**", ".github/workflows/one-click-install.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the zip and unpack it under an awkward path
+        run: |
+          python3 scripts/one_click/build.py
+          mkdir -p "$RUNNER_TEMP/朋友 測試(1)"
+          unzip -q dist/sc2-terran-ai.zip -d "$RUNNER_TEMP/朋友 測試(1)"
+          echo "APP=$RUNNER_TEMP/朋友 測試(1)/sc2-terran-ai" >> "$GITHUB_ENV"
+      - name: Stand-ins for the game and the map pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack/Ladder2018Season4"
+          echo not-a-real-map > "$RUNNER_TEMP/pack/Ladder2018Season4/AutomatonLE.SC2Map"
+          (cd "$RUNNER_TEMP/pack" && zip -q -r -P iagreetotheeula ../pack.zip Ladder2018Season4)
+          echo "MAP_URL=file://$RUNNER_TEMP/pack.zip" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then
+            game="$RUNNER_TEMP/StarCraft II"; exe="Versions/Base99999/SC2.app/Contents/MacOS/SC2"
+            echo "SC2PATH=$game" >> "$GITHUB_ENV"
+          else
+            # Where Lutris puts it; play.sh has to find it by itself.
+            game="$HOME/Games/battlenet/drive_c/Program Files (x86)/StarCraft II"; exe="Versions/Base99999/SC2_x64.exe"
+            echo "WINE=/bin/true" >> "$GITHUB_ENV"
+          fi
+          mkdir -p "$game/$(dirname "$exe")" "$game/Maps"
+          touch "$game/$exe"
+      - name: Refusing the licence downloads nothing
+        run: |
+          for answer in n ""; do
+            if echo "$answer" | bash "$APP/play.sh" --setup-only; then echo "went on without consent"; exit 1; fi
+          done
+          if bash "$APP/play.sh" --setup-only < /dev/null; then echo "went on without consent"; exit 1; fi
+          test -z "$(find "$APP" "$HOME/Games" "$RUNNER_TEMP/StarCraft II" \( -name '*.SC2Map' -o -name maps.zip \) 2>/dev/null)"
+      - name: Accepting it finishes the install
+        run: echo Y | bash "$APP/play.sh" --setup-only
+      - name: The second run asks nothing and downloads nothing
+        run: MAP_URL=file:///nowhere bash "$APP/play.sh" --setup-only < /dev/null
+      - name: The model runs
+        run: |
+          cd "$APP"
+          .venv/bin/python -c "
+          import numpy as np
+          from bot.micro.rl_policy import OnnxPolicy
+          s = OnnxPolicy('models/policy.onnx').session
+          print({i.name: (i.shape, i.type) for i in s.get_inputs()})
+          import bot.hybrid_bot"
+      - name: The map is where the game will look
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then maps="$APP/maps"; else maps="$HOME/Games/battlenet/drive_c/Program Files (x86)/StarCraft II/Maps"; fi
+          grep -q not-a-real-map "$maps/AutomatonLE.SC2Map"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, unpack, and stand in for the game and the map
+        shell: bash
+        run: |
+          python scripts/one_click/build.py
+          python -X utf8 -m zipfile -e dist/sc2-terran-ai.zip "$RUNNER_TEMP/朋友 [測試](1)"
+          mkdir -p "$RUNNER_TEMP/StarCraft II/Versions/Base99999" pack/Ladder2018Season4
+          touch "$RUNNER_TEMP/StarCraft II/Versions/Base99999/SC2_x64.exe"
+          echo not-a-real-map > pack/Ladder2018Season4/AutomatonLE.SC2Map
+          (cd pack && 7z a -tzip -mem=ZipCrypto -piagreetotheeula ../pack.zip Ladder2018Season4 > /dev/null)
+      - name: Hide the runner's Python 3.13 so the script installs its own
+        shell: pwsh
+        run: |
+          Remove-Item HKLM:\SOFTWARE\Python, HKCU:\SOFTWARE\Python -Recurse -Force -ErrorAction SilentlyContinue
+          if (Test-Path "$env:ProgramFiles\Python313") { Rename-Item "$env:ProgramFiles\Python313" Python313-hidden }
+      - name: Refusing the licence downloads nothing
+        shell: cmd
+        run: |
+          chcp 65001 >nul
+          set "SC2PATH=%RUNNER_TEMP%\StarCraft II"
+          echo n| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }; & (Join-Path $d.FullName 'sc2-terran-ai\play.ps1') -SetupOnly -MapUrl ('file:///' + (Resolve-Path pack.zip).Path.Replace('\','/')); exit $LASTEXITCODE" && exit /b 1
+          exit /b 0
+      - name: ... and it did stop at the licence
+        shell: pwsh
+        run: |
+          $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }
+          Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-terran-ai')
+          if (-not (Test-Path .venv\Scripts\python.exe)) { throw 'it stopped before the question' }
+          if (Get-ChildItem -Recurse -Force -Include *.SC2Map, maps.zip) { throw 'downloaded without consent' }
+      - name: Install with Windows PowerShell 5.1
+        shell: cmd
+        run: |
+          chcp 65001 >nul
+          set "SC2PATH=%RUNNER_TEMP%\StarCraft II"
+          echo Y| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }; & (Join-Path $d.FullName 'sc2-terran-ai\play.ps1') -SetupOnly -MapUrl ('file:///' + (Resolve-Path pack.zip).Path.Replace('\','/')); exit $LASTEXITCODE"
+      - name: It used the Python it installed, and the model runs
+        shell: pwsh
+        run: |
+          $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }
+          Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-terran-ai')
+          Get-Content .venv\pyvenv.cfg
+          if (-not (Select-String -Path maps\AutomatonLE.SC2Map -Pattern 'not-a-real-map' -Quiet)) { throw 'no map' }
+          if (-not (Select-String -Path .venv\pyvenv.cfg -Pattern 'Programs\\Python\\Python313' -Quiet)) { throw 'used another Python' }
+          .\.venv\Scripts\python.exe -c "from bot.micro.rl_policy import OnnxPolicy; OnnxPolicy('models/policy.onnx'); import bot.hybrid_bot; print('model ok')"
+          exit $LASTEXITCODE

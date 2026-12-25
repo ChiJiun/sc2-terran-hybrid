@@ -1,0 +1,4 @@
+# cmd.exe needs CRLF and Windows PowerShell 5.1 needs the BOM: keep the bytes as they are.
+scripts/one_click/play.bat -text
+scripts/one_click/play.ps1 -text
+scripts/one_click/play.sh text eol=lf

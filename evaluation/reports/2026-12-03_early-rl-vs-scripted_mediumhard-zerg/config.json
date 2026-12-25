@@ -1,6 +1,6 @@
 {
   "config": {
-    "name": "ab-baseline-mediumhard",
+    "name": "2026-12-03_early-rl-vs-scripted_mediumhard-zerg",
     "arms": [
       {
         "label": "scripted",

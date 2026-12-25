@@ -1,8 +1,8 @@
 {
-  "name": "final-ab-harder-veryhard",
+  "name": "2026-12-23_rl-m3-vs-scripted_harder-veryhard",
   "generated_at": "2026-12-23T00:17:22+00:00",
   "config": {
-    "name": "final-ab-harder-veryhard",
+    "name": "2026-12-23_rl-m3-vs-scripted_harder-veryhard",
     "arms": [
       {
         "label": "scripted",

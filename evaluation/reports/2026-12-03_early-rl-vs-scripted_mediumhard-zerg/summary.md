@@ -1,4 +1,4 @@
-# Evaluation: ab-baseline-mediumhard
+# Evaluation: 2026-12-03_early-rl-vs-scripted_mediumhard-zerg
 
 Generated 2026-12-03T17:48:31+00:00. 60/60 planned games finished, 0 errored.
 
