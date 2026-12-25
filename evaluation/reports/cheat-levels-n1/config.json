@@ -1,0 +1,40 @@
+{
+  "config": {
+    "name": "cheat-levels-n1",
+    "arms": [
+      {
+        "label": "rl",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_8637c29.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Zerg",
+      "Terran",
+      "Protoss"
+    ],
+    "difficulties": [
+      "CheatVision",
+      "CheatMoney",
+      "CheatInsane"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/8637c29",
+    "bot_hash": "e8b593859d7fe1c861b6c720961f6b3f03012b382501ef426f361aa93dfe05c5",
+    "commit": "8637c2936533fb6145eabc1f8b728d9f458f825c",
+    "bot_dirty": false,
+    "snapshot": "git archive 8637c29"
+  },
+  "models": {
+    "rl": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+  },
+  "started_at": "2026-12-24T15:19:28+00:00"
+}

@@ -1,12 +1,14 @@
 # SC2 Terran Hybrid
 
+English | [繁體中文](README.zh-TW.md)
+
 A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scripted macro, learned micro**.
 
 Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~360 KB ONNX graph that runs on CPU.
 
 ## Why this split
 
-Full-game reinforcement learning is not available to us. AlphaStar used 16 TPUs for weeks and on the order of 10¹¹ steps. The budget here is a Colab session and a few million steps, so RL is spent where it buys the most per step — a 30-second engagement with a dense damage signal — and macro is written by hand, where rules are near-optimal anyway and instantly debuggable.
+Full-game reinforcement learning is not available to us. AlphaStar used 16 TPUs for weeks and on the order of 10¹¹ steps. The budget here is one laptop and a few million steps, so RL is spent where it buys the most per step — a 30-second engagement with a dense damage signal — and macro is written by hand, where rules are near-optimal anyway and instantly debuggable.
 
 Two hard constraints shaped every design decision:
 
@@ -24,7 +26,7 @@ Two hard constraints shaped every design decision:
                     └────────────────────────────────────────────────────────┘
                               ▲                                  ▲
    ┌──────────────────────────┴──────────┐      ┌───────────────┴─────────────────┐
-   │  TRAINING (Colab, GPU)              │      │  LADDER (AI Arena, CPU)         │
+   │  TRAINING (WSL, CPU)                │      │  LADDER (AI Arena, CPU)         │
    │                                     │      │                                 │
    │  train/env.py      scenarios via    │      │  bot/hybrid_bot.py              │
    │                    debug API        │      │    ├── macro/  scripted         │
@@ -76,6 +78,42 @@ Promotion requires a 70% win rate over 50 episodes *and* a 100-episode floor per
 
 The entropy coefficient is 0.015, bracketed from both sides by two failed runs (see *Status*): at 0.01 the policy collapsed to one losing behaviour on a stage it could not yet win; at 0.03 the bonus dissolved a skill it already had. A checkpoint stores the coefficient it was trained with, and `--entropy-coef` on a resumed run overrides it (it used to be silently ignored).
 
+## How the shipped model was trained
+
+`models/policy.onnx` is run **n1 at 672k steps**. It was trained from randomly initialised weights on this machine: no pretrained weights from anyone else, and no human or bot replays. Only the micro network is trained; macro is hand-written rules and involves no learning. The whole pipeline is three stages on top of one environment, and it is worth being exact about which stage produced what.
+
+**Environment (the same for every stage).** Training runs in the real game: Blizzard's headless Linux build 4.10 under WSL, CPU only, one or two game instances. Each episode spawns two small armies on the empty map `Flat64` with the debug API — ours is 8 Marines + 2 Marauders (±1), the enemy depends on the scenario — at a random orientation. Stimpack is researched in most episodes but not all (75–80%, depending on the stage), so the policy also meets fights without it. The enemy is not a learner: in most episodes (70% in stage 1, 90% in stages 2 and 3) it attack-moves at us, and in the rest it holds its position. Every 8 game frames each of our units gets its own 83-dim observation and picks one of the 13 actions; all units share one network. An episode ends when one side is dead or the clock runs out; a win means the enemy is dead and we still have a unit.
+
+**Algorithm.** MAPPO: PPO with one shared actor (2×256 MLP) and a centralised critic that sees the whole group, GAE (γ 0.99, λ 0.95), clip 0.2, value normalisation, illegal actions masked. The reward is the one under *Reward* above, shared by the team; a unit that dies still receives the team's later reward, otherwise hiding would pay.
+
+| Stage | What was done | Result |
+|---|---|---|
+| 1. Action prior + PPO (run m3) | The actor's output biases were set so that an untrained network already prefers "Stim if available, otherwise attack the nearest enemy" (`--action-prior ATTACK_NEAREST=4,STIM=4`). PPO then ran for 254k unit-steps, mostly on the mirror match. | m3 @254k. Plays exactly like the prior; PPO moved nothing measurable. |
+| 2. Imitation (`train/imitate.py`) | A hand-written teacher rule, *kite*: Stim if possible; if the weapon is on cooldown and the nearest enemy is within a set radius, step directly away; otherwise attack the nearest enemy. The teacher played with a radius of 2.5 cells while the data was recorded; the labels were afterwards recomputed for a radius of 4, which is possible because everything the rule reads is in the recorded observation. 250,003 unit-decisions (about 1,200 episodes) were recorded in the game, half the episodes driven by the teacher and half by the student, always labelled with what the teacher would have done (the DAgger recipe). The actor was fitted to those labels with class-weighted cross-entropy; the critic was left alone. | bc1_r4. Agrees with the teacher on 99.4% of the recorded decisions. |
+| 3. PPO fine-tuning (run n1) | Twelve scenario slots drawn uniformly (Zerglings, Banelings and Zealots twice each; Roaches, Hydralisks, Stalkers once each; the mirror match twice; one extra enemy Marine once). Half of the damage, kill, damage-taken and death terms is credited to the unit responsible instead of the team (`--own-reward 0.5`). 50k steps updating the critic only, then 360k steps with actor learning rate 1e-4, entropy 0.01, rollouts of 8192, 4 epochs, minibatch 2048. About an hour. | n1 @672k, the shipped model. |
+
+**Selection and export.** Candidates are compared with `python -m train.evaluate`: deterministic (argmax) play, and every policy faces the identical openings, so results can be compared game by game. Models were picked on seeds 4242 and 777 with 50 to 100 episodes per scenario; the table under *Current state* uses seed 20261117 with 100 episodes per scenario, which was not used for picking. `scripts/export_checkpoint.py` then writes the ONNX file and refuses to replace `models/policy.onnx` unless it reproduces the PyTorch actor's actions.
+
+**Time and hardware.** Everything ran on one laptop (Intel i5-1235U, 32 GB RAM, no GPU used), inside WSL, with one or two StarCraft II instances; the machine's memory, not its CPU or the lack of a GPU, is what capped the number of instances. A "step" below is one decision by one unit; two instances on an otherwise idle machine collect about 220–250 of them per second.
+
+| Part | Steps or data | Wall-clock time |
+|---|---|---|
+| Stage 1, PPO from the action prior (m3 up to 254k) | 254k steps | about 20 min (estimated from the step rate; not timed separately) |
+| Stage 2, recording the imitation data | 250,003 decisions, ~1,200 episodes | about 55 min, one instance |
+| Stage 2, fitting the actor (three passes, 170 epochs in all) | same data | not timed; CPU only, no game running |
+| Stage 3, critic-only warm-up | 50k steps | not timed separately |
+| Stage 3, PPO fine-tuning (n1) | 360k steps | 61 min |
+| One evaluation of one policy (9 scenarios × 100 episodes) | 900 episodes | about 20 min |
+| **Lineage of the shipped model, total** | **about 0.67M steps + 0.25M labelled decisions** | **roughly 2.5–3 hours of game simulation** |
+
+That total is only the path that led to the shipped file. The runs that were tried and discarded cost several times more: the three early runs (3.0M, 1.8M and about 2.0M steps of their own; the first alone took about 3 hours), runs m1–m5 (3.3M steps, about 5.5 hours) and run n2 (0.68M steps, 78 min). Measuring full-game win rates is separate again: the 72-game comparison under *Current state* took 2 h 42 min with three games in parallel.
+
+For scale, the network that is shipped has **90,637 parameters** (356 KiB). AlphaStar's has been reported as 139 million in total, 55 million of them in the policy — about 600 times this one's actor — and its final version trained each agent for 44 days on 32 TPUs with thousands of games in parallel. The comparison is one of size only: AlphaStar plays the whole game from the network, while this network decides nothing except what each unit does inside a fight.
+
+**What actually produced the strength.** Stage 2 did: against Zerglings, Banelings and Zealots the win rate went from about 49% to 91–99%, and that is the teacher's rule copied into the network (with the radius hand-tuned from 2.5 to 4). Neither PPO stage has a confirmed effect: m3 matches the untrained prior, and n1 is indistinguishable from bc1_r4 on the final seed (543 vs 546 wins over 900 episodes). So the shipped policy is best described as a distilled hand-written rule, trained and evaluated in the real engine — not as behaviour discovered by reinforcement learning. Whether the per-unit reward helps is unanswered; no run without it was made.
+
+**Not part of this model:** the promotion curriculum under *Curriculum* (used by the early runs listed below, which are not evidence of strength), self-play, and any opponent other than the nine scenarios. Commands to reproduce each stage are in `docs/reports/micro-train.md` §4 and §8.8; the datasets and checkpoints live outside the repository under `~/sc2/` in WSL.
+
 ## Status
 
 ### Current state (2026-12-23)
@@ -95,6 +133,7 @@ Three reports in `docs/reports/` hold the details and the raw numbers; `docs/PLA
 - **Macro was rewritten** (target counts with prerequisites instead of a fixed script, reserved budget for expansions, predictive supply, upgrades, attack timing with hysteresis, squads and regrouping): against the built-in AI at Hard / Harder / VeryHard across the three races, same seeds, scripted micro, 0/9 before and 7/9 after. A second round (commit `a00facd`) added rush defence (bunker, rush alert, worker pull against Zerglings and Zealots), detection (scans and missile turrets) and Medivacs: 6/12 before, 10/12 after on the same seeds, intervals overlapping. Twelve games a side cannot separate the two, so this neither shows an improvement nor rules out a regression. Still losing: Terran rushes at VeryHard. Not done: long games after the bases mine out.
 - **RL micro against scripted micro in full games** (code at `5340444`, model m3, Harder and VeryHard, three races, two maps, 67 of 144 planned games): RL 26/33, scripted 16/34. The verdict rule fixed before the run (non-overlapping 95% Wilson intervals; the sample size was not fixed, the run was stopped early) calls it inconclusive by 1.1 points; the difference interval [+8.6, +50.6] and the paired comparison on shared seeds (10 pairs RL-only wins, 0 the other way) both favour RL. Details in `evaluation/reports/final-ab-harder-veryhard/summary.md` and `docs/reports/eval-pack.md` §10.
 - **The shipped combination** (n1 with the `a00facd` macro, same grid and seeds as above, 72 of 72 games, no errors): RL 31/36 (86.1%, [71.3%, 93.9%]), scripted 14/36 (38.9%, [24.8%, 55.1%]). The intervals do not overlap, so by the same rule **RL micro is better than scripted micro**. This run reuses the seeds of the one above, so it is not an independent replication; on shared seeds RL won 17 games that scripted did not, and none the other way. Weakest matchup for RL: Terran, 8/12. See `evaluation/reports/final-combo-n1-a00facd/summary.md`.
+- **Against the cheating levels of the built-in AI** (merge `8637c29`, model n1, RL micro only, two maps, three races, three games a cell, 54 of 54 games, no errors): 29/54 (53.7%, [40.6%, 66.3%]). By level: CheatVision (full map vision) 14/18, CheatMoney (extra resources) 12/18, CheatInsane (both, with more resources) 3/18. By race: Zerg 15/18, Protoss 9/18, Terran 5/18. All three CheatInsane wins were against Zerg on one map. Eighteen games a level only show the trend: the first two levels are mostly won, the last is mostly lost. The bot itself uses no cheats — no debug commands and fog of war on; the training scenarios do spawn units with the debug API, and that code is not in `bot/`. See `evaluation/reports/cheat-levels-n1/summary.md`.
 - **What that does not show:** compared across the two runs on shared seeds, the new combination is not separable from the old one (RL 30 vs 26 of 33, scripted 14 vs 16 of 34), so the overnight macro and model changes have no demonstrated full-game effect of their own. Every number here is against the built-in AI on two 2018 maps; nothing has been played against other bots or on the ladder map pool.
 
 ### First full training run (2026-08-07, WSL, 3.04M steps, ~3 h)
@@ -106,7 +145,7 @@ Three reports in `docs/reports/` hold the details and the raw numbers; `docs/PLA
 | even_fight | 49k – 1.09M | cleared at 70% (window) |
 | outnumbered | 1.09M – 3.04M | **stuck at 0–6%**; entropy collapsed 1.0 → 0.17 within 40k steps of the promotion and ended at 0.20 |
 
-Three things came out of it. The parity-to-40%-deficit jump was too big and got an intermediate stage. The entropy coefficient was too low to survive a stage of pure losses and was raised. And because `train_micro` exports `models/policy.onnx` on every save, the shipped model was the *final*, collapsed policy rather than the best one; `scripts/export_checkpoint.py` now exports a chosen checkpoint after checking PyTorch/ONNX parity, and the model in the repo is the even_fight-clearing checkpoint `ckpt_001085550.pt`.
+Three things came out of it. The parity-to-40%-deficit jump was too big and got an intermediate stage. The entropy coefficient was too low to survive a stage of pure losses and was raised. And because `train_micro` exports `models/policy.onnx` on every save, the shipped model was the *final*, collapsed policy rather than the best one; `scripts/export_checkpoint.py` now exports a chosen checkpoint after checking PyTorch/ONNX parity, and the model in the repo at that time became the even_fight-clearing checkpoint `ckpt_001085550.pt` (since replaced; see *Current state*).
 
 ### Run v7 (2026-10-18, branched off `ckpt_001085550.pt`, entropy 0.03, 1.83M steps, stopped)
 
@@ -126,7 +165,7 @@ Cleared slight_disadvantage at about 1.79M steps and then sat at 0–10% on outn
 |---|---|---|---|
 | m1 | from scratch | 0.58M | stalled at 12% with near-uniform entropy |
 | m2 | attack-move + Stim action prior | 0.15M | win rate fell 66% → 24%; exposed the dead-unit reward bug |
-| m3 | same prior, bug fixed | 1.01M | stable; **checkpoint at 254k is the shipped model** |
+| m3 | same prior, bug fixed | 1.01M | stable; the checkpoint at 254k was the shipped model until n1 replaced it |
 | m4 | sharper prior, entropy 0.001 | 0.62M | converged back onto the prior |
 | m5 | squad-sized practice scenarios | 0.98M | no measurable change |
 
@@ -216,6 +255,8 @@ Training no longer writes `models/policy.onnx`. Pick a checkpoint with `train.ev
 python run.py --local --difficulty Hard --micro scripted
 python run.py --local --difficulty Hard --micro rl --replay replays/game.SC2Replay
 python run.py --human --race Zerg --micro rl    # you play; retail client only
+python run.py --host-game --micro rl            # the bot plays here, a friend joins from another computer
+python run.py --join <host address> --race Zerg # the friend's side; needs only run.py, python-sc2 and the map
 ```
 
 On Windows `run.py` finds the retail install through the registry and maps under `maps/`, so no environment variables are needed. `docs/PLAYING.md` is the step-by-step version, with what has and has not been verified.
@@ -263,6 +304,7 @@ train/                    NOT shipped — needs torch
   episode.py              episode layout from a seed, outcome classification (pure)
   parallel.py             multi-process collection, one SC2 instance per worker
   evaluate.py             fixed micro evaluation protocol
+  imitate.py              imitation learning: record the teacher's labels, fit the actor
   mappo.py                PPO + centralised critic + checkpointing
   networks.py             actor, critic, export wrapper
   buffer.py               rollout storage, per-unit GAE
