@@ -181,7 +181,9 @@ class MacroState:
     proxies: int = 0
     """Enemy buildings standing near one of our bases..."""
     proxy_guns: int = 0
-    """...and how many of them are finished and shoot."""
+    """...how many of them are finished and shoot..."""
+    proxy_guns_on_base: int = 0
+    """...and how many of those reach one of our townhalls or its workers."""
 
     enemy_base_known: bool = False
     scout_sent: bool = False
@@ -376,10 +378,16 @@ class MacroConfig:
     """...and so is an opening the scout recognised as one, until this time."""
 
     proxy_until_seconds: float = 420.0
-    militia_per_proxy: int = 4
-    proxy_militia_max: int = 8
-    """SCVs sent against buildings going up next to us: four are enough to kill
-    a Photon Cannon before it finishes. Once a gun is finished they stay away."""
+    militia_per_proxy: int = 6
+    proxy_militia_max: int = 10
+    """SCVs sent against buildings going up next to us: six kill a Photon
+    Cannon in 13 seconds, less than half of what it takes to build."""
+
+    storm_guns_max: int = 2
+    militia_per_storm_gun: int = 8
+    """A finished gun that reaches our mineral line kills the SCVs that go on
+    mining there. Up to this many are stormed by this many SCVs each; against
+    more, SCVs stay away and the army has to do it."""
 
     army_per_proxy_gun: float = 8.0
     """Infantry needed per finished gun before attacking it."""
@@ -702,11 +710,13 @@ class MacroPlanner:
         cfg = self.cfg
         spare = max(0, s.workers - cfg.militia_keep_mining)
         if (
-            s.proxies and not s.proxy_guns and not s.enemy_in_our_base
-            and s.game_seconds < cfg.proxy_until_seconds
-            and s.army_supply < cfg.army_per_proxy_gun
+            s.proxies and s.game_seconds < cfg.proxy_until_seconds
+            and s.army_supply < cfg.army_per_proxy_gun * max(1, s.proxy_guns)
         ):
-            return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
+            if 0 < s.proxy_guns <= cfg.storm_guns_max and s.proxy_guns_on_base:
+                return min(s.proxy_guns * cfg.militia_per_storm_gun, s.workers)
+            if not s.proxy_guns and not s.enemy_in_our_base:
+                return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:
             return 0
         deficit = s.base_threat_melee_supply - s.army_supply - s.garrison_supply

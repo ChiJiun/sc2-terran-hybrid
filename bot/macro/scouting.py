@@ -256,6 +256,30 @@ def _place(x: float, y: float) -> tuple[int, int]:
     return round(2 * x), round(2 * y)
 
 
+def first_target(
+    proxies: Sequence[Sighting], home: tuple[float, float]
+) -> Sighting | None:
+    """The enemy building next to us to tear down first.
+
+    A single Pylon powers every Cannon and Gateway around it, so it goes first
+    however many there are. Failing that the gun nearest to being finished,
+    while it cannot shoot yet, then the finished ones, then whatever is left.
+    """
+    if not proxies:
+        return None
+    pylons = [p for p in proxies if p.name == "PYLON"]
+    if len(pylons) == 1 and len(proxies) > 1:
+        return pylons[0]
+
+    def order(p: Sighting):
+        gun = p.name in GUNS
+        done = p.progress >= 1.0
+        near = math.hypot(p.x - home[0], p.y - home[1])
+        return (not (gun and not done), not gun, done, -p.progress if not done else 0.0, near)
+
+    return min(proxies, key=order)
+
+
 class EnemyMemory:
     """Remembers the enemy buildings seen, and what that says about the opening."""
 

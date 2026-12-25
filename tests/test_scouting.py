@@ -22,6 +22,7 @@ from bot.macro.scouting import (
     Route,
     Sighting,
     composition,
+    first_target,
     marauder_share,
     read_opening,
     ring,
@@ -194,12 +195,32 @@ def test_an_old_read_does_not_hold_the_build_back_for_ever():
 
 def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
     p = MacroPlanner()
-    assert p.militia_wanted(early(proxies=1)) == 4
-    assert p.militia_wanted(early(proxies=5)) == 8
+    assert p.militia_wanted(early(proxies=1)) == 6
+    assert p.militia_wanted(early(proxies=5)) == 10
     assert p.militia_wanted(early(proxies=5, workers=9)) == 3
     assert p.militia_wanted(early(proxies=2, proxy_guns=1)) == 0
     assert p.militia_wanted(early(proxies=1, army_supply=10.0)) == 0
     assert p.militia_wanted(early(proxies=1, game_seconds=500.0)) == 0
+
+
+def test_one_or_two_guns_on_our_mineral_line_are_stormed_but_not_more():
+    p = MacroPlanner()
+    assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
+    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=1, workers=14)) == 14
+    assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
+
+
+def test_the_only_pylon_goes_first_then_the_gun_nearest_to_done():
+    def at(name, progress, x=10.0):
+        return Sighting(name, x, 0.0, progress)
+
+    pylon, new, old = at("PYLON", 1.0), at("PHOTONCANNON", 0.2), at("PHOTONCANNON", 0.8)
+    ready = at("PHOTONCANNON", 1.0)
+    assert first_target([new, pylon, ready], (0.0, 0.0)) is pylon
+    assert first_target([new, old, pylon, at("PYLON", 0.5), ready], (0.0, 0.0)) is old
+    assert first_target([ready, pylon, at("PYLON", 0.5)], (0.0, 0.0)) is ready
+    assert first_target([pylon], (0.0, 0.0)) is pylon
+    assert first_target([], (0.0, 0.0)) is None
 
 
 def test_marines_do_not_walk_into_finished_guns_one_by_one():

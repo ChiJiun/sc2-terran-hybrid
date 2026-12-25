@@ -30,6 +30,7 @@ from bot.macro.scouting import (
     Route,
     Sighting,
     composition,
+    first_target,
     read_opening,
     ring,
 )
@@ -108,6 +109,7 @@ _TYPE_MEMORY_SECONDS = 240.0
 _SCOUT_LEAVE_HEALTH = 18.0
 _SCOUT_HOME_BY = 150.0
 _PATROL_FROM_SECONDS = 60.0
+_GUN_REACHES_BASE = 14.0  # range 7 and the mineral line 7 from the townhall
 _PROXY_WALK_SECONDS = 18.0
 """When the builders of a proxy set out: they arrive as the money does."""
 
@@ -305,7 +307,7 @@ class MacroExecutor:
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
         threat = self.base_threat()
         known = float(self.enemy_army_supply_known())
-        proxies, guns = self._read_enemy_buildings()
+        proxies, guns, guns_on_base = self._read_enemy_buildings()
         hidden = self._hidden_threat(hurt, army)
 
         return MacroState(
@@ -378,18 +380,20 @@ class MacroExecutor:
             enemy_army_unseen_seconds=float(b.time) - self._army_seen_at,
             proxies=proxies,
             proxy_guns=guns,
+            proxy_guns_on_base=guns_on_base,
             enemy_base_known=bool(b.enemy_structures),
             scout_sent=self._scout_sent,
             game_seconds=float(b.time),
         )
 
-    def _read_enemy_buildings(self) -> tuple[int, int]:
+    def _read_enemy_buildings(self) -> tuple[int, int, int]:
         """Update the memory of enemy buildings and the read of the opening.
-        Returns how many stand next to us, and how many of those shoot."""
+        Returns how many stand next to us, how many of those shoot, and how
+        many of those reach one of our mineral lines."""
         b = self.bot
         self.proxy_target = None
         if self.memory is None:
-            return 0, 0
+            return 0, 0, 0
         now = float(b.time)
         visible = [s for s in b.enemy_structures if not s.is_snapshot]
         here = {(round(s.position.x), round(s.position.y)) for s in visible}
@@ -410,20 +414,17 @@ class MacroExecutor:
         self.opening = read_opening(self.memory.view(race, now))
         proxies = self.memory.proxies()
         if not proxies:
-            return 0, 0
-        first = min(
-            proxies,
-            key=lambda p: (
-                p.progress >= 1.0,
-                p.name not in GUNS,
-                (p.x - self.memory.home[0]) ** 2 + (p.y - self.memory.home[1]) ** 2,
-            ),
-        )
+            return 0, 0, 0
+        first = first_target(proxies, self.memory.home)
         spot = Point2((first.x, first.y))
         self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
         if self.threat_position is None:
             self.threat_position = spot
-        return len(proxies), sum(p.name in GUNS and p.progress >= 1.0 for p in proxies)
+        guns = [Point2((p.x, p.y)) for p in proxies if p.name in GUNS and p.progress >= 1.0]
+        on_base = sum(
+            any(g.distance_to(t) < _GUN_REACHES_BASE for t in b.townhalls) for g in guns
+        )
+        return len(proxies), len(guns), on_base
 
     def look_summary(self) -> str:
         """What the scout has seen so far, for the log: townhalls, production
