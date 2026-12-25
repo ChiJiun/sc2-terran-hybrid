@@ -1,0 +1,120 @@
+"""Factory units: what to build, and when a Siege Tank digs in."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+
+from bot.macro.build_order import OPENINGS, Intent, MacroPlanner, MacroState
+from bot.macro.scouting import Composition
+from bot.tactics.siege import Dig, SiegeControl
+
+
+def planner(name: str) -> MacroPlanner:
+    return MacroPlanner(replace(OPENINGS[name]))
+
+
+def state(**kw) -> MacroState:
+    base = dict(
+        minerals=2000, vespene=2000, supply_used=80, supply_cap=140, supply_left=60,
+        workers=40, ideal_workers=44, bases=2, supply_depots=10, refineries=4, bunkers=1,
+        barracks=3, barracks_reactors=2, barracks_techlabs=1, marines=16, army_supply=16.0,
+        stimpack_done=True, combat_shield_done=True, game_seconds=360.0, enemy_base_known=True,
+    )
+    base.update(kw)
+    return MacroState(**base)
+
+
+def test_the_standard_game_makes_no_vehicles():
+    s = state(factories=1, factories_bare_idle=1, factory_techlab_slots_free=1,
+              factory_reactor_slots_free=1, armories_idle=1)
+    vehicle = {Intent.TRAIN_TANK, Intent.TRAIN_HELLION, Intent.TRAIN_THOR,
+               Intent.BUILD_FACTORY_TECHLAB, Intent.BUILD_FACTORY_REACTOR,
+               Intent.RESEARCH_VEHICLE_WEAPONS}
+    assert not vehicle & set(planner("standard").plan(s))
+
+
+def test_tanks_join_the_infantry():
+    p = planner("tanks")
+    assert Intent.BUILD_FACTORY in p.plan(state())
+    assert Intent.BUILD_FACTORY_TECHLAB in p.plan(state(factories=1, factories_bare_idle=1))
+    plan = p.plan(state(factories=1, factory_techlabs=1, factory_techlab_slots_free=1,
+                        barracks_slots_free=2))
+    assert Intent.TRAIN_TANK in plan and Intent.TRAIN_MARINE in plan
+    assert Intent.TRAIN_THOR not in plan
+
+
+def test_no_more_tanks_than_wanted_or_against_an_air_force():
+    ready = dict(factories=1, factory_techlabs=1, factory_techlab_slots_free=1)
+    assert Intent.TRAIN_TANK not in planner("tanks").plan(state(**ready, tanks=8))
+    air = Composition(air=20.0, other=4.0)
+    assert Intent.TRAIN_TANK not in planner("tanks").plan(state(**ready, enemy_composition=air))
+    mech = planner("mech").plan(state(**ready, armories=1, enemy_composition=air))
+    assert Intent.TRAIN_THOR in mech
+
+
+def test_mech_builds_factories_instead_of_barracks():
+    p = planner("mech")
+    s = state(barracks=2, barracks_reactors=2, barracks_techlabs=0, minerals=5000)
+    plan = p.plan(s)
+    assert Intent.BUILD_BARRACKS not in plan and Intent.BUILD_FACTORY in plan
+    assert p.factory_target(state(workers=20)) == 1
+    assert p.factory_target(state(bases=3, workers=60)) == 6
+    assert p.factory_target(state(bases=1)) == 0
+
+
+def test_every_third_factory_of_a_mech_army_makes_hellions():
+    p = planner("mech")
+    first = p.plan(state(factories=1, factories_bare_idle=1))
+    third = p.plan(state(factories=3, factory_techlabs=2, factories_bare_idle=1))
+    assert Intent.BUILD_FACTORY_TECHLAB in first and Intent.BUILD_FACTORY_REACTOR in third
+    made = p.plan(state(factories=3, factory_reactors=1, factory_reactor_slots_free=2, hellions=13))
+    assert made.count(Intent.TRAIN_HELLION) == 1  # up to the limit of 14
+
+
+def test_mech_upgrades_vehicles():
+    plan = planner("mech").plan(state(factories=2, armories=1, armories_idle=1))
+    assert Intent.RESEARCH_VEHICLE_WEAPONS in plan
+    assert Intent.RESEARCH_VEHICLE_ARMOR not in plan  # one Armory, one at a time
+
+
+def test_vehicles_do_not_ask_for_medivacs():
+    p = planner("tanks")
+    s = state(starports=1, army_supply=16.0 + 24.0, tanks=8)
+    assert p.medivac_target(s) == p.medivac_target(state(starports=1))
+
+
+# --------------------------------------------------------------------------
+
+
+def dig(control, x, *, sieged=False, enemies=(), supply=2.0, holding=False, now=0.0):
+    enemy_xy = np.array([(e, 0.0) for e in enemies], dtype=float).reshape(-1, 2)
+    return control.update([1], np.array([(x, 0.0)]), [sieged], enemy_xy,
+                          np.full(len(enemy_xy), supply), [holding], now)[0]
+
+
+def test_a_tank_digs_in_for_a_real_target_only():
+    c = SiegeControl()
+    assert dig(c, 0.0) is Dig.KEEP
+    assert dig(c, 0.0, enemies=(12.0,)) is Dig.KEEP  # one unit of two supply
+    assert dig(c, 0.0, enemies=(12.0, 12.5)) is Dig.IN
+    assert dig(c, 0.0, enemies=(14.0, 14.5)) is Dig.KEEP
+    assert dig(c, 0.0, enemies=(1.0, 12.0)) is Dig.KEEP  # already on top of it
+
+
+def test_a_tank_at_its_post_digs_in_without_an_enemy():
+    c = SiegeControl()
+    assert dig(c, 0.0, holding=True) is Dig.IN
+    assert dig(c, 0.0, sieged=True, holding=True, now=100.0) is Dig.KEEP
+    assert dig(c, 0.0, sieged=True, now=101.0) is Dig.KEEP
+    assert dig(c, 0.0, sieged=True, now=104.0) is Dig.OUT
+
+
+def test_a_dug_in_tank_waits_for_the_enemy_to_be_gone():
+    c = SiegeControl(linger=3.0)
+    assert dig(c, 0.0, sieged=True, enemies=(15.0,), now=0.0) is Dig.KEEP
+    assert dig(c, 0.0, sieged=True, now=2.0) is Dig.KEEP
+    assert dig(c, 0.0, sieged=True, enemies=(10.0,), now=2.5) is Dig.KEEP
+    assert dig(c, 0.0, sieged=True, now=5.0) is Dig.KEEP
+    assert dig(c, 0.0, sieged=True, enemies=(1.0,), now=6.0) is Dig.OUT  # cannot hit it

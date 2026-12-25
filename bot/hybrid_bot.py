@@ -19,11 +19,12 @@ from typing import Optional
 
 import numpy as np
 from sc2.bot_ai import BotAI
+from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
 
 from bot.macro.build_order import OPENINGS, Intent, MacroConfig, MacroPlanner
-from bot.macro.executor import MacroExecutor
+from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import Opening
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import MicroDispatcher
@@ -39,8 +40,15 @@ from bot.tactics.army import (
     engaged_masks,
     support_point,
 )
+from bot.tactics.siege import Dig, SiegeControl
 
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
+"""What the micro policy controls: the only units it was trained on."""
+
+TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
+ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
+TANK_POST_RADIUS = 9.0
+"""A Tank this close to the rally point digs in there while the army waits."""
 
 NOT_A_TARGET = frozenset(
     {UnitTypeId.LARVA, UnitTypeId.EGG, UnitTypeId.ADEPTPHASESHIFT}
@@ -129,6 +137,7 @@ class TerranHybridBot(BotAI):
         self.squads = Squads()
         self.regroup = Regroup()
         self.hunt = Hunt()
+        self.siege = SiegeControl()
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
@@ -210,11 +219,12 @@ class TerranHybridBot(BotAI):
         micro controller (scripted or RL -- the policy was trained on exactly
         that situation). The rest are moved by the rules in ``bot/tactics``.
         """
-        army = self.units.of_type(COMBAT_UNITS).ready
+        army = self.units.of_type(ARMY_UNITS).ready
         if not army:
             self._engagement_start = None
             self.squads.reset()
             self.regroup.reset()
+            self.siege.reset()
             if state.medivacs:
                 self._lead_medivacs(as_xy([]), np.zeros(0, dtype=bool))
             return
@@ -240,22 +250,76 @@ class TerranHybridBot(BotAI):
         in_fight, seen = engaged_masks(xy[eligible], enemy_xy)
         fighting[eligible] = in_fight
 
-        fighters = [u for u, f in zip(units, fighting) if f]
-        if fighters:
+        in_battle = [u for u, f in zip(units, fighting) if f]
+        fighters = [u for u in in_battle if u.type_id not in VEHICLES]
+        vehicles = [u for u in in_battle if u.type_id in VEHICLES]
+        if in_battle:
             enemies = [e for e, m in zip(threats, seen) if m]
             if self._engagement_start is None:
                 self._engagement_start = float(self.time)
-            actions = self._decide(fighters, enemies, state)
-            self.dispatcher.dispatch(fighters, actions, enemies, rally_point=rally)
-            for unit in fighters:
+            if fighters:
+                actions = self._decide(
+                    fighters, enemies, state, support=army_supply(vehicles) if vehicles else 0.0
+                )
+                self.dispatcher.dispatch(fighters, actions, enemies, rally_point=rally)
+            for unit in in_battle:
                 # Micro has replaced whatever marching order the unit had.
                 self._marching.pop(unit.tag, None)
         else:
             self._engagement_start = None
 
-        self._march_army(units, xy, fighting, at_home, rally)
+        dug_in = self._dig_tanks(units, xy, threats, enemy_xy, at_home, rally)
+        if vehicles:
+            self._fight_with_vehicles(vehicles, dug_in, enemies)
+        if dug_in:
+            keep = np.fromiter((u.tag not in dug_in for u in units), dtype=bool, count=len(units))
+            fighting = fighting | ~keep  # a dug-in Tank takes no marching orders
+        self._march_army(units, xy, fighting, at_home, rally, dug_in)
         if state.medivacs:
             self._lead_medivacs(xy, fighting)
+
+    def _dig_tanks(self, units, xy, threats, enemy_xy, at_home, rally: Point2) -> set[int]:
+        """Siege and unsiege. Returns the Tanks that take no other order now:
+        those dug in and those changing over."""
+        index = [i for i, u in enumerate(units) if u.type_id in TANKS]
+        if not index:
+            return set()
+        tanks = [units[i] for i in index]
+        ground = [i for i, e in enumerate(threats) if not e.is_flying]
+        supply = np.array(
+            [3.0 if threats[i].is_structure else army_supply([threats[i]]) for i in ground]
+        )
+        waiting = self._stance is not Intent.ATTACK
+        holding = [
+            waiting and bool(at_home[i]) and u.distance_to(rally) < TANK_POST_RADIUS
+            for i, u in zip(index, tanks)
+        ]
+        sieged = [u.type_id == UnitTypeId.SIEGETANKSIEGED for u in tanks]
+        orders = self.siege.update(
+            [u.tag for u in tanks], xy[index], sieged, enemy_xy[ground], supply,
+            holding, float(self.time),
+        )
+        busy = set()
+        for unit, is_sieged, order in zip(tanks, sieged, orders):
+            if order is Dig.IN:
+                unit(AbilityId.SIEGEMODE_SIEGEMODE)
+            elif order is Dig.OUT:
+                unit(AbilityId.UNSIEGE_UNSIEGE)
+            elif not is_sieged:
+                continue
+            busy.add(unit.tag)
+            self._marching.pop(unit.tag, None)
+        return busy
+
+    def _fight_with_vehicles(self, vehicles, dug_in: set[int], enemies) -> None:
+        """Factory units in a fight attack-move at the nearest enemy; the game
+        picks their targets. The policy never sees them: it was not trained on
+        any. Dug-in Tanks are left alone, they fire by themselves."""
+        for unit in vehicles:
+            if unit.tag in dug_in:
+                continue
+            target = min(enemies, key=lambda e: unit.distance_to(e))
+            self._march(unit, target.position, attack=True, arrived=0.0)
 
     def _lead_medivacs(self, xy: np.ndarray, fighting: np.ndarray) -> None:
         """Keep the Medivacs with the infantry. They are moved by this rule and
@@ -304,7 +368,7 @@ class TerranHybridBot(BotAI):
                 sent += 1
             marines = marines[sent:]
 
-    def _march_army(self, units, xy, fighting, at_home, rally: Point2) -> None:
+    def _march_army(self, units, xy, fighting, at_home, rally: Point2, dug_in=frozenset()) -> None:
         stance = self._stance
         roles, _ = self.squads.update(
             [u.tag for u in units], xy, attacking=stance is Intent.ATTACK
@@ -329,6 +393,11 @@ class TerranHybridBot(BotAI):
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
         main_fighting = fighting & main
+        if dug_in:
+            # A Tank that is only packing up is not a battle to close on.
+            main_fighting &= np.fromiter(
+                (u.tag not in dug_in for u in units), dtype=bool, count=len(units)
+            )
         if main_fighting.any():
             # Part of the main body is in a fight: the rest closes on it
             # rather than walking past towards the objective.
@@ -378,7 +447,7 @@ class TerranHybridBot(BotAI):
             unit.move(dest)
         self._marching[unit.tag] = (attack, dest.x, dest.y, now)
 
-    def _decide(self, army, enemies, state) -> list[int]:
+    def _decide(self, army, enemies, state, support: float = 0.0) -> list[int]:
         can_stim = state.stimpack_done
         if self.micro_mode != "rl" or self.policy is None:
             return self.scripted_micro.act_group(
@@ -395,7 +464,7 @@ class TerranHybridBot(BotAI):
             units,
             units,
             foes,
-            own_supply=army_supply(units),
+            own_supply=army_supply(units) + support,
             enemy_supply=army_supply(foes),
             engagement_seconds=float(self.time) - (self._engagement_start or float(self.time)),
         )
@@ -479,6 +548,7 @@ class TerranHybridBot(BotAI):
     async def on_unit_destroyed(self, unit_tag: int) -> None:
         self._marching.pop(unit_tag, None)
         self._boarding.pop(unit_tag, None)
+        self.siege.forget(unit_tag)
         if self.executor is not None:
             self.executor.forget_enemy(unit_tag)
 

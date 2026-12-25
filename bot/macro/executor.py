@@ -48,6 +48,25 @@ _ARMOR = (
     UpgradeId.TERRANINFANTRYARMORSLEVEL2,
     UpgradeId.TERRANINFANTRYARMORSLEVEL3,
 )
+_VEHICLE_WEAPONS = (
+    UpgradeId.TERRANVEHICLEWEAPONSLEVEL1,
+    UpgradeId.TERRANVEHICLEWEAPONSLEVEL2,
+    UpgradeId.TERRANVEHICLEWEAPONSLEVEL3,
+)
+_VEHICLE_ARMOR = (
+    UpgradeId.TERRANVEHICLEANDSHIPARMORSLEVEL1,
+    UpgradeId.TERRANVEHICLEANDSHIPARMORSLEVEL2,
+    UpgradeId.TERRANVEHICLEANDSHIPARMORSLEVEL3,
+)
+VEHICLES = {
+    U.SIEGETANK: 3.0, U.SIEGETANKSIEGED: 3.0, U.HELLION: 2.0, U.HELLIONTANK: 2.0,
+    U.THOR: 6.0, U.THORAP: 6.0,
+}
+"""Our Factory units and their supply."""
+_VEHICLE_KIND = {
+    U.SIEGETANK: "tanks", U.SIEGETANKSIEGED: "tanks", U.HELLION: "hellions",
+    U.HELLIONTANK: "hellions", U.THOR: "thors", U.THORAP: "thors",
+}
 _DEPOTS = {U.SUPPLYDEPOT, U.SUPPLYDEPOTLOWERED, U.SUPPLYDEPOTDROP}
 _ADDONS = {
     U.BARRACKSTECHLAB, U.BARRACKSREACTOR, U.FACTORYTECHLAB, U.FACTORYREACTOR,
@@ -172,6 +191,8 @@ class MacroExecutor:
         self._claimed: set[int] = set()
         self._rax_free: dict[int, int] = {}
         self._rax_kind: dict[int, str] = {}
+        self._factory_free: dict[int, int] = {}
+        self._factory_kind: dict[int, str] = {}
         self._build_orders: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
@@ -232,7 +253,8 @@ class MacroExecutor:
         ready: Counter = Counter()
         addon_ready: set[int] = set()
         barracks_ready = []
-        techlabs_idle = engineering_bays_idle = starports_idle = 0
+        factories_ready = []
+        techlabs_idle = engineering_bays_idle = starports_idle = armories_idle = 0
         medivacs = 0
         research_orders: set = set()
         for s in b.structures:
@@ -244,6 +266,8 @@ class MacroExecutor:
                 addon_ready.add(s.tag)
             if kind_id == U.BARRACKS:
                 barracks_ready.append(s)
+            elif kind_id == U.FACTORY:
+                factories_ready.append(s)
             elif kind_id == U.STARPORT:
                 if s.is_idle:
                     starports_idle += 1
@@ -253,11 +277,14 @@ class MacroExecutor:
                 if s.is_idle:
                     techlabs_idle += kind_id == U.BARRACKSTECHLAB
                     engineering_bays_idle += kind_id == U.ENGINEERINGBAY
+                    armories_idle += kind_id == U.ARMORY
                 else:
                     research_orders.update(o.ability.exact_id for o in s.orders)
         self._research_orders = research_orders
 
         marines = marauders = 0
+        vehicles: Counter = Counter()
+        vehicle_supply = 0.0
         build_orders: Counter = Counter()
         army: list = []
         hurt: list = []
@@ -277,6 +304,10 @@ class MacroExecutor:
                 army.append(u)
             elif kind_id == U.MEDIVAC:
                 medivacs += 1
+            elif kind_id in VEHICLES:
+                vehicles[_VEHICLE_KIND[kind_id]] += 1
+                vehicle_supply += VEHICLES[kind_id]
+                army.append(u)
             elif kind_id == U.SCV and not u.is_idle:
                 for o in u.orders:
                     build_orders[o.ability.exact_id] += 1
@@ -308,9 +339,12 @@ class MacroExecutor:
             self._rax_kind[rax.tag] = kind
             slots += free
 
+        factory_mix = self._read_factories(factories_ready, addon_ready, vehicles)
         townhalls_ready = b.townhalls.ready
         weapons_level = sum(1 for u in _WEAPONS if u in b.state.upgrades)
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
+        vehicle_weapons = sum(1 for u in _VEHICLE_WEAPONS if u in b.state.upgrades)
+        vehicle_armor = sum(1 for u in _VEHICLE_ARMOR if u in b.state.upgrades)
         threat = self.base_threat()
         known = float(self.enemy_army_supply_known())
         proxies, guns, guns_on_base = self._read_enemy_buildings()
@@ -347,6 +381,14 @@ class MacroExecutor:
             techlabs_idle=techlabs_idle,
             factories=ready[U.FACTORY],
             factories_pending=self._pending(U.FACTORY),
+            factory_techlabs=factory_mix["techlab"],
+            factory_reactors=factory_mix["reactor"],
+            factories_bare_idle=factory_mix["bare_idle"],
+            factory_techlab_slots_free=factory_mix["techlab_slots"],
+            factory_reactor_slots_free=factory_mix["other_slots"],
+            tanks=vehicles["tanks"],
+            hellions=vehicles["hellions"],
+            thors=vehicles["thors"],
             starports=ready[U.STARPORT],
             starports_pending=self._pending(U.STARPORT),
             starports_idle=starports_idle,
@@ -356,11 +398,20 @@ class MacroExecutor:
             engineering_bays_idle=engineering_bays_idle,
             armories=ready[U.ARMORY],
             armories_pending=self._pending(U.ARMORY),
+            armories_idle=armories_idle,
+            vehicle_weapons_level=vehicle_weapons,
+            vehicle_weapons_pending=(
+                vehicle_weapons < 3 and self._researching(_VEHICLE_WEAPONS[vehicle_weapons])
+            ),
+            vehicle_armor_level=vehicle_armor,
+            vehicle_armor_pending=(
+                vehicle_armor < 3 and self._researching(_VEHICLE_ARMOR[vehicle_armor])
+            ),
             bunkers=ready[U.BUNKER],
             bunkers_pending=self._pending(U.BUNKER),
             missile_turrets=ready[U.MISSILETURRET],
             missile_turrets_pending=self._pending(U.MISSILETURRET),
-            army_supply=marines * 1.0 + marauders * 2.0,
+            army_supply=marines * 1.0 + marauders * 2.0 + vehicle_supply,
             garrison_supply=float(sum(s.cargo_used for s in b.structures(U.BUNKER).ready)),
             enemy_army_supply_seen=float(self.enemy_army_supply()),
             enemy_army_supply_known=known,
@@ -391,6 +442,35 @@ class MacroExecutor:
             scout_sent=self._scout_sent,
             game_seconds=float(b.time),
         )
+
+    def _read_factories(self, factories: list, addon_ready: set[int], vehicles: Counter) -> Counter:
+        """Add-ons and free slots of the finished Factories. Adds what they are
+        making to ``vehicles``, so the planner does not order it twice."""
+        mix: Counter = Counter()
+        self._factory_free, self._factory_kind = {}, {}
+        for factory in factories:
+            orders = len(factory.orders)
+            for order in factory.orders:
+                name = order.ability.exact_id.name
+                for word, kind in (("SIEGETANK", "tanks"), ("HELL", "hellions"), ("THOR", "thors")):
+                    vehicles[kind] += word in name
+            mix["reactor"] += factory.has_reactor
+            mix["techlab"] += factory.has_techlab
+            if factory.add_on_tag and factory.add_on_tag not in addon_ready:
+                kind, free = "building_addon", 0
+            elif factory.has_reactor:
+                kind, free = "reactor", max(0, 2 - orders)
+                mix["other_slots"] += free
+            elif factory.has_techlab:
+                kind, free = "techlab", int(orders == 0)
+                mix["techlab_slots"] += free
+            else:
+                kind, free = "bare", int(orders == 0)
+                blocked = factory.tag in self._addon_blocked
+                mix["other_slots" if blocked else "bare_idle"] += free
+            self._factory_free[factory.tag] = free
+            self._factory_kind[factory.tag] = kind
+        return mix
 
     def _read_enemy_buildings(self) -> tuple[int, int, int]:
         """Update the memory of enemy buildings and the read of the opening.
@@ -764,21 +844,14 @@ class MacroExecutor:
             if b.can_afford(U.COMMANDCENTER):
                 await b.expand_now()
 
-        elif intent in (Intent.BUILD_TECHLAB, Intent.BUILD_REACTOR):
-            addon = U.BARRACKSTECHLAB if intent is Intent.BUILD_TECHLAB else U.BARRACKSREACTOR
-            for rax in b.structures(U.BARRACKS).ready:
-                if (
-                    self._rax_kind.get(rax.tag) == "bare"
-                    and self._rax_free.get(rax.tag, 0) > 0
-                    and rax.tag not in self._addon_blocked
-                    and b.can_afford(addon)
-                ):
-                    rax.build(addon)
-                    self._rax_free[rax.tag] = 0
-                    self._addon_attempts[rax.tag] += 1
-                    if self._addon_attempts[rax.tag] >= _ADDON_ATTEMPTS:
-                        self._addon_blocked.add(rax.tag)
-                    return
+        elif intent is Intent.BUILD_TECHLAB:
+            self._build_addon(U.BARRACKS, U.BARRACKSTECHLAB, self._rax_kind, self._rax_free)
+        elif intent is Intent.BUILD_REACTOR:
+            self._build_addon(U.BARRACKS, U.BARRACKSREACTOR, self._rax_kind, self._rax_free)
+        elif intent is Intent.BUILD_FACTORY_TECHLAB:
+            self._build_addon(U.FACTORY, U.FACTORYTECHLAB, self._factory_kind, self._factory_free)
+        elif intent is Intent.BUILD_FACTORY_REACTOR:
+            self._build_addon(U.FACTORY, U.FACTORYREACTOR, self._factory_kind, self._factory_free)
 
         elif intent is Intent.RESEARCH_STIMPACK:
             self._research(U.BARRACKSTECHLAB, UpgradeId.STIMPACK)
@@ -792,6 +865,21 @@ class MacroExecutor:
         elif intent is Intent.RESEARCH_INFANTRY_ARMOR:
             if state.infantry_armor_level < 3:
                 self._research(U.ENGINEERINGBAY, _ARMOR[state.infantry_armor_level])
+
+        elif intent is Intent.RESEARCH_VEHICLE_WEAPONS:
+            if state.vehicle_weapons_level < 3:
+                self._research(U.ARMORY, _VEHICLE_WEAPONS[state.vehicle_weapons_level])
+        elif intent is Intent.RESEARCH_VEHICLE_ARMOR:
+            if state.vehicle_armor_level < 3:
+                self._research(U.ARMORY, _VEHICLE_ARMOR[state.vehicle_armor_level])
+
+        elif intent is Intent.TRAIN_TANK:
+            self._train_from_factory(U.SIEGETANK, ("techlab",))
+        elif intent is Intent.TRAIN_THOR:
+            self._train_from_factory(U.THOR, ("techlab",))
+        elif intent is Intent.TRAIN_HELLION:
+            unit = U.HELLIONTANK if state.armories else U.HELLION
+            self._train_from_factory(unit, ("reactor", "bare"))
 
         elif intent is Intent.TRAIN_MEDIVAC:
             for port in b.structures(U.STARPORT).ready.idle:
@@ -809,16 +897,39 @@ class MacroExecutor:
         elif intent is Intent.SCOUT:
             self._scout()
 
+    def _build_addon(self, building: UnitTypeId, addon: UnitTypeId, kinds: dict, free: dict) -> None:
+        b = self.bot
+        for host in b.structures(building).ready:
+            if (
+                kinds.get(host.tag) == "bare"
+                and free.get(host.tag, 0) > 0
+                and host.tag not in self._addon_blocked
+                and b.can_afford(addon)
+            ):
+                host.build(addon)
+                free[host.tag] = 0
+                self._addon_attempts[host.tag] += 1
+                if self._addon_attempts[host.tag] >= _ADDON_ATTEMPTS:
+                    self._addon_blocked.add(host.tag)
+                return
+
     def _train_from_barracks(self, unit: UnitTypeId, kinds: tuple[str, ...]) -> None:
+        self._train_from(U.BARRACKS, unit, kinds, self._rax_kind, self._rax_free)
+
+    def _train_from_factory(self, unit: UnitTypeId, kinds: tuple[str, ...]) -> None:
+        self._train_from(U.FACTORY, unit, kinds, self._factory_kind, self._factory_free)
+
+    def _train_from(self, building: UnitTypeId, unit: UnitTypeId, kinds: tuple[str, ...],
+                    kind_of: dict, free: dict) -> None:
         b = self.bot
         if not b.can_afford(unit):
             return
-        barracks = b.structures(U.BARRACKS).ready
+        hosts = b.structures(building).ready
         for kind in kinds:
-            for rax in barracks:
-                if self._rax_kind.get(rax.tag) == kind and self._rax_free.get(rax.tag, 0) > 0:
-                    rax.train(unit)
-                    self._rax_free[rax.tag] -= 1
+            for host in hosts:
+                if kind_of.get(host.tag) == kind and free.get(host.tag, 0) > 0:
+                    host.train(unit)
+                    free[host.tag] -= 1
                     return
 
     def _research(self, building: UnitTypeId, upgrade: UpgradeId) -> None:

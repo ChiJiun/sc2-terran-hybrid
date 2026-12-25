@@ -73,6 +73,14 @@ class Intent(Enum):
     TRAIN_MARINE = auto()
     TRAIN_MARAUDER = auto()
     TRAIN_MEDIVAC = auto()
+    BUILD_FACTORY_TECHLAB = auto()
+    BUILD_FACTORY_REACTOR = auto()
+    TRAIN_TANK = auto()
+    TRAIN_HELLION = auto()
+    """A Hellion, or a Hellbat once there is an Armory."""
+    TRAIN_THOR = auto()
+    RESEARCH_VEHICLE_WEAPONS = auto()
+    RESEARCH_VEHICLE_ARMOR = auto()
     ATTACK = auto()
     DEFEND = auto()
     RALLY = auto()
@@ -122,6 +130,16 @@ class MacroState:
 
     factories: int = 0
     factories_pending: int = 0
+    factory_techlabs: int = 0
+    factory_reactors: int = 0
+    factories_bare_idle: int = 0
+    factory_techlab_slots_free: int = 0
+    factory_reactor_slots_free: int = 0
+    """...and slots of a Factory with no add-on, which also builds Hellions."""
+    tanks: int = 0
+    """Tanks, Hellions and Thors alive plus those in production."""
+    hellions: int = 0
+    thors: int = 0
     starports: int = 0
     starports_pending: int = 0
     starports_idle: int = 0
@@ -133,6 +151,11 @@ class MacroState:
     engineering_bays_idle: int = 0
     armories: int = 0
     armories_pending: int = 0
+    armories_idle: int = 0
+    vehicle_weapons_level: int = 0
+    vehicle_weapons_pending: bool = False
+    vehicle_armor_level: int = 0
+    vehicle_armor_pending: bool = False
     bunkers: int = 0
     bunkers_pending: int = 0
     missile_turrets: int = 0
@@ -222,6 +245,15 @@ DEFAULT_PRICES: dict[str, tuple[int, int]] = {
     "INFANTRYARMOR3": (250, 250),
     "MARINE": (50, 0),
     "MARAUDER": (100, 25),
+    "SIEGETANK": (150, 125),
+    "HELLION": (100, 0),
+    "THOR": (300, 200),
+    "VEHICLEWEAPONS1": (100, 100),
+    "VEHICLEWEAPONS2": (175, 175),
+    "VEHICLEWEAPONS3": (250, 250),
+    "VEHICLEARMOR1": (100, 100),
+    "VEHICLEARMOR2": (175, 175),
+    "VEHICLEARMOR3": (250, 250),
     "MULE": (0, 0),
 }
 
@@ -249,6 +281,11 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.RESEARCH_CONCUSSIVE: "CONCUSSIVE",
     Intent.TRAIN_MARINE: "MARINE",
     Intent.TRAIN_MARAUDER: "MARAUDER",
+    Intent.BUILD_FACTORY_TECHLAB: "TECHLAB",
+    Intent.BUILD_FACTORY_REACTOR: "REACTOR",
+    Intent.TRAIN_TANK: "SIEGETANK",
+    Intent.TRAIN_HELLION: "HELLION",
+    Intent.TRAIN_THOR: "THOR",
 }
 
 # Supply produced per second by one building working flat out. Used only to
@@ -258,6 +295,7 @@ _SUPPLY_RATE_BARRACKS = 1 / 18  # one Marine every 18 s
 _SUPPLY_RATE_REACTOR = 2 / 18  # two Marines every 18 s
 _SUPPLY_RATE_TECHLAB = 2 / 21  # one Marauder (2 supply) every 21 s
 _SUPPLY_RATE_STARPORT = 2 / 30  # one Medivac (2 supply) every 30 s
+_SUPPLY_RATE_FACTORY = 3 / 32  # one Tank (3 supply) every 32 s
 _DEPOT_SUPPLY = 8
 
 
@@ -439,6 +477,19 @@ class MacroConfig:
     proxy_barracks: int = 0
     """The first Barracks go up near the enemy, this many of them."""
 
+    max_tanks: int = 0
+    """Siege Tanks to build up to. 0 keeps the Factory as a tech building."""
+
+    max_barracks_with_mech: int = 0
+    """Above 0 the army is made in Factories, and Barracks stop at this many."""
+
+    max_factories: int = 1
+    tanks_per_thor: int = 3
+    thors_max: int = 8
+    hellions_max: int = 14
+    tank_air_limit: float = 0.5
+    """No more Tanks once this much of the enemy army flies."""
+
     expand_from_seconds: float = 0.0
     refinery_from_seconds: float = 0.0
     until_seconds: float = math.inf
@@ -462,8 +513,17 @@ OPENINGS: dict[str, MacroConfig] = {
         attack_army_supply=14.0, attack_enemy_margin=1.0, attack_requires_stim_until=0.0,
         retreat_army_supply=6.0, retreat_fraction=0.35, until_seconds=330.0,
     ),
+    # The standard infantry with Siege Tanks behind it.
+    "tanks": MacroConfig(max_tanks=8, max_factories=2),
+    # Tanks, Hellbats and Thors, with a few Marines to hold the start.
+    "mech": MacroConfig(
+        max_tanks=16, max_factories=6, max_barracks_with_mech=2, marauder_ratio=0.0,
+        attack_army_supply=65.0, attack_army_supply_max=120.0, attack_requires_stim_until=0.0,
+        starports=0,
+    ),
 }
-"""Ways to open the game. Each is a set of tunables for the first minutes."""
+"""Ways to play. The ones with ``until_seconds`` are openings that turn into the
+standard game; the others last the whole game."""
 
 
 class _Budget:
@@ -553,6 +613,7 @@ class MacroPlanner:
             # that only pays off in three minutes.
             intents.append(Intent.DEFEND)
             intents.extend([Intent.MILITIA] * self.militia_wanted(s))
+            self._plan_factories(s, want)
             self._plan_army(s, want, bare_reserved=0)
             self._plan_workers(s, want, orbitals=0)
             if self.bunkers_wanted(s):
@@ -600,7 +661,9 @@ class MacroPlanner:
         addons = 0 if army_first else self._plan_addons(s, want)
         self._plan_research(s, want)
         self._plan_tech_buildings(s, want)
+        self._plan_factories(s, want)
         self._plan_infantry_upgrades(s, want)
+        self._plan_vehicle_upgrades(s, want)
         self._plan_medivacs(s, want)
         if not army_first:
             self._plan_army(s, want, bare_reserved=addons)
@@ -733,6 +796,7 @@ class MacroPlanner:
             + s.barracks_reactors * _SUPPLY_RATE_REACTOR
             + s.barracks_techlabs * _SUPPLY_RATE_TECHLAB
             + s.starports * _SUPPLY_RATE_STARPORT
+            + (s.factory_techlabs + s.factory_reactors) * _SUPPLY_RATE_FACTORY
         )
 
     def depots_wanted(self, s: MacroState) -> int:
@@ -808,6 +872,11 @@ class MacroPlanner:
             return False
         if s.refineries < 1:
             return True
+        if cfg.max_tanks and s.factories + s.factories_pending >= 1:
+            # Tanks are paid for in gas: two geysers for the first Factory, and
+            # with an all-Factory army every geyser there is.
+            if s.refineries < (2 * s.bases if self.is_mech else 3):
+                return s.bases + s.bases_pending >= 2
         if s.refineries < 2:
             # The second geyser pays for upgrades and the tech buildings.
             return s.barracks >= 3 and s.bases + s.bases_pending >= 2
@@ -841,7 +910,27 @@ class MacroPlanner:
             # Every Barracks is busy and money is piling up: we are production
             # limited, whatever the base count says.
             target = max(target, have + 1)
+        if self.is_mech:
+            # Early trouble is met with Marines whatever the plan is.
+            target = min(target, cfg.max_barracks_with_mech + self.rush_active)
         return min(target, cfg.max_barracks)
+
+    @property
+    def is_mech(self) -> bool:
+        return self.cfg.max_barracks_with_mech > 0
+
+    def factory_target(self, s: MacroState) -> int:
+        """Factories to have for their production; 0 when none are for that."""
+        cfg = self.cfg
+        if not cfg.max_tanks or s.bases + s.bases_pending < 2 or s.barracks < 1:
+            return 0
+        if self.is_mech:
+            target = 1 if s.workers < 26 else 3 if s.bases < 3 else cfg.max_factories
+        else:
+            if s.barracks < 2:
+                return 0
+            target = 1 if s.bases < 3 else cfg.max_factories
+        return min(target, cfg.max_factories)
 
     def barracks_wanted(self, s: MacroState) -> int:
         missing = self.barracks_target(s) - (s.barracks + s.barracks_pending)
@@ -853,7 +942,7 @@ class MacroPlanner:
         return Intent.BUILD_PROXY_BARRACKS if have < self.cfg.proxy_barracks else Intent.BUILD_BARRACKS
 
     def techlab_target(self, s: MacroState) -> int:
-        if s.barracks < 2:
+        if s.barracks < 2 or self.is_mech:
             return 0
         return max(1, round(self.cfg.techlab_fraction * s.barracks))
 
@@ -877,9 +966,59 @@ class MacroPlanner:
             claimed += 1
         return claimed
 
+    def _plan_factories(self, s: MacroState, want) -> None:
+        """Add-ons, then Thors, Tanks and Hellions. Nothing without ``max_tanks``."""
+        cfg = self.cfg
+        if not cfg.max_tanks:
+            return
+        techlabs, reactors = s.factory_techlabs, s.factory_reactors
+        for _ in range(s.factories_bare_idle):
+            # Every third Factory makes Hellions, which cost no gas.
+            if self.is_mech and techlabs >= 2 * (reactors + 1):
+                if not want(Intent.BUILD_FACTORY_REACTOR):
+                    break
+                reactors += 1
+            else:
+                if not want(Intent.BUILD_FACTORY_TECHLAB):
+                    break
+                techlabs += 1
+
+        c = s.enemy_composition
+        flying = c.total >= 8.0 and c.air / c.total > cfg.tank_air_limit
+        tanks, thors = s.tanks, s.thors
+        for _ in range(s.factory_techlab_slots_free):
+            thor = (
+                self.is_mech and s.armories >= 1 and thors < cfg.thors_max
+                and (flying or tanks >= cfg.max_tanks or thors < tanks // cfg.tanks_per_thor)
+            )
+            if thor:
+                want(Intent.TRAIN_THOR)
+                thors += 1
+            elif tanks < cfg.max_tanks and not flying:
+                want(Intent.TRAIN_TANK)
+                tanks += 1
+        for _ in range(min(s.factory_reactor_slots_free, cfg.hellions_max - s.hellions)):
+            if not want(Intent.TRAIN_HELLION, reserve=False):
+                break
+
+    def _plan_vehicle_upgrades(self, s: MacroState, want) -> None:
+        if not self.is_mech:
+            return
+        free = s.armories_idle
+        for intent, level, pending, name in (
+            (Intent.RESEARCH_VEHICLE_WEAPONS, s.vehicle_weapons_level, s.vehicle_weapons_pending, "VEHICLEWEAPONS"),
+            (Intent.RESEARCH_VEHICLE_ARMOR, s.vehicle_armor_level, s.vehicle_armor_pending, "VEHICLEARMOR"),
+        ):
+            if free <= 0:
+                break
+            if pending or level >= 3:
+                continue
+            want(intent, key=f"{name}{level + 1}")
+            free -= 1
+
     def _plan_research(self, s: MacroState, want) -> None:
         free = s.techlabs_idle
-        if free <= 0:
+        if free <= 0 or self.is_mech:
             return
         # Stim first: it is the single largest power spike bio has. Nothing
         # else is researched until it is at least under way.
@@ -908,7 +1047,7 @@ class MacroPlanner:
 
         bays = s.engineering_bays + s.engineering_bays_pending
         bay_target = 0
-        if total_bases >= 2 and s.barracks >= 3 and stim_started:
+        if total_bases >= 2 and s.barracks >= 3 and stim_started and not self.is_mech:
             if s.game_seconds >= cfg.engineering_bay_seconds:
                 bay_target = 2 if s.bases >= 3 else 1
         if (s.cloak_tech_seen or self.air_threat(s)) and s.barracks >= 2:
@@ -926,11 +1065,15 @@ class MacroPlanner:
         )
         # ...and the Starport, for Medivacs, once the infantry they are for exists.
         air = stim_started and total_bases >= 2 and s.barracks >= 3
-        if (upgrades_started or air) and s.factories + s.factories_pending < 1:
+        factories = max(self.factory_target(s), int(upgrades_started or air))
+        if s.factories + s.factories_pending < factories and s.factories_pending < 2:
             want(Intent.BUILD_FACTORY)
         if air and s.factories >= 1 and s.starports + s.starports_pending < cfg.starports:
             want(Intent.BUILD_STARPORT)
-        if upgrades_started and s.factories >= 1 and s.armories + s.armories_pending < 1:
+        armories = int(upgrades_started and s.factories >= 1)
+        if self.is_mech and s.factories >= 2:
+            armories = 2 if s.bases >= 3 else 1
+        if s.armories + s.armories_pending < armories:
             want(Intent.BUILD_ARMORY)
 
     def _plan_infantry_upgrades(self, s: MacroState, want) -> None:
@@ -956,7 +1099,8 @@ class MacroPlanner:
         cfg = self.cfg
         if s.starports < 1:
             return 0
-        by_army = int(s.army_supply // cfg.army_supply_per_medivac)
+        infantry = s.army_supply - 3 * s.tanks - 2 * s.hellions - 6 * s.thors
+        by_army = int(infantry // cfg.army_supply_per_medivac)
         return min(cfg.max_medivacs, max(cfg.min_medivacs, by_army))
 
     def _plan_medivacs(self, s: MacroState, want) -> None:
