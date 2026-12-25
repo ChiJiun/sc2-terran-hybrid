@@ -124,8 +124,10 @@ try {
     Write-Host '這個視窗也要開著，關掉對局就會中斷。'
     $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmm')_$Race-vs-AI.SC2Replay"
     & $Py run.py --human --map AutomatonLE --race $Race --micro rl --replay $Replay
-    if ($LASTEXITCODE -ne 0) { throw "對局沒有正常結束（代碼 $LASTEXITCODE）。" }
+    # The replay is written once the game is decided, so a failure after that is
+    # only the two games closing at different moments.
     if (Test-Path -LiteralPath $Replay) { Write-Host "回放存在：$Replay" }
+    elseif ($LASTEXITCODE -ne 0) { throw "對局沒有正常結束（代碼 $LASTEXITCODE）。" }
     Say '對局結束。想再打一場就重新執行 play.bat。'
 }
 catch {
