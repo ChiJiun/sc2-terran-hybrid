@@ -152,11 +152,13 @@ say '開始載入，可能要一兩分鐘。'
 echo '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
 echo '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
 echo '這個視窗也要開著，關掉對局就會中斷。'
-replay=$root/replays/$(date +%Y-%m-%d_%H%M)_$race-vs-AI.SC2Replay
+replay=$root/replays/$(date +%Y-%m-%d_%H%M%S)_$race-vs-AI.SC2Replay
 "$py" run.py --human --map AutomatonLE --race "$race" --micro rl --replay "$replay"; status=$?
 # The replay is written once the game is decided, so a failure after that is
 # only the two games closing at different moments.
-if [ -f "$replay" ]; then echo "回放存在：$replay"
+if [ -f "$replay" ]; then
+    echo "回放存在：$replay"
+    if [ $status -ne 0 ]; then echo '結束時有錯誤訊息；如果遊戲是中途突然關掉，請把這個視窗截圖。'; fi
 elif [ $status -ne 0 ]; then fail '對局沒有正常結束。'
 fi
 say '對局結束。想再打一場就重新執行 bash play.sh。'

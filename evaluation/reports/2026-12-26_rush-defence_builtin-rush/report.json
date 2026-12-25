@@ -1,0 +1,368 @@
+{
+  "name": "vs-builtin-rush_b3a207f",
+  "generated_at": "2026-12-25T18:22:50+00:00",
+  "config": {
+    "name": "vs-builtin-rush_b3a207f",
+    "arms": [
+      {
+        "label": "rl",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE"
+    ],
+    "races": [
+      "Zerg",
+      "Terran",
+      "Protoss"
+    ],
+    "difficulties": [
+      "Harder",
+      "VeryHard"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Rush"
+  },
+  "planned_games": 18,
+  "finished_games": 18,
+  "errored_games": 0,
+  "arms": [
+    {
+      "label": "rl",
+      "played": 18,
+      "wins": 16,
+      "ties": 1,
+      "errors": 0,
+      "win_rate": 0.8888888888888888,
+      "ci_low": 0.6719975513339578,
+      "ci_high": 0.9689811315464172,
+      "median_game_seconds": 744.7321428571429,
+      "results": [
+        {
+          "opponent": "Protoss/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 894.2857142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Protoss__Harder__000.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Protoss|Harder|000"
+          }
+        },
+        {
+          "opponent": "Protoss/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 632.5,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Protoss__Harder__001.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Protoss|Harder|001"
+          }
+        },
+        {
+          "opponent": "Protoss/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 673.2142857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Protoss__Harder__002.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Protoss|Harder|002"
+          }
+        },
+        {
+          "opponent": "Protoss/VeryHard",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Protoss__VeryHard__000.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Protoss|VeryHard|000"
+          }
+        },
+        {
+          "opponent": "Protoss/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 939.6428571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Protoss__VeryHard__001.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Protoss|VeryHard|001"
+          }
+        },
+        {
+          "opponent": "Protoss/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 638.9285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Protoss__VeryHard__002.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Protoss|VeryHard|002"
+          }
+        },
+        {
+          "opponent": "Terran/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1265.7142857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Terran__Harder__000.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Terran|Harder|000"
+          }
+        },
+        {
+          "opponent": "Terran/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1524.6428571428573,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Terran__Harder__001.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Terran|Harder|001"
+          }
+        },
+        {
+          "opponent": "Terran/Harder",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 759.4642857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Terran__Harder__002.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Terran|Harder|002"
+          }
+        },
+        {
+          "opponent": "Terran/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 792.3214285714287,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Terran__VeryHard__000.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Terran|VeryHard|000"
+          }
+        },
+        {
+          "opponent": "Terran/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 730.0,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Terran__VeryHard__001.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Terran|VeryHard|001"
+          }
+        },
+        {
+          "opponent": "Terran/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 691.4285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Terran__VeryHard__002.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Terran|VeryHard|002"
+          }
+        },
+        {
+          "opponent": "Zerg/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 839.6428571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Zerg__Harder__000.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Zerg|Harder|000"
+          }
+        },
+        {
+          "opponent": "Zerg/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 710.7142857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Zerg__Harder__001.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Zerg|Harder|001"
+          }
+        },
+        {
+          "opponent": "Zerg/Harder",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 661.4285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Zerg__Harder__002.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Zerg|Harder|002"
+          }
+        },
+        {
+          "opponent": "Zerg/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 620.3571428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Zerg__VeryHard__000.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Zerg|VeryHard|000"
+          }
+        },
+        {
+          "opponent": "Zerg/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 671.0714285714287,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Zerg__VeryHard__001.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Zerg|VeryHard|001"
+          }
+        },
+        {
+          "opponent": "Zerg/VeryHard",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 770.7142857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/rl__AutomatonLE__Zerg__VeryHard__002.SC2Replay",
+          "details": {
+            "match_id": "rl|AutomatonLE|Zerg|VeryHard|002"
+          }
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "cell": "AutomatonLE vs Protoss/Harder",
+      "label": "rl",
+      "played": 3,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.43849391955098227,
+      "ci_high": 1.0,
+      "median_game_seconds": 673.2142857142858
+    },
+    {
+      "cell": "AutomatonLE vs Protoss/VeryHard",
+      "label": "rl",
+      "played": 3,
+      "wins": 2,
+      "ties": 1,
+      "errors": 0,
+      "win_rate": 0.6666666666666666,
+      "ci_low": 0.20765495512648796,
+      "ci_high": 0.9385096847238394,
+      "median_game_seconds": 939.6428571428572
+    },
+    {
+      "cell": "AutomatonLE vs Terran/Harder",
+      "label": "rl",
+      "played": 3,
+      "wins": 2,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.6666666666666666,
+      "ci_low": 0.20765495512648796,
+      "ci_high": 0.9385096847238394,
+      "median_game_seconds": 1265.7142857142858
+    },
+    {
+      "cell": "AutomatonLE vs Terran/VeryHard",
+      "label": "rl",
+      "played": 3,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.43849391955098227,
+      "ci_high": 1.0,
+      "median_game_seconds": 730.0
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/Harder",
+      "label": "rl",
+      "played": 3,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.43849391955098227,
+      "ci_high": 1.0,
+      "median_game_seconds": 710.7142857142858
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/VeryHard",
+      "label": "rl",
+      "played": 3,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.43849391955098227,
+      "ci_high": 1.0,
+      "median_game_seconds": 671.0714285714287
+    }
+  ],
+  "comparisons": [],
+  "errors": [],
+  "meta": {
+    "code": {
+      "code_dir": "/home/user/sc2/eval_snapshots/b3a207f",
+      "bot_hash": "2e89d2a93b10b54d1056c96eb94a6aae5652c611536b53713313666416a7588d",
+      "commit": null
+    },
+    "models": {
+      "rl": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+    },
+    "started_at": "2026-12-25T18:01:38+00:00"
+  }
+}

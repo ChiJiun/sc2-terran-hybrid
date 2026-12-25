@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import socket
 import struct
 import sys
@@ -84,6 +85,109 @@ def ensure_sc2_path() -> None:
     found = windows_sc2_install()
     if found:
         os.environ["SC2PATH"] = found
+
+
+PLAYER_SETTINGS = frozenset(
+    """
+    hotkeyprofile ignorehotkeyconflicts enablefunctionkeys quickcastmode controlgroupmode
+    mousescrollenabled mousewheelzoomenabled mouseoverridesensitivityenabled dragscrollinverted
+    camerafollow camerasmartpan selectallconjoined selectuncontrolable winkeydisabled
+    systemutilitykeysdisabled swapctrlcmd
+    colorblind teamcoloredlifestatus unitcolorstyle additionalteamcolor
+    overridecolorally overridecolorhostile overridecolorneutral overridecolorself overridecolorselfminimap
+    overridecolorblindally overridecolorblindhostile overridecolorblindneutral overridecolorblindself
+    overridecolorblindselfminimap
+    gametooltips showalerts buildgridhint showcurrentordermodel showunitpoints showworkerstatus
+    simplecommandcard displayunitstatus displayflyerhelper tickedunitstatus subtitles
+    sound soundeffects soundambience soundherds soundresponses soundvoices soundui soundglobal
+    soundmovement sounderrors music musiccontinuous alternateclock alertfadesound
+    mastervolume musicvolume soundeffectsvolume soundambiencevolume sounduivolume soundvoicesvolume
+    """.split()
+)
+"""The settings the game keeps per account, minus the social and campaign ones.
+Everything else (graphics, mouse speed) is kept per computer, and the game reads
+that by itself."""
+
+
+def player_settings_dir() -> Path | None:
+    """Where StarCraft II keeps this player's settings, or None."""
+    if sys.platform == "win32":
+        import ctypes
+
+        # Asked of Windows, because OneDrive moves Documents elsewhere.
+        buffer = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buffer) != 0:
+            return None
+        candidates = [Path(buffer.value) / "StarCraft II"]
+    elif sys.platform == "darwin":
+        candidates = [Path.home() / "Library/Application Support/Blizzard/StarCraft II"]
+    elif os.environ.get("WINEPREFIX"):
+        users = Path(os.environ["WINEPREFIX"]) / "drive_c" / "users"
+        candidates = sorted(users.glob("*/*Documents/StarCraft II"))
+    else:
+        return None
+    return next((path for path in candidates if path.is_dir()), None)
+
+
+def _read_variables(path: Path) -> dict[str, str]:
+    lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    pairs = (line.split("=", 1) for line in lines if "=" in line)
+    return {name.strip().lower(): value.strip() for name, value in pairs}
+
+
+def _newest(paths) -> Path | None:
+    return max(paths, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def player_settings(folder: Path) -> dict[str, str]:
+    """The player's own hotkeys and options, as the game's settings.
+
+    A game started through the API is not signed in, so it leaves out what is
+    stored under ``Accounts``. Custom hotkeys are copied to the folder it does
+    look in; nothing the player already has there is replaced by an older file.
+    """
+    account = _newest(folder.glob("Accounts/*/Variables.txt"))
+    found = _read_variables(account) if account else {}
+    settings = {name: value for name, value in found.items() if name in PLAYER_SETTINGS and value}
+
+    source = account.parent if account else folder / "Accounts"
+    profiles = list(source.glob("Hotkeys/*.SC2Hotkeys" if account else "*/Hotkeys/*.SC2Hotkeys"))
+    for profile in profiles:
+        copy = folder / "Hotkeys" / profile.name
+        if not copy.exists() or copy.stat().st_mtime < profile.stat().st_mtime:
+            copy.parent.mkdir(exist_ok=True)
+            shutil.copy2(profile, copy)
+
+    shared = folder / "Variables.txt"
+    chosen = shared.is_file() and _read_variables(shared).get("hotkeyprofile")
+    if account is None and profiles and not chosen:
+        # Nothing says which one is in use: the one edited last.
+        settings["hotkeyprofile"] = _newest(profiles).stem
+    return settings
+
+
+def carry_player_settings() -> None:
+    """Start the human's game, the full-screen one, with the player's settings."""
+    from sc2.sc2process import SC2Process
+
+    folder = player_settings_dir()
+    try:
+        settings = player_settings(folder) if folder else {}
+    except OSError as exc:
+        print(f"Could not read your StarCraft II settings ({exc}); using the game's own.", flush=True)
+        return
+    if not settings:
+        return
+    print(f"Using {len(settings)} of your StarCraft II settings; "
+          f"hotkeys: {settings.get('hotkeyprofile', 'unchanged')}", flush=True)
+    launch = SC2Process._launch
+
+    def launch_with_settings(self):
+        if self._arguments.get("-displayMode") == "1":
+            self._arguments.update({f"-{name}": value for name, value in settings.items()})
+        return launch(self)
+
+    SC2Process._launch = launch_with_settings
 
 
 def _resolve_map(name: str):
@@ -867,8 +971,11 @@ def main(argv: list[str] | None = None) -> int:
     if networked and args.host_game:
         _run_net_host(args.map, args.host_ip, net_port, replay=args.replay)
     elif networked:
+        carry_player_settings()
         _run_net_join(args.join, args.race, net_port, args.map, replay=args.replay)
     elif local:
+        if args.human:
+            carry_player_settings()
         _run_local(
             args.map,
             args.difficulty,

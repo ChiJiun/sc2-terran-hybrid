@@ -9,6 +9,7 @@ StarCraft II.
 from __future__ import annotations
 
 import itertools
+import os
 import socket
 import sys
 import threading
@@ -776,3 +777,71 @@ def test_a_replay_is_only_announced_when_the_game_wrote_one(tmp_path, capsys):
 def test_detect_lan_ip_returns_an_ipv4_address_or_none():
     address = run.detect_lan_ip()
     assert address is None or len(address.split(".")) == 4
+
+
+# --------------------------------------------------------------------------
+# the player's own hotkeys and options
+# --------------------------------------------------------------------------
+
+
+def _write(path: Path, text: str, age: float = 0.0) -> Path:
+    _touch(path).write_text(text, encoding="utf-8")
+    then = time.time() - age
+    os.utime(path, (then, then))
+    return path
+
+
+def test_the_account_settings_are_carried_over_without_the_private_ones(tmp_path):
+    _write(tmp_path / "Accounts/1/Variables.txt", "hotkeyprofile=2_GridLeftSide\n", age=500)
+    _write(tmp_path / "Accounts/2/Variables.txt",
+           "\ufeffhotkeyprofile=My Keys\nQuickCastMode=1\nlastplayername=someone\nwidth=800\nshowalerts=\n")
+    _write(tmp_path / "Accounts/2/Hotkeys/My Keys.SC2Hotkeys", "keys")
+    _write(tmp_path / "Accounts/1/Hotkeys/Other.SC2Hotkeys", "other account")
+
+    assert run.player_settings(tmp_path) == {"hotkeyprofile": "My Keys", "quickcastmode": "1"}
+    assert [p.name for p in (tmp_path / "Hotkeys").iterdir()] == ["My Keys.SC2Hotkeys"]
+
+
+def test_an_older_hotkey_file_does_not_replace_the_players(tmp_path):
+    _write(tmp_path / "Accounts/1/Hotkeys/Mine.SC2Hotkeys", "old", age=500)
+    kept = _write(tmp_path / "Hotkeys/Mine.SC2Hotkeys", "edited here")
+    run.player_settings(tmp_path)
+    assert kept.read_text() == "edited here"
+    _write(tmp_path / "Accounts/1/Hotkeys/Mine.SC2Hotkeys", "newer", age=-5)
+    run.player_settings(tmp_path)
+    assert kept.read_text() == "newer"
+
+
+def test_the_last_edited_hotkeys_are_used_only_when_nothing_says_which(tmp_path):
+    assert run.player_settings(tmp_path) == {}
+    _write(tmp_path / "Accounts/1/Hotkeys/First.SC2Hotkeys", "", age=500)
+    _write(tmp_path / "Accounts/1/Hotkeys/Second.SC2Hotkeys", "")
+    assert run.player_settings(tmp_path) == {"hotkeyprofile": "Second"}
+    shared = _write(tmp_path / "Variables.txt", "hotkeyprofile=0_Default\n")
+    assert run.player_settings(tmp_path) == {}
+    shared.unlink()
+    _write(tmp_path / "Accounts/1/Variables.txt", "music=false\n")  # the default is not written down
+    assert run.player_settings(tmp_path) == {"music": "false"}
+
+
+def test_only_the_humans_game_is_started_with_them(monkeypatch, tmp_path):
+    process = pytest.importorskip("sc2.sc2process").SC2Process
+    started = []
+    monkeypatch.setattr(process, "_launch", lambda self: started.append(dict(self._arguments)))
+    monkeypatch.setattr(run, "player_settings_dir", lambda: tmp_path)
+    _write(tmp_path / "Accounts/1/Variables.txt", "hotkeyprofile=2_GridLeftSide\n")
+    run.carry_player_settings()
+    process(port=1, fullscreen=True)._launch()
+    process(port=1, fullscreen=False)._launch()
+    assert started == [{"-displayMode": "1", "-hotkeyprofile": "2_GridLeftSide"}, {"-displayMode": "0"}]
+
+
+def test_the_settings_are_carried_over_when_a_person_plays(monkeypatch):
+    calls = []
+    monkeypatch.setattr(run, "carry_player_settings", lambda: calls.append("settings"))
+    monkeypatch.setattr(run, "_run_local", lambda *a, **kw: calls.append("local"))
+    monkeypatch.setattr(run, "_run_net_join", lambda *a, **kw: calls.append("join"))
+    run.main(["--human"])
+    run.main(["--join", "10.0.0.5"])
+    run.main(["--local"])
+    assert calls == ["settings", "local", "settings", "join", "local"]
