@@ -402,6 +402,7 @@ def play_match(
         "final_micro_mode": bot.micro_mode,
         "policy_loaded": bot.policy is not None,
         "policy_failures": getattr(bot, "_policy_failures", 0),
+        "opening": getattr(bot, "opening_name", "standard"),
     }
     if post_game_error:
         details["post_game_error"] = post_game_error

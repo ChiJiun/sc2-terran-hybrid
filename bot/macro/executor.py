@@ -22,6 +22,17 @@ from sc2.position import Point2
 
 from bot.macro import placement
 from bot.macro.build_order import Intent, MacroState
+from bot.macro.scouting import (
+    GUNS,
+    Composition,
+    EnemyMemory,
+    Opening,
+    Route,
+    Sighting,
+    composition,
+    read_opening,
+    ring,
+)
 
 U = UnitTypeId
 
@@ -91,6 +102,15 @@ _MILITIA_LEAVE_HEALTH = 15.0
 """SCVs join the defence healthy and are sent back to mine before they die:
 a dead SCV costs more than the damage its last two hits would have done."""
 
+_TYPE_MEMORY_SECONDS = 240.0
+"""How long an enemy unit counts towards what the enemy army is made of."""
+
+_SCOUT_LEAVE_HEALTH = 18.0
+_SCOUT_HOME_BY = 150.0
+_PATROL_FROM_SECONDS = 60.0
+_PROXY_WALK_SECONDS = 18.0
+"""When the builders of a proxy set out: they arrive as the money does."""
+
 _ADDON_ATTEMPTS = 6
 """Add-on orders that may fail on one Barracks before we accept its add-on
 spot is blocked and just train from it instead."""
@@ -120,7 +140,24 @@ class MacroExecutor:
         self._recent_sites: dict[tuple[float, float], float] = {}
         self._enemy_memory: dict[int, tuple[float, float]] = {}
         self._supply_cache: dict = {}
+        self._enemy_types: dict[int, tuple[str, float, float]] = {}
+        self._army_seen_at = 0.0
         self._scout_sent = False
+        self._patrol_sent = False
+        self._walkers: dict[int, Route] = {}
+        """SCVs walking a route -- the scout, the patrol -- by tag."""
+
+        self.memory: Optional[EnemyMemory] = None
+        self.opening = Opening.UNKNOWN
+        self.enemy_natural: Optional[Point2] = None
+        self.own_natural: Optional[Point2] = None
+        self.proxy_target = None
+        """The enemy building next to us that SCVs should go for first."""
+
+        self.proxy_site: Optional[Point2] = None
+        self.proxy_builders_wanted = 0
+        self._proxy_builders: list[int] = []
+        self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
         self._addon_blocked: set[int] = set()
         # Per-step scratch, rebuilt by ``snapshot``.
@@ -131,6 +168,43 @@ class MacroExecutor:
         self._research_orders: set = set()
         self._creation_ability: dict = {}
         self._research_ability: dict = {}
+
+    async def prepare(self) -> None:
+        """Work out where the bases are. Once, before the first step."""
+        b = self.bot
+        home, enemy = b.start_location, b.enemy_start_locations[0]
+        self.memory = EnemyMemory((home.x, home.y), (enemy.x, enemy.y))
+        spots = [p for p in b.expansion_locations_list if p.distance_to(home) > 5.0]
+        self.own_natural = await b.get_next_expansion()
+        if self.own_natural is None:
+            self.own_natural = home.closest(spots)
+        self.enemy_natural = self._mirrored(self.own_natural).closest(
+            [p for p in b.expansion_locations_list if p.distance_to(enemy) > 5.0]
+        )
+        # A base the enemy takes third or later: near, but not on the way out.
+        away = [
+            p for p in spots
+            if p.distance_to(enemy) > 40.0 and p.distance_to(self.enemy_natural) > 5.0
+        ]
+        if away:
+            self.proxy_site = min(away, key=lambda p: (p.distance_to(self.enemy_natural), p.x))
+
+    def _mirrored(self, p: Point2) -> Point2:
+        """Where ``p`` is for the enemy. Maps are rotated or mirrored; the right
+        one of the two is the one that sends our start to theirs."""
+        b = self.bot
+        home, enemy, centre = b.start_location, b.enemy_start_locations[0], b.game_info.map_center
+
+        def image(q: Point2, fx: int, fy: int) -> Point2:
+            return Point2((
+                2 * centre.x - q.x if fx else q.x,
+                2 * centre.y - q.y if fy else q.y,
+            ))
+
+        fx, fy = min(
+            ((1, 1), (1, 0), (0, 1)), key=lambda f: image(home, *f).distance_to(enemy)
+        )
+        return image(p, fx, fy)
 
     # ------------------------------------------------------------------
     # state capture
@@ -231,6 +305,7 @@ class MacroExecutor:
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
         threat = self.base_threat()
         known = float(self.enemy_army_supply_known())
+        proxies, guns = self._read_enemy_buildings()
         hidden = self._hidden_threat(hurt, army)
 
         return MacroState(
@@ -278,6 +353,7 @@ class MacroExecutor:
             missile_turrets=ready[U.MISSILETURRET],
             missile_turrets_pending=self._pending(U.MISSILETURRET),
             army_supply=marines * 1.0 + marauders * 2.0,
+            garrison_supply=float(sum(s.cargo_used for s in b.structures(U.BUNKER).ready)),
             enemy_army_supply_seen=float(self.enemy_army_supply()),
             enemy_army_supply_known=known,
             marines=marines,
@@ -297,10 +373,64 @@ class MacroExecutor:
             base_threat_melee_supply=self.threat_melee,
             hidden_threat=hidden,
             cloak_tech_seen=self._cloak_tech_seen,
+            enemy_opening=self.opening,
+            enemy_composition=self._composition(),
+            enemy_army_unseen_seconds=float(b.time) - self._army_seen_at,
+            proxies=proxies,
+            proxy_guns=guns,
             enemy_base_known=bool(b.enemy_structures),
             scout_sent=self._scout_sent,
             game_seconds=float(b.time),
         )
+
+    def _read_enemy_buildings(self) -> tuple[int, int]:
+        """Update the memory of enemy buildings and the read of the opening.
+        Returns how many stand next to us, and how many of those shoot."""
+        b = self.bot
+        self.proxy_target = None
+        if self.memory is None:
+            return 0, 0
+        now = float(b.time)
+        visible = [s for s in b.enemy_structures if not s.is_snapshot]
+        here = {(round(s.position.x), round(s.position.y)) for s in visible}
+        for old in self.memory.proxies():
+            spot = Point2((old.x, old.y))
+            if (round(old.x), round(old.y)) not in here and b.is_visible(spot):
+                self.memory.forget(old.x, old.y)  # destroyed, or it left
+        self.memory.observe(
+            now,
+            [Sighting(s.type_id.name, s.position.x, s.position.y, s.build_progress) for s in visible],
+            sees_main=b.is_visible(b.enemy_start_locations[0]),
+            sees_natural=self.enemy_natural is not None and b.is_visible(self.enemy_natural),
+        )
+        race = b.enemy_race.name if b.enemy_race else ""
+        self.opening = read_opening(self.memory.view(race, now))
+        proxies = self.memory.proxies()
+        if not proxies:
+            return 0, 0
+        first = min(
+            proxies,
+            key=lambda p: (
+                p.progress >= 1.0,
+                p.name not in GUNS,
+                (p.x - self.memory.home[0]) ** 2 + (p.y - self.memory.home[1]) ** 2,
+            ),
+        )
+        spot = Point2((first.x, first.y))
+        self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
+        if self.threat_position is None:
+            self.threat_position = spot
+        return len(proxies), sum(p.name in GUNS and p.progress >= 1.0 for p in proxies)
+
+    def _composition(self) -> Composition:
+        now = float(self.bot.time)
+        self._enemy_types = {
+            t: e for t, e in self._enemy_types.items() if now - e[2] <= _TYPE_MEMORY_SECONDS
+        }
+        supply: dict[str, float] = {}
+        for name, cost, _ in self._enemy_types.values():
+            supply[name] = supply.get(name, 0.0) + cost
+        return composition(supply)
 
     def _pending(self, building: UnitTypeId) -> int:
         """Buildings of this type ordered but not finished: one per SCV with
@@ -390,6 +520,9 @@ class MacroExecutor:
             cost = self._supply_cost(unit)
             if cost > 0.0:
                 self._enemy_memory[unit.tag] = (cost, now)
+                self._enemy_types[unit.tag] = (unit.type_id.name, cost, now)
+                if unit.type_id != U.QUEEN:
+                    self._army_seen_at = now
         stale = [
             tag
             for tag, (_, seen) in self._enemy_memory.items()
@@ -402,6 +535,7 @@ class MacroExecutor:
     def forget_enemy(self, tag: int) -> None:
         """A unit died; if it was a remembered enemy, stop counting it."""
         self._enemy_memory.pop(tag, None)
+        self._enemy_types.pop(tag, None)
 
     def base_threat(self, radius: float = 25.0) -> float:
         """Supply of the enemy fighting units near one of our townhalls.
@@ -526,6 +660,10 @@ class MacroExecutor:
             self._muster(intents.count(Intent.MILITIA))
         except Exception:
             pass
+        try:
+            self._walk()
+        except Exception:
+            pass
         for intent in intents:
             try:
                 await self._execute_one(intent, state)
@@ -574,6 +712,9 @@ class MacroExecutor:
                 Intent.BUILD_ARMORY: U.ARMORY,
             }[intent]
             await self._build_at(building, await self._production_site(building))
+
+        elif intent is Intent.BUILD_PROXY_BARRACKS:
+            await self._build_proxy(U.BARRACKS)
 
         elif intent is Intent.BUILD_BUNKER:
             await self._build_at(U.BUNKER, await self._bunker_site())
@@ -674,7 +815,11 @@ class MacroExecutor:
     def _scan(self) -> None:
         target = self.scan_target
         if target is None:
-            return
+            # Nothing hidden: this is a look at what the enemy is making. Their
+            # natural and main in turn; the army stands near one of them.
+            spots = [p for p in (self.enemy_natural, self.bot.enemy_start_locations[0]) if p]
+            target = spots[self._recon_scans % len(spots)]
+            self._recon_scans += 1
         for oc in self.bot.townhalls(U.ORBITALCOMMAND).ready:
             if oc.tag not in self._claimed and oc.energy >= 50:
                 oc(AbilityId.SCANNERSWEEP_SCAN, target)
@@ -698,16 +843,120 @@ class MacroExecutor:
                     return
 
     def _scout(self) -> None:
-        """Send one worker to look at the enemy base, once.
+        """Send one worker round the enemy's natural and main, once.
 
-        A worker rather than a Marine: the army is more valuable than 50 minerals
-        of mining time, and Marines are needed at home for defence.
+        A worker rather than a Marine: it has to leave before there is one, and
+        Marines are needed at home for defence.
         """
         b = self.bot
         if self._scout_sent or not b.workers or not b.enemy_start_locations:
             return
-        b.workers.random.move(b.enemy_start_locations[0])
+        worker = self._free_worker(b.enemy_start_locations[0])
+        if worker is None:
+            return
+        enemy = b.enemy_start_locations[0]
+        natural = self.enemy_natural or enemy
+        entry = (natural.x, natural.y)
+        main = [p for p in ring((enemy.x, enemy.y), 11.0, entry) if self._walkable(p)]
+        # The natural last as well: whether a base has gone down there by then
+        # is what tells an expansion from an attack.
+        self._walkers[worker.tag] = Route([entry, *main, entry, *main[:3], entry], arrive=4.0)
         self._scout_sent = True
+
+    def _patrol(self) -> None:
+        """Walk one worker round our own main and natural, looking for what the
+        enemy may be building there."""
+        b = self.bot
+        worker = self._free_worker(b.start_location)
+        if worker is None:
+            return
+        home = b.start_location
+        front = b.game_info.map_center
+        route = []
+        if self.own_natural is not None:
+            n = self.own_natural
+            route += ring((n.x, n.y), 13.0, (front.x, front.y), 6)
+        route += ring((home.x, home.y), 17.0, (front.x, front.y))
+        self._walkers[worker.tag] = Route(
+            [p for p in route if self._walkable(p)], arrive=4.0, first_limit=20.0
+        )
+        self._patrol_sent = True
+
+    def _walkable(self, p: tuple[float, float]) -> bool:
+        area = self.bot.game_info.playable_area
+        return (
+            area.x + 1 < p[0] < area.x + area.width - 1
+            and area.y + 1 < p[1] < area.y + area.height - 1
+            and self.bot.in_pathing_grid(Point2(p))
+        )
+
+    def _free_worker(self, near: Point2):
+        """A worker that is mining, not carrying anything if there is one."""
+        busy = set(self._walkers) | set(self._militia) | set(self._proxy_builders)
+        free = [
+            w for w in self.bot.workers
+            if w.tag not in busy and not w.is_constructing_scv and (w.is_gathering or w.is_idle)
+        ]
+        if not free:
+            return None
+        return min(free, key=lambda w: (w.is_carrying_resource, w.distance_to(near), w.tag))
+
+    def _walk(self) -> None:
+        """Move the scout, the patrol and the proxy builders along."""
+        b = self.bot
+        now = float(b.time)
+        if (
+            not self._patrol_sent
+            and self.opening is Opening.PROXY
+            and self.proxy_target is None
+            and now >= _PATROL_FROM_SECONDS
+        ):
+            self._patrol()
+        if self.proxy_builders_wanted and self.proxy_site and now >= _PROXY_WALK_SECONDS:
+            if not self._proxy_builders and now < 60.0:
+                for _ in range(self.proxy_builders_wanted):
+                    worker = self._free_worker(self.proxy_site)
+                    if worker is not None:
+                        worker.move(self.proxy_site)
+                        self._proxy_builders.append(worker.tag)
+        if not self._walkers:
+            return
+        workers = {w.tag: w for w in b.workers}
+        for tag, route in list(self._walkers.items()):
+            worker = workers.get(tag)
+            if worker is None:
+                del self._walkers[tag]
+                continue
+            goal = route.next((worker.position.x, worker.position.y), now)
+            hurt = worker.health < _SCOUT_LEAVE_HEALTH
+            if goal is None or hurt or now > _SCOUT_HOME_BY:
+                del self._walkers[tag]
+                self._stand_down(workers, [tag])
+                continue
+            point = Point2(goal)
+            order = worker.order_target
+            if not isinstance(order, Point2) or order.distance_to(point) > 1.0:
+                worker.move(point)
+
+    async def _build_proxy(self, building: UnitTypeId) -> None:
+        b = self.bot
+        if self.proxy_site is None or not b.can_afford(building):
+            return
+        workers = {w.tag: w for w in b.workers}
+        self._proxy_builders = [t for t in self._proxy_builders if t in workers]
+        free = [
+            workers[t] for t in self._proxy_builders if not workers[t].is_constructing_scv
+        ]
+        near = [w for w in free if w.distance_to(self.proxy_site) < 25.0]
+        if free and not near:
+            return  # still walking: do not spend the money at home instead
+        site = await b.find_placement(building, self.proxy_site, max_distance=12, placement_step=2)
+        if site is None or self._site_taken((site.x, site.y)):
+            return
+        worker = near[0] if near else b.select_build_worker(site)
+        if worker is not None:
+            worker.build(building, site)
+            self._recent_sites[(site.x, site.y)] = b.time
 
     def _muster(self, wanted: int) -> None:
         """Keep ``wanted`` SCVs attacking the raiders; send the rest back."""
@@ -716,6 +965,8 @@ class MacroExecutor:
         b = self.bot
         workers = {w.tag: w for w in b.workers}
         target = self.threat_position
+        if self.proxy_target is not None and self.threat_melee <= 0.0:
+            target = self.proxy_target
         if wanted <= 0 or target is None:
             self._stand_down(workers, list(self._militia))
             return
@@ -740,6 +991,7 @@ class MacroExecutor:
                     w
                     for w in workers.values()
                     if w.tag not in self._militia
+                    and w.tag not in self._walkers
                     and not w.is_constructing_scv
                     and w.health >= _MILITIA_JOIN_HEALTH
                 ),

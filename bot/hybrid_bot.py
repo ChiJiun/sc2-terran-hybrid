@@ -14,6 +14,7 @@ difference is the decision function.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from typing import Optional
 
 import numpy as np
@@ -21,8 +22,9 @@ from sc2.bot_ai import BotAI
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
 
-from bot.macro.build_order import Intent, MacroConfig, MacroPlanner
+from bot.macro.build_order import OPENINGS, Intent, MacroConfig, MacroPlanner
 from bot.macro.executor import MacroExecutor
+from bot.macro.scouting import Opening
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -109,8 +111,12 @@ class TerranHybridBot(BotAI):
         micro_mode: Optional[str] = None,
         macro_config: Optional[MacroConfig] = None,
         model_path: Optional[str] = None,
+        opening: Optional[str] = None,
     ):
         super().__init__()
+        self.opening_name = (opening or os.environ.get("OPENING") or "standard").lower()
+        if macro_config is None:
+            macro_config = replace(OPENINGS.get(self.opening_name, OPENINGS["standard"]))
         self.planner = MacroPlanner(macro_config)
         self.scripted_micro = ScriptedMicro()
         self.micro_mode = (micro_mode or os.environ.get("MICRO_MODE", "rl")).lower()
@@ -130,6 +136,8 @@ class TerranHybridBot(BotAI):
         self._boarding: dict[int, tuple[int, float]] = {}
         self._timeline: list[str] = []
         self._scans = 0
+        self._read_opening = Opening.UNKNOWN
+        self._reads: list[str] = []
 
     # ------------------------------------------------------------------
 
@@ -139,6 +147,11 @@ class TerranHybridBot(BotAI):
         # The expansion list is computed on first use and takes over 100 ms;
         # pay for it here, where no step is being timed.
         self._expansions = [(p.x, p.y) for p in self.expansion_locations_list]
+        try:
+            await self.executor.prepare()
+        except Exception as exc:
+            # Without it there is no scouting; the game is still playable.
+            print(f"SCOUTING: off, {exc!r}")
 
         if self.micro_mode == "rl":
             from bot.micro.rl_policy import try_load
@@ -164,14 +177,17 @@ class TerranHybridBot(BotAI):
             self._run_micro(self._state)
             return
 
+        self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
         state = self.executor.snapshot()
         intents = self.planner.plan(state)
+        if state.enemy_opening is not self._read_opening:
+            self._read_opening = state.enemy_opening
+            self._reads.append(f"{state.enemy_opening.name}@{state.game_seconds:.0f}")
         self._stance = intents[-1]
         self._state = state
         if state.game_seconds >= 60.0 * len(self._timeline):
             self._timeline.append(self._timeline_entry(state, intents))
-        if state.hidden_threat:
-            self._scans += intents.count(Intent.SCAN)
+        self._scans += intents.count(Intent.SCAN)
 
         await self.executor.execute(intents, state)
         if iteration % CHORES_EVERY_N_STEPS == 0:
@@ -408,18 +424,23 @@ class TerranHybridBot(BotAI):
             for u in self.enemy_units
             if not u.is_snapshot and u.can_be_attacked and u.type_id not in NOT_A_TARGET
         ]
-        threats.extend(
-            s
-            for s in self.enemy_structures
-            if s.type_id in ARMED_STRUCTURES and not s.is_snapshot
-        )
+        if self._stance is not Intent.RALLY:
+            # Gathering means not strong enough yet for a building that shoots.
+            threats.extend(
+                s
+                for s in self.enemy_structures
+                if s.type_id in ARMED_STRUCTURES and not s.is_snapshot
+            )
         return threats
 
     def _at_home(self, xy: np.ndarray) -> np.ndarray:
         """Which of the positions are near one of our townhalls."""
         if not self.townhalls:
             return np.ones(len(xy), dtype=bool)
-        halls = as_xy([(t.position.x, t.position.y) for t in self.townhalls])
+        home = [t.position for t in self.townhalls]
+        if self._proxying():
+            home.append(self.executor.proxy_site)
+        halls = as_xy([(p.x, p.y) for p in home])
         delta = xy[:, None, :] - halls[None, :, :]
         return np.hypot(delta[..., 0], delta[..., 1]).min(axis=1) < HOME_RADIUS
 
@@ -433,9 +454,17 @@ class TerranHybridBot(BotAI):
             self.hunt.target(army_centre, structures, (start.x, start.y), self._expansions)
         )
 
+    def _proxying(self) -> bool:
+        """Is the army being made near the enemy, and so gathers there?"""
+        return bool(
+            self.planner.cfg.proxy_barracks and self.executor and self.executor.proxy_site
+        )
+
     def _rally_point(self) -> Point2:
         """In front of our base nearest the enemy, so the army gathers where
         an attack will arrive rather than on top of the main townhall."""
+        if self._proxying():
+            return self.executor.proxy_site
         if not self.townhalls:
             return self.game_info.map_center
         enemy = self.enemy_start_locations[0]
@@ -480,6 +509,7 @@ class TerranHybridBot(BotAI):
             f"TIMELINE scans={self._scans}"
             f" bunkers={len(self.structures(UnitTypeId.BUNKER))}"
             f" turrets={len(self.structures(UnitTypeId.MISSILETURRET))}"
-            f" medivacs={len(self.units(UnitTypeId.MEDIVAC))} "
+            f" medivacs={len(self.units(UnitTypeId.MEDIVAC))}"
+            f" opening={self.opening_name} enemy={','.join(self._reads) or 'UNKNOWN'} "
             + " ".join(self._timeline)
         )

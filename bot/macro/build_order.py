@@ -40,6 +40,8 @@ import math
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
+from bot.macro.scouting import THREATENING, Composition, Opening, marauder_share
+
 
 class Intent(Enum):
     """One macro decision. An intent may appear several times in a plan, once
@@ -48,6 +50,8 @@ class Intent(Enum):
     TRAIN_WORKER = auto()
     BUILD_SUPPLY = auto()
     BUILD_BARRACKS = auto()
+    BUILD_PROXY_BARRACKS = auto()
+    """A Barracks near the enemy instead of at home."""
     BUILD_REFINERY = auto()
     BUILD_FACTORY = auto()
     BUILD_STARPORT = auto()
@@ -135,6 +139,9 @@ class MacroState:
     missile_turrets_pending: int = 0
 
     army_supply: float = 0.0
+    garrison_supply: float = 0.0
+    """Infantry sitting in Bunkers. Not in ``army_supply``: it holds its Bunker
+    but goes nowhere."""
     enemy_army_supply_seen: float = 0.0
     enemy_army_supply_known: float = 0.0
     marines: int = 0
@@ -163,6 +170,18 @@ class MacroState:
 
     cloak_tech_seen: bool = False
     """The enemy has shown cloaked or burrowing attackers at some point."""
+
+    enemy_opening: Opening = Opening.UNKNOWN
+    enemy_composition: Composition = Composition()
+    """The enemy army we know of, by what it takes to fight it."""
+
+    enemy_army_unseen_seconds: float = 0.0
+    """Time since we last saw any of the enemy's army."""
+
+    proxies: int = 0
+    """Enemy buildings standing near one of our bases..."""
+    proxy_guns: int = 0
+    """...and how many of them are finished and shoot."""
 
     enemy_base_known: bool = False
     scout_sent: bool = False
@@ -208,6 +227,7 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.TRAIN_WORKER: "SCV",
     Intent.BUILD_SUPPLY: "SUPPLYDEPOT",
     Intent.BUILD_BARRACKS: "BARRACKS",
+    Intent.BUILD_PROXY_BARRACKS: "BARRACKS",
     Intent.BUILD_REFINERY: "REFINERY",
     Intent.BUILD_FACTORY: "FACTORY",
     Intent.BUILD_STARPORT: "STARPORT",
@@ -328,7 +348,10 @@ class MacroConfig:
     """While attacking, an enemy force at home smaller than this is left to
     the reinforcements gathering there rather than recalling the army."""
 
-    scout_at_seconds: float = 60.0
+    scout_at_seconds: float = 25.0
+    """Early enough to be in the enemy main at about 1:10, which is when the
+    difference between an expansion and an early attack becomes visible, and
+    before our own first Barracks has to choose between a Reactor and Marines."""
 
     bunkers: int = 1
     """Bunkers in front of the forward base once the expansion is down. One is
@@ -348,6 +371,18 @@ class MacroConfig:
     """...and so is this much enemy army seen anywhere before
     ``rush_scout_seconds`` (16 Zerglings, 8 Marines, 4 Zealots): an economic
     opening has two Queens or a couple of units by then."""
+
+    rush_read_until_seconds: float = 240.0
+    """...and so is an opening the scout recognised as one, until this time."""
+
+    proxy_until_seconds: float = 420.0
+    militia_per_proxy: int = 4
+    proxy_militia_max: int = 8
+    """SCVs sent against buildings going up next to us: four are enough to kill
+    a Photon Cannon before it finishes. Once a gun is finished they stay away."""
+
+    army_per_proxy_gun: float = 8.0
+    """Infantry needed per finished gun before attacking it."""
 
     rush_hold_seconds: float = 120.0
     """How long the alert lasts after the last sign of the rush."""
@@ -382,7 +417,45 @@ class MacroConfig:
     shoot what is killing it is worth nothing."""
 
     turrets_per_base: int = 1
-    """Missile Turrets in each mineral line once cloaked units have been seen."""
+    """Missile Turrets in each mineral line once cloaked units or an air force
+    have been seen."""
+
+    air_threat_supply: float = 6.0
+
+    recon_from_seconds: float = 330.0
+    recon_every_seconds: float = 150.0
+    recon_unseen_seconds: float = 75.0
+    """From then on, spend a scan on the enemy this often, but only if their
+    army has not been seen for a while anyway. Costs one MULE each time."""
+
+    proxy_barracks: int = 0
+    """The first Barracks go up near the enemy, this many of them."""
+
+    expand_from_seconds: float = 0.0
+    refinery_from_seconds: float = 0.0
+    until_seconds: float = math.inf
+    """An opening ends here; the standard build takes over."""
+
+
+OPENINGS: dict[str, MacroConfig] = {
+    "standard": MacroConfig(),
+    # Two Barracks next to the enemy, Marines straight into their mineral line,
+    # and an expansion behind it.
+    "proxy": MacroConfig(
+        proxy_barracks=2, one_base_barracks=3, bunkers=0, marauder_ratio=0.0,
+        expand_at_supply=17, expand_from_seconds=165.0, refinery_from_seconds=150.0,
+        attack_army_supply=5.0, attack_enemy_margin=0.8, attack_requires_stim_until=0.0,
+        retreat_army_supply=3.0, retreat_fraction=0.3, until_seconds=300.0,
+    ),
+    # Four Barracks at home on one base, one push before the enemy has teched.
+    "marines": MacroConfig(
+        one_base_barracks=4, bunkers=0, marauder_ratio=0.0,
+        expand_from_seconds=230.0, refinery_from_seconds=200.0,
+        attack_army_supply=14.0, attack_enemy_margin=1.0, attack_requires_stim_until=0.0,
+        retreat_army_supply=6.0, retreat_fraction=0.35, until_seconds=330.0,
+    ),
+}
+"""Ways to open the game. Each is a set of tunables for the first minutes."""
 
 
 class _Budget:
@@ -429,6 +502,7 @@ class MacroPlanner:
 
     def __init__(self, config: MacroConfig | None = None):
         self.cfg = config or MacroConfig()
+        self._last_recon = 0.0
         # The stance has memory: an attack, once begun, continues until the
         # army has taken real losses rather than until it dips under the
         # threshold that started it.
@@ -442,6 +516,8 @@ class MacroPlanner:
     # ------------------------------------------------------------------
 
     def plan(self, s: MacroState) -> list[Intent]:
+        if s.game_seconds >= self.cfg.until_seconds:
+            self.cfg = MacroConfig()
         intents: list[Intent] = []
         budget = _Budget(s.minerals, s.vespene, s.prices)
 
@@ -474,7 +550,7 @@ class MacroPlanner:
             if self.bunkers_wanted(s):
                 want(Intent.BUILD_BUNKER, reserve=False)
             if self.barracks_wanted(s):
-                want(Intent.BUILD_BARRACKS, reserve=False)
+                want(self._barracks_intent(s), reserve=False)
             intents.append(self.stance(s))
             return intents
 
@@ -488,7 +564,7 @@ class MacroPlanner:
         for _ in range(self.mules_wanted(s, scans)):
             want(Intent.CALL_MULE)
 
-        if s.enemy_in_our_base:
+        if s.enemy_in_our_base or s.proxies:
             # A small raid: keep the economy going but put the army on it.
             intents.append(Intent.DEFEND)
             intents.extend([Intent.MILITIA] * self.militia_wanted(s))
@@ -507,8 +583,8 @@ class MacroPlanner:
         if self.turrets_wanted(s):
             want(Intent.BUILD_MISSILE_TURRET)
 
-        for _ in range(self.barracks_wanted(s)):
-            want(Intent.BUILD_BARRACKS)
+        for n in range(self.barracks_wanted(s)):
+            want(self._barracks_intent(s, n))
 
         if self.needs_refinery(s):
             want(Intent.BUILD_REFINERY)
@@ -551,8 +627,11 @@ class MacroPlanner:
         if now < cfg.rush_window_seconds:
             at_home = s.enemy_in_our_base and s.base_threat_supply >= cfg.rush_threat_supply
             scouted = now < cfg.rush_scout_seconds and s.enemy_army_supply_known >= cfg.rush_army_supply
-            if at_home or scouted:
+            read = now < cfg.rush_read_until_seconds and s.enemy_opening in THREATENING
+            if at_home or scouted or read:
                 self._rush_until = now + cfg.rush_hold_seconds
+        if s.proxies and now < cfg.proxy_until_seconds:
+            self._rush_until = now + cfg.rush_hold_seconds
         return now <= self._rush_until
 
     def bunkers_wanted(self, s: MacroState) -> int:
@@ -571,12 +650,33 @@ class MacroPlanner:
     def scans_wanted(self, s: MacroState) -> int:
         """1 when an Orbital should scan now. Remembers when it last asked, so
         call it once per step (``plan`` does)."""
-        if not s.hidden_threat or s.orbital_energy_charges < 1:
+        if s.orbital_energy_charges < 1:
             return 0
         if s.game_seconds - self._last_scan < self.cfg.scan_cooldown_seconds:
             return 0
+        if not s.hidden_threat and not self._recon_due(s):
+            return 0
         self._last_scan = s.game_seconds
         return 1
+
+    def _recon_due(self, s: MacroState) -> bool:
+        """Is it worth a scan to see what the enemy is making? Never while a
+        charge is being kept for cloaked units and it is the last one."""
+        cfg = self.cfg
+        now = s.game_seconds
+        if now < cfg.recon_from_seconds or self.attacking or s.enemy_in_our_base:
+            return False
+        if now - self._last_recon < cfg.recon_every_seconds:
+            return False
+        if s.enemy_army_unseen_seconds < cfg.recon_unseen_seconds:
+            return False
+        if s.cloak_tech_seen and s.orbital_energy_charges <= cfg.scan_reserve:
+            return False
+        self._last_recon = now
+        return True
+
+    def air_threat(self, s: MacroState) -> bool:
+        return s.enemy_composition.air >= self.cfg.air_threat_supply
 
     def mules_wanted(self, s: MacroState, scans: int = 0) -> int:
         """Energy charges to spend on MULEs: all of them, until the enemy has
@@ -586,7 +686,9 @@ class MacroPlanner:
 
     def turrets_wanted(self, s: MacroState) -> int:
         """1 when a Missile Turret should be started now, else 0."""
-        if not s.cloak_tech_seen or s.engineering_bays < 1 or s.missile_turrets_pending > 0:
+        if not (s.cloak_tech_seen or self.air_threat(s)):
+            return 0
+        if s.engineering_bays < 1 or s.missile_turrets_pending > 0:
             return 0
         return 1 if s.missile_turrets < s.bases * self.cfg.turrets_per_base else 0
 
@@ -598,12 +700,18 @@ class MacroPlanner:
         defence is meant to protect.
         """
         cfg = self.cfg
+        spare = max(0, s.workers - cfg.militia_keep_mining)
+        if (
+            s.proxies and not s.proxy_guns and not s.enemy_in_our_base
+            and s.game_seconds < cfg.proxy_until_seconds
+            and s.army_supply < cfg.army_per_proxy_gun
+        ):
+            return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:
             return 0
-        deficit = s.base_threat_melee_supply - s.army_supply
+        deficit = s.base_threat_melee_supply - s.army_supply - s.garrison_supply
         if deficit <= 0.0:
             return 0
-        spare = max(0, s.workers - cfg.militia_keep_mining)
         return min(math.ceil(deficit * cfg.militia_per_supply), cfg.militia_max, spare)
 
     def supply_growth_per_second(self, s: MacroState) -> float:
@@ -668,7 +776,7 @@ class MacroPlanner:
         total = s.bases + s.bases_pending
         if total >= cfg.max_bases or s.bases_pending > 0:
             return False
-        if s.enemy_in_our_base:
+        if s.enemy_in_our_base or s.game_seconds < cfg.expand_from_seconds:
             return False
         if self.rush_active and s.army_supply < cfg.rush_safe_army_supply:
             return False
@@ -682,7 +790,7 @@ class MacroPlanner:
 
     def needs_refinery(self, s: MacroState) -> bool:
         cfg = self.cfg
-        if s.barracks + s.barracks_pending < 1:
+        if s.barracks + s.barracks_pending < 1 or s.game_seconds < cfg.refinery_from_seconds:
             return False
         if s.refineries >= cfg.max_refineries_per_base * max(1, s.bases):
             return False
@@ -729,6 +837,10 @@ class MacroPlanner:
         missing = self.barracks_target(s) - (s.barracks + s.barracks_pending)
         room = self.cfg.max_barracks_pending - s.barracks_pending
         return max(0, min(missing, room))
+
+    def _barracks_intent(self, s: MacroState, ordered: int = 0) -> Intent:
+        have = s.barracks + s.barracks_pending + ordered
+        return Intent.BUILD_PROXY_BARRACKS if have < self.cfg.proxy_barracks else Intent.BUILD_BARRACKS
 
     def techlab_target(self, s: MacroState) -> int:
         if s.barracks < 2:
@@ -789,7 +901,7 @@ class MacroPlanner:
         if total_bases >= 2 and s.barracks >= 3 and stim_started:
             if s.game_seconds >= cfg.engineering_bay_seconds:
                 bay_target = 2 if s.bases >= 3 else 1
-        if s.cloak_tech_seen and s.barracks >= 2:
+        if (s.cloak_tech_seen or self.air_threat(s)) and s.barracks >= 2:
             # Turrets need it, and the scans will not last.
             bay_target = max(bay_target, 1)
         if bays < bay_target:
@@ -852,10 +964,11 @@ class MacroPlanner:
         slots = max(0, s.barracks_slots_free - bare_reserved)
         techlab_slots = min(s.barracks_techlab_slots_free, slots)
         marines, marauders = s.marines, s.marauders
+        wanted = marauder_share(s.enemy_composition, self.cfg.marauder_ratio)
         for _ in range(techlab_slots):
             total = marines + marauders
             share = (marauders / total) if total else 0.0
-            if share >= self.cfg.marauder_ratio:
+            if share >= wanted:
                 continue
             # With gas to burn, hold the Tech Lab for a Marauder even if that
             # means waiting a moment for minerals: otherwise Marines at half
@@ -903,6 +1016,11 @@ class MacroPlanner:
         ):
             self.attacking = False
             return Intent.DEFEND
+        if s.proxies and not self.attacking and s.game_seconds < cfg.proxy_until_seconds:
+            # Guns next to our base are taken out in one go or not at all:
+            # Marines walking into them one by one is how a Cannon rush wins.
+            strong = s.army_supply >= s.proxy_guns * cfg.army_per_proxy_gun
+            return Intent.DEFEND if strong else Intent.RALLY
         if self.attacking:
             self._attack_peak = max(self._attack_peak, s.army_supply)
             floor = max(cfg.retreat_army_supply, cfg.retreat_fraction * self._attack_peak)
