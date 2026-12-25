@@ -307,6 +307,7 @@ bot/
   macro/build_order.py    pure decision logic (offline-testable)
   macro/executor.py       Intent → sc2 orders
   macro/placement.py      building placement geometry (pure)
+  macro/scouting.py       scouting route, memory of enemy buildings, reading the opening (pure)
   tactics/army.py         army movement outside fights: squads, regroup, hunt (pure)
   micro/encoder.py        83-dim observation (shared with training)
   micro/actions.py        13-action space (shared with training)
