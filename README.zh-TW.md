@@ -311,6 +311,7 @@ bot/
   macro/build_order.py    純決策邏輯（可離線測試）
   macro/executor.py       把意圖轉成 sc2 指令
   macro/placement.py      建築擺放的幾何（純函式）
+  macro/scouting.py       偵查路線、記住看過的敵方建築、判讀對手開局（純函式）
   tactics/army.py         交戰以外的部隊移動：分隊、集結、搜索（純函式）
   micro/encoder.py        83 維觀測（與訓練共用）
   micro/actions.py        13 個動作（與訓練共用）
@@ -331,6 +332,7 @@ train/                    不會出貨，需要 torch
   export.py               ONNX 匯出
   train_micro.py          訓練進入點（--resume-from 可從舊的 checkpoint 分支出新的訓練）
 evaluation/arena.py       對局、Wilson 區間、A/B 判定；`python -m evaluation.arena run|report`
+evaluation/sparring.py    跟會偷襲的陪練 bot 對打：光砲、前置傳送門、前置兵營、12 池、工兵快攻
 evaluation/batch.py       批次排程、續跑、重試、來源檢查
 docs/PLAYING.md           怎麼開對局、自己跟 bot 打、看 replay
 docs/reports/             micro-train、macro、eval-pack 三份報告（2026-12）
