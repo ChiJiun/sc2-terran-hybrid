@@ -85,7 +85,7 @@ class ReadConfig:
     the Hatchery; the ordinary one starts around 0:45."""
 
     zerg_natural_by: float = 80.0
-    natural_by: float = 115.0
+    natural_by: float = 105.0
     """An economic opening has its second base under construction by now."""
 
     look_seconds: float = 14.0

@@ -400,7 +400,10 @@ class MacroExecutor:
         self.memory.observe(
             now,
             [Sighting(s.type_id.name, s.position.x, s.position.y, s.build_progress) for s in visible],
-            sees_main=b.is_visible(b.enemy_start_locations[0]),
+            sees_main=any(
+                w.tag in self._walkers and w.distance_to(b.enemy_start_locations[0]) < 16.0
+                for w in b.workers
+            ) if self._walkers else False,
             sees_natural=self.enemy_natural is not None and b.is_visible(self.enemy_natural),
         )
         race = b.enemy_race.name if b.enemy_race else ""
