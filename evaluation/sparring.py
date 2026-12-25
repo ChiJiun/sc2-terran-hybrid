@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import time
+import traceback
 from pathlib import Path
 
 from sc2.bot_ai import BotAI
@@ -265,7 +266,7 @@ def play(name: str, *, map_name: str, seed: int, micro: str, model: str | None,
     from sc2.main import run_game
     from sc2.player import Bot
 
-    from evaluation.arena import _instrumented_bot, classify_outcome, larger_ws_messages
+    from evaluation.arena import _game_seconds, _instrumented_bot, classify_outcome, larger_ws_messages
 
     os.environ["MICRO_MODE"] = micro
     os.environ["OPENING"] = opening
@@ -281,6 +282,7 @@ def play(name: str, *, map_name: str, seed: int, micro: str, model: str | None,
                 realtime=False, random_seed=seed, game_time_limit=limit, save_replay_as=replay,
             )
     except Exception as exc:
+        traceback.print_exc()
         error = f"{type(exc).__name__}: {exc}"
     won, problem = classify_outcome(
         requested_mode=micro, outcome=ours.eval_result, bot_exception=ours.eval_exception,
@@ -290,7 +292,7 @@ def play(name: str, *, map_name: str, seed: int, micro: str, model: str | None,
     return {
         "opponent": name, "map_name": map_name, "seed": seed, "opening": opening, "micro": micro,
         "won": won, "result": ours.eval_result, "error": problem, "post_game_error": error,
-        "game_seconds": round(float(ours.time), 1), "wall_seconds": round(time.time() - started, 1),
+        "game_seconds": round(_game_seconds(ours), 1), "wall_seconds": round(time.time() - started, 1),
     }
 
 
