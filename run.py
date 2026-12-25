@@ -210,8 +210,10 @@ def _run_local(
 
     bot = Bot(Race.Terran, TerranHybridBot())
     if versus_human:
-        # Human first so the window follows your player slot.
-        players = [Human(Race[opponent_race]), bot]
+        # Human first so the window follows your player slot. Full screen because
+        # a window's top and bottom edges end up off the screen or behind the
+        # taskbar, and the camera only scrolls when the mouse reaches them.
+        players = [Human(Race[opponent_race], fullscreen=True), bot]
         realtime = True  # a human cannot play faster than real time
     else:
         players = [
@@ -739,7 +741,7 @@ def _run_net_join(
     player = Human(Race[race])
 
     async def play():
-        async with SC2Process() as server:
+        async with SC2Process(fullscreen=True) as server:
             shared_map = await _hand_map_to_client(server, map_name)
             identity = await _net_identity(server, shared_map)
             print(f"Connecting to {host} port {port} ...", flush=True)
