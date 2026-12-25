@@ -216,6 +216,18 @@ def at(name, x, y=0.0, progress=1.0):
     return Sighting(name, x, y, progress)
 
 
+def test_barracks_in_the_open_on_our_side_are_a_proxy():
+    m = EnemyMemory(HOME, ENEMY)
+    m.observe(75.0, [Sighting("BARRACKS", 70.0, 70.0, 0.5)], sees_main=False, sees_natural=False)
+    v = m.view("Terran", 75.0)
+    # Too far away to send SCVs at, near enough to know what is coming.
+    assert (v.proxies, v.forward) == (0, 1)
+    assert read_opening(v) is Opening.PROXY
+    m = EnemyMemory(HOME, ENEMY)
+    m.observe(75.0, [Sighting("BARRACKS", 120.0, 120.0, 0.5)], sees_main=False, sees_natural=False)
+    assert m.view("Terran", 75.0).forward == 0
+
+
 def test_a_cannon_shoots_only_when_finished_and_powered():
     ready, growing = at("PHOTONCANNON", 12), at("PHOTONCANNON", 13, progress=0.9)
     assert armed([ready, growing]) == []

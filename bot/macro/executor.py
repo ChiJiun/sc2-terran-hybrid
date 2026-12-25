@@ -27,6 +27,7 @@ from bot.macro.scouting import (
     EnemyMemory,
     Opening,
     Route,
+    THREATENING,
     Sighting,
     armed,
     composition,
@@ -1167,8 +1168,12 @@ class MacroExecutor:
         enemy = b.enemy_start_locations[0]
         front = min(b.townhalls, key=lambda t: (t.position.distance_to(enemy), t.tag))
         on_one_base = front.position.distance_to(b.start_location) < 5.0
-        if on_one_base and self._pending(U.COMMANDCENTER) > 0:
-            # The expansion is on its way: wait and cover that instead.
+        if (
+            on_one_base and self._pending(U.COMMANDCENTER) > 0
+            and self.opening not in THREATENING
+        ):
+            # The expansion is on its way: wait and cover that instead. Not
+            # when an early attack is coming, which arrives before it is done.
             return None
         ramp = getattr(b, "main_base_ramp", None)
         if on_one_base and ramp is not None:

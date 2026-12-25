@@ -76,6 +76,8 @@ class EnemyView:
     forge: bool = False
     proxies: int = 0
     """Enemy buildings standing near one of our bases."""
+    forward: int = 0
+    """Production nearer to our start than to theirs, however far from both."""
 
 
 @dataclass
@@ -102,7 +104,7 @@ def read_opening(v: EnemyView, cfg: ReadConfig | None = None) -> Opening:
     """The enemy's opening, judged from ``v``. Says ``UNKNOWN`` rather than
     guess: a wrong alarm costs an expansion delayed by a minute or more."""
     cfg = cfg or ReadConfig()
-    if v.proxies > 0 and v.now < cfg.proxy_until:
+    if (v.proxies or v.forward) and v.now < cfg.proxy_until:
         return Opening.PROXY
 
     if v.race == "Zerg":
@@ -362,8 +364,11 @@ class EnemyMemory:
         if b.name in NOT_AN_ATTACK or b.name in TOWNHALLS:
             return False
         ours = math.hypot(b.x - self.home[0], b.y - self.home[1])
-        theirs = math.hypot(b.x - self.enemy[0], b.y - self.enemy[1])
-        return ours < PROXY_RADIUS and ours < theirs
+        return ours < PROXY_RADIUS and self._on_our_side(b)
+
+    def _on_our_side(self, b: Sighting) -> bool:
+        ours = math.hypot(b.x - self.home[0], b.y - self.home[1])
+        return ours < math.hypot(b.x - self.enemy[0], b.y - self.enemy[1])
 
     def proxies(self) -> list[Sighting]:
         return [b for b in self._buildings.values() if self.is_proxy(b)]
@@ -380,4 +385,5 @@ class EnemyMemory:
             first_production_started=self._production_started,
             forge="FORGE" in names,
             proxies=len(self.proxies()),
+            forward=sum(b.name in PRODUCTION and self._on_our_side(b) for b in self._buildings.values()),
         )
