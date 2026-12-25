@@ -13,6 +13,7 @@ from bot.tactics.army import (
     ENEMY_RADIUS,
     FIGHT_RADIUS,
     Hunt,
+    Sweep,
     Regroup,
     Role,
     Squads,
@@ -262,3 +263,45 @@ def test_healers_do_not_overshoot_home_when_the_fight_is_on_top_of_it():
     xy = as_xy([(11, 10), (12, 10)])
     x, y = support_point(xy, np.array([True, True]), (10.0, 10.0), standoff=3.0)
     assert (x, y) == (11.5, 10.0)
+
+
+def test_an_army_that_cannot_reach_a_stop_goes_on_to_the_next():
+    """Forty units do not fit around one point: their middle stayed 9 away and
+    a won game was called a draw."""
+    h = Hunt(patience=10.0)
+    stuck = (150.0, 141.0)
+    seen = [h.target(stuck, [], ENEMY_START, EXPANSIONS, now=float(t)) for t in range(13)]
+    assert seen[0] == ENEMY_START
+    assert seen[9] == ENEMY_START
+    assert seen[-1] == (140.0, 130.0)
+
+
+def test_a_slow_army_is_not_a_stuck_one():
+    h = Hunt(patience=10.0)
+    for t in range(60):
+        assert h.target((20.0 + 1.5 * t, 150.0), [], ENEMY_START, EXPANSIONS, now=float(t)) == ENEMY_START
+
+
+def test_a_fight_on_the_way_does_not_count_as_being_stuck():
+    h = Hunt(patience=10.0)
+    h.target((100.0, 100.0), [], ENEMY_START, EXPANSIONS, now=0.0)
+    assert h.target((100.0, 100.0), [], ENEMY_START, EXPANSIONS, now=60.0) == ENEMY_START
+
+
+def test_the_sweep_sends_units_to_different_places():
+    s = Sweep(size=3)
+    at = {t: (20.0, 20.0) for t in range(1, 9)}
+    first = s.targets(at, 3, ENEMY_START, EXPANSIONS, 0.0)
+    assert len(first) == 3 and len(set(first.values())) == 3
+    # The same units keep going, and one that died is replaced.
+    again = s.targets(at, 3, ENEMY_START, EXPANSIONS, 1.0)
+    assert again == first
+    lost = next(iter(first))
+    left = {t: p for t, p in at.items() if t != lost}
+    after = s.targets(left, 3, ENEMY_START, EXPANSIONS, 2.0)
+    assert len(after) == 3 and lost not in after
+    assert set(after.values()) == set(first.values())
+
+
+def test_the_sweep_leaves_a_small_army_together():
+    assert Sweep().targets({1: (0.0, 0.0)}, 0, ENEMY_START, EXPANSIONS, 0.0) == {}

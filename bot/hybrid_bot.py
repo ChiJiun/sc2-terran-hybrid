@@ -35,6 +35,7 @@ from bot.tactics.army import (
     Regroup,
     Role,
     Squads,
+    Sweep,
     as_xy,
     centre_and_spread,
     engaged_masks,
@@ -47,6 +48,7 @@ COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 
 TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
+SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
 TANK_POST_RADIUS = 9.0
 """A Tank this close to the rally point digs in there while the army waits."""
 
@@ -137,6 +139,7 @@ class TerranHybridBot(BotAI):
         self.squads = Squads()
         self.regroup = Regroup()
         self.hunt = Hunt()
+        self.sweep = Sweep()
         self.siege = SiegeControl()
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
@@ -390,6 +393,8 @@ class TerranHybridBot(BotAI):
             return
 
         main = np.fromiter((r is Role.MAIN for r in roles), dtype=bool, count=len(units))
+        sweeping = self._sweep(units, xy, main)
+        main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
         main_fighting = fighting & main
@@ -413,7 +418,9 @@ class TerranHybridBot(BotAI):
             if fighting[i]:
                 continue
             role = roles[i]
-            if role is Role.MAIN:
+            if unit.tag in sweeping:
+                self._march(unit, Point2(sweeping[unit.tag]), attack=True)
+            elif role is Role.MAIN:
                 self._march(unit, main_goal, attack=True)
             elif threat is not None:
                 # A raid too small to recall the army for: reinforcements
@@ -423,6 +430,21 @@ class TerranHybridBot(BotAI):
                 self._march(unit, centre_point, attack=True)
             else:
                 self._march(unit, rally, attack=True)
+
+    def _sweep(self, units, xy, main) -> dict[int, tuple[float, float]]:
+        """Units to send looking for the last enemy buildings, and where to."""
+        if self.enemy_structures or not self.hunt.searching or self._expansions is None:
+            self.sweep.reset()
+            return {}
+        quick = {
+            u.tag: (float(xy[i][0]), float(xy[i][1]))
+            for i, u in enumerate(units)
+            if (main[i] or u.tag in self.sweep) and u.type_id in SWEEPERS
+        }
+        start = self.enemy_start_locations[0]
+        return self.sweep.targets(
+            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time)
+        )
 
     def _march(
         self, unit, dest: Point2, *, attack: bool, arrived: float = MARCH_ARRIVED
@@ -524,7 +546,9 @@ class TerranHybridBot(BotAI):
         start = self.enemy_start_locations[0]
         structures = [(s.position.x, s.position.y) for s in self.enemy_structures]
         return Point2(
-            self.hunt.target(army_centre, structures, (start.x, start.y), self._expansions)
+            self.hunt.target(
+                army_centre, structures, (start.x, start.y), self._expansions, float(self.time)
+            )
         )
 
     def _proxying(self) -> bool:

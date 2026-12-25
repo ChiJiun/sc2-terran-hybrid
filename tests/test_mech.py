@@ -126,3 +126,13 @@ def test_a_dug_in_tank_waits_for_the_enemy_to_be_gone():
     assert dig(c, 0.0, sieged=True, enemies=(10.0,), now=2.5) is Dig.KEEP
     assert dig(c, 0.0, sieged=True, now=5.0) is Dig.KEEP
     assert dig(c, 0.0, sieged=True, enemies=(1.0,), now=6.0) is Dig.OUT  # cannot hit it
+
+
+def test_money_that_piles_up_buys_more_factories():
+    p = planner("mech")
+    s = state(bases=4, workers=66, factories=6, factory_techlabs=4, factory_reactors=2)
+    assert p.factory_target(s) == 7
+    assert p.factory_target(replace(s, factory_techlab_slots_free=1)) == 6
+    assert p.factory_target(replace(s, factories_pending=1)) == 6
+    assert p.factory_target(replace(s, minerals=300)) == 6
+    assert p.factory_target(replace(s, factories=10)) == 10

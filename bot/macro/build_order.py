@@ -111,6 +111,8 @@ class MacroState:
     ideal_workers: int = 0
     bases: int = 0
     bases_pending: int = 0
+    bases_mined_out: int = 0
+    """How many of ``bases`` have next to no minerals left."""
     townhalls_idle: int = 0
     plain_command_centers_idle: int = 0
     orbital_energy_charges: int = 0
@@ -484,6 +486,11 @@ class MacroConfig:
     """Above 0 the army is made in Factories, and Barracks stop at this many."""
 
     max_factories: int = 1
+    max_factories_floating: int = 10
+    """With an all-Factory army, money that piles up buys Factories up to this
+    many, one at a time."""
+
+    float_vespene: int = 300
     third_refinery_workers: int = 28
     all_refineries_workers: int = 34
     tanks_per_thor: int = 3
@@ -850,7 +857,7 @@ class MacroPlanner:
     def should_expand(self, s: MacroState) -> bool:
         cfg = self.cfg
         total = s.bases + s.bases_pending
-        if total >= cfg.max_bases or s.bases_pending > 0:
+        if total - s.bases_mined_out >= cfg.max_bases or s.bases_pending > 0:
             return False
         if s.enemy_in_our_base or s.game_seconds < cfg.expand_from_seconds:
             return False
@@ -933,6 +940,14 @@ class MacroPlanner:
             return 0
         if self.is_mech:
             target = 1 if s.workers < 26 else 3 if s.bases < 3 else cfg.max_factories
+            if (
+                s.factories >= cfg.max_factories
+                and s.minerals >= 2 * cfg.float_minerals
+                and s.vespene >= cfg.float_vespene
+                and s.factory_techlab_slots_free + s.factories_bare_idle == 0
+                and s.factories_pending == 0
+            ):
+                return min(s.factories + 1, cfg.max_factories_floating)
         else:
             if s.barracks < 2:
                 return 0

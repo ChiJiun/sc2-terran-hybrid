@@ -1070,3 +1070,11 @@ def test_no_medivacs_in_an_emergency(planner: MacroPlanner):
             enemy_in_our_base=True, base_threat_supply=30.0)
     assert planner.is_emergency(s)
     assert Intent.TRAIN_MEDIVAC not in planner.plan(s)
+
+
+def test_replaces_a_base_that_is_mined_out(planner: MacroPlanner):
+    full = planner.cfg.max_bases
+    assert planner.should_expand(state(bases=full, bases_mined_out=1, workers=60, ideal_workers=60))
+    assert not planner.should_expand(
+        state(bases=full + 1, bases_mined_out=1, workers=60, ideal_workers=60)
+    )

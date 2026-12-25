@@ -124,6 +124,10 @@ _MILITIA_LEAVE_HEALTH = 15.0
 a dead SCV costs more than the damage its last two hits would have done."""
 
 _TYPE_MEMORY_SECONDS = 240.0
+
+_MINED_OUT_BELOW = 2500
+"""Minerals left at a base when its replacement is due: a full base brings in
+some 900 a minute, and a Command Center takes 71 seconds plus the walk."""
 """How long an enemy unit counts towards what the enemy army is made of."""
 
 _SCOUT_LEAVE_HEALTH = 18.0
@@ -363,6 +367,7 @@ class MacroExecutor:
             + sum(g.ideal_harvesters for g in b.gas_buildings.ready),
             bases=townhalls_ready.amount,
             bases_pending=self._pending(U.COMMANDCENTER),
+            bases_mined_out=self._mined_out(townhalls_ready),
             townhalls_idle=townhalls_ready.idle.amount,
             plain_command_centers_idle=b.townhalls(U.COMMANDCENTER).ready.idle.amount,
             orbital_energy_charges=sum(
@@ -941,6 +946,15 @@ class MacroExecutor:
                 lab.research(upgrade)
                 self._claimed.add(lab.tag)
                 return
+
+    def _mined_out(self, townhalls) -> int:
+        """Bases that will be out of minerals before a replacement started now
+        is mining."""
+        fields = self.bot.mineral_field
+        return sum(
+            sum(m.mineral_contents for m in fields.closer_than(10.0, th)) < _MINED_OUT_BELOW
+            for th in townhalls
+        )
 
     def _call_mule(self) -> None:
         b = self.bot
