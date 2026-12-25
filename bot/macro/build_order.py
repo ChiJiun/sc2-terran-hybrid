@@ -383,7 +383,7 @@ class MacroConfig:
     """SCVs sent against buildings going up next to us: six kill a Photon
     Cannon in 13 seconds, less than half of what it takes to build."""
 
-    storm_guns_max: int = 2
+    storm_guns_max: int = 1
     militia_per_storm_gun: int = 8
     """A finished gun that reaches our mineral line kills the SCVs that go on
     mining there. Up to this many are stormed by this many SCVs each; against

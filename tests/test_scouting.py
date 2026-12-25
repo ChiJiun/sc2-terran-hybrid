@@ -21,6 +21,7 @@ from bot.macro.scouting import (
     Opening,
     Route,
     Sighting,
+    armed,
     composition,
     first_target,
     marauder_share,
@@ -203,24 +204,51 @@ def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
     assert p.militia_wanted(early(proxies=1, game_seconds=500.0)) == 0
 
 
-def test_one_or_two_guns_on_our_mineral_line_are_stormed_but_not_more():
+def test_a_single_gun_on_our_mineral_line_is_stormed_but_not_more():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
-    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=1, workers=14)) == 14
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 5
+    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 0
     assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
 
 
-def test_the_only_pylon_goes_first_then_the_gun_nearest_to_done():
-    def at(name, progress, x=10.0):
-        return Sighting(name, x, 0.0, progress)
+def at(name, x, y=0.0, progress=1.0):
+    return Sighting(name, x, y, progress)
 
-    pylon, new, old = at("PYLON", 1.0), at("PHOTONCANNON", 0.2), at("PHOTONCANNON", 0.8)
-    ready = at("PHOTONCANNON", 1.0)
-    assert first_target([new, pylon, ready], (0.0, 0.0)) is pylon
-    assert first_target([new, old, pylon, at("PYLON", 0.5), ready], (0.0, 0.0)) is old
-    assert first_target([ready, pylon, at("PYLON", 0.5)], (0.0, 0.0)) is ready
-    assert first_target([pylon], (0.0, 0.0)) is pylon
-    assert first_target([], (0.0, 0.0)) is None
+
+def test_a_cannon_shoots_only_when_finished_and_powered():
+    ready, growing = at("PHOTONCANNON", 12), at("PHOTONCANNON", 13, progress=0.9)
+    assert armed([ready, growing]) == []
+    assert armed([ready, at("PYLON", 10, progress=0.9)]) == []
+    assert armed([ready, growing, at("PYLON", 10)]) == [ready]
+    assert armed([ready, at("PYLON", 30)]) == []
+    assert armed([at("BUNKER", 10)]) == [at("BUNKER", 10)]
+
+
+def test_the_pylon_that_alone_powers_the_guns_goes_first():
+    home = (0.0, 0.0)
+    pylon, a, b = at("PYLON", 10), at("PHOTONCANNON", 12, progress=0.2), at("PHOTONCANNON", 8, progress=0.8)
+    assert first_target([a, pylon, b], home) is pylon
+    # A second Pylon that is not finished powers nothing yet.
+    assert first_target([a, pylon, b, at("PYLON", 9, 3, 0.5)], home) is pylon
+    # Once it is, neither is worth it any more: the gun nearest to done.
+    assert first_target([a, pylon, b, at("PYLON", 9, 3)], home) is b
+    assert first_target([a, pylon], home) is a
+    assert first_target([pylon, at("PYLON", 5, progress=0.5)], home) is pylon
+    assert first_target([], home) is None
+
+
+def test_scvs_finish_the_building_they_started_on():
+    home = (0.0, 0.0)
+    pylon, second = at("PYLON", 10), at("PYLON", 9, 3)
+    a, b = at("PHOTONCANNON", 12, progress=0.2), at("PHOTONCANNON", 8, progress=0.8)
+    assert first_target([a, pylon, b, second], home, current=pylon) is pylon
+    assert first_target([a, pylon, b, second], home, current=a) is a
+    assert first_target([a, pylon, b], home, current=a) is pylon
+    assert first_target([a, b, second, pylon], home, current=at("PYLON", 40)) is b
+    # ... unless something has started to shoot in the meantime.
+    ready = at("PHOTONCANNON", 11)
+    assert first_target([a, ready, pylon, second], home, current=a) is ready
 
 
 def test_marines_do_not_walk_into_finished_guns_one_by_one():

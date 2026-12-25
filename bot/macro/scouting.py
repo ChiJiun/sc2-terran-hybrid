@@ -256,28 +256,74 @@ def _place(x: float, y: float) -> tuple[int, int]:
     return round(2 * x), round(2 * y)
 
 
+POWER_RADIUS = 6.6
+"""How far a finished Pylon powers what the Protoss build, plus rounding."""
+
+NEEDS_POWER = frozenset({"PHOTONCANNON", "SHIELDBATTERY"})
+
+
+def _powering(gun: Sighting, proxies: Sequence[Sighting]) -> list[Sighting]:
+    return [
+        p for p in proxies
+        if p.name == "PYLON" and p.progress >= 1.0
+        and math.hypot(p.x - gun.x, p.y - gun.y) <= POWER_RADIUS
+    ]
+
+
+def armed(proxies: Sequence[Sighting]) -> list[Sighting]:
+    """The guns next to us that can shoot now: finished, and powered."""
+    return [
+        g for g in proxies
+        if g.name in GUNS and g.progress >= 1.0
+        and (g.name not in NEEDS_POWER or _powering(g, proxies))
+    ]
+
+
 def first_target(
-    proxies: Sequence[Sighting], home: tuple[float, float]
+    proxies: Sequence[Sighting], home: tuple[float, float], current: Sighting | None = None
 ) -> Sighting | None:
     """The enemy building next to us to tear down first.
 
-    A single Pylon powers every Cannon and Gateway around it, so it goes first
-    however many there are. Failing that the gun nearest to being finished,
-    while it cannot shoot yet, then the finished ones, then whatever is left.
+    A finished Pylon that alone powers two guns or more goes first: it costs
+    about as much work as one of them and stops them all. Then the guns that
+    shoot, the guns nearest to being finished, the Pylons, and the rest.
+    ``current`` is what the SCVs are hitting now. They stay on it, unless
+    something they could not know about when they started is worth more: half
+    the work put into two buildings kills neither.
     """
     if not proxies:
         return None
+
+    def near(p: Sighting) -> float:
+        return math.hypot(p.x - home[0], p.y - home[1])
+
+    guns = [p for p in proxies if p.name in GUNS]
+    only: dict[tuple[float, float], int] = {}
+    for gun in guns:
+        source = _powering(gun, proxies) if gun.name in NEEDS_POWER else []
+        if len(source) == 1:
+            spot = (source[0].x, source[0].y)
+            only[spot] = only.get(spot, 0) + 1
+    keys = [p for p in proxies if only.get((p.x, p.y), 0) >= 2]
+    shooting = armed(proxies)
+    if current is not None:
+        same = next((p for p in proxies if _place(p.x, p.y) == _place(current.x, current.y)
+                     and p.name == current.name), None)
+        if same is not None:
+            harmless = not shooting and (same.name == "PYLON" or same.name in GUNS)
+            if same in keys or (not keys and (same in shooting or harmless)):
+                return same
+    if keys:
+        return max(keys, key=lambda p: (only[(p.x, p.y)], -near(p)))
+    if shooting:
+        return min(shooting, key=near)
+    growing = [g for g in guns if g.progress < 1.0]
+    if growing:
+        return max(growing, key=lambda g: (g.progress, -near(g)))
     pylons = [p for p in proxies if p.name == "PYLON"]
-    if len(pylons) == 1 and len(proxies) > 1:
-        return pylons[0]
-
-    def order(p: Sighting):
-        gun = p.name in GUNS
-        done = p.progress >= 1.0
-        near = math.hypot(p.x - home[0], p.y - home[1])
-        return (not (gun and not done), not gun, done, -p.progress if not done else 0.0, near)
-
-    return min(proxies, key=order)
+    if pylons:
+        return max(pylons, key=lambda p: (p.progress, -near(p)))
+    return min(proxies, key=near)
 
 
 class EnemyMemory:

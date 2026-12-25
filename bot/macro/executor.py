@@ -23,12 +23,12 @@ from sc2.position import Point2
 from bot.macro import placement
 from bot.macro.build_order import Intent, MacroState
 from bot.macro.scouting import (
-    GUNS,
     Composition,
     EnemyMemory,
     Opening,
     Route,
     Sighting,
+    armed,
     composition,
     first_target,
     read_opening,
@@ -109,6 +109,8 @@ _TYPE_MEMORY_SECONDS = 240.0
 _SCOUT_LEAVE_HEALTH = 18.0
 _SCOUT_HOME_BY = 150.0
 _PATROL_FROM_SECONDS = 60.0
+_BUILDER_NEAR_PROXY = 16.0
+_CHASERS_PER_BUILDER = 2
 _GUN_REACHES_BASE = 14.0  # range 7 and the mineral line 7 from the townhall
 _PROXY_WALK_SECONDS = 18.0
 """When the builders of a proxy set out: they arrive as the money does."""
@@ -155,6 +157,9 @@ class MacroExecutor:
         self.own_natural: Optional[Point2] = None
         self.proxy_target = None
         """The enemy building next to us that SCVs should go for first."""
+
+        self.proxy_enemy_builders: list = []
+        self._tearing_down: Optional[Sighting] = None
 
         self.proxy_site: Optional[Point2] = None
         self.proxy_builders_wanted = 0
@@ -392,6 +397,7 @@ class MacroExecutor:
         many of those reach one of our mineral lines."""
         b = self.bot
         self.proxy_target = None
+        self.proxy_enemy_builders = []
         if self.memory is None:
             return 0, 0, 0
         now = float(b.time)
@@ -415,16 +421,28 @@ class MacroExecutor:
         proxies = self.memory.proxies()
         if not proxies:
             return 0, 0, 0
-        first = first_target(proxies, self.memory.home)
+        first = self._tearing_down = first_target(
+            proxies, self.memory.home, self._tearing_down
+        )
         spot = Point2((first.x, first.y))
         self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
         if self.threat_position is None:
             self.threat_position = spot
-        guns = [Point2((p.x, p.y)) for p in proxies if p.name in GUNS and p.progress >= 1.0]
+        guns = [Point2((p.x, p.y)) for p in armed(proxies)]
+        self._find_proxy_builders([Point2((p.x, p.y)) for p in proxies])
         on_base = sum(
             any(g.distance_to(t) < _GUN_REACHES_BASE for t in b.townhalls) for g in guns
         )
         return len(proxies), len(guns), on_base
+
+    def _find_proxy_builders(self, spots: list[Point2]) -> None:
+        """Lone enemy workers around their buildings next to us: whoever is
+        putting them up. Killing it stops the attack for a minute."""
+        self.proxy_enemy_builders = [
+            e for e in self.bot.enemy_units
+            if e.type_id in _ENEMY_WORKERS and not e.is_snapshot
+            and any(e.distance_to(p) < _BUILDER_NEAR_PROXY for p in spots)
+        ]
 
     def look_summary(self) -> str:
         """What the scout has seen so far, for the log: townhalls, production
@@ -1019,10 +1037,16 @@ class MacroExecutor:
         elif need < 0:
             far = sorted(self._militia, key=lambda t: -workers[t].distance_to(target))
             self._stand_down(workers, far[:-need])
+        chase: dict[int, object] = {}
+        if self.threat_melee <= 0.0:
+            for builder in self.proxy_enemy_builders[:2]:
+                free = [workers[t] for t in self._militia if t not in chase]
+                free.sort(key=lambda w: w.distance_to(builder))
+                chase.update((w.tag, builder) for w in free[:_CHASERS_PER_BUILDER])
         for tag, last in self._militia.items():
             worker = workers[tag]
             if worker.is_idle or now - last >= _MILITIA_REORDER_SECONDS:
-                worker.attack(target)
+                worker.attack(chase.get(tag, target))
                 self._militia[tag] = now
 
     def _stand_down(self, workers: dict, tags: list[int]) -> None:
