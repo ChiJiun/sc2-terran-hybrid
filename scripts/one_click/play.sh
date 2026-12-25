@@ -40,7 +40,11 @@ Darwin)
         target=aarch64-apple-darwin sum=12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab
     else
         target=x86_64-apple-darwin sum=eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff
-    fi ;;
+    fi
+    # What onnxruntime is built for.
+    case $target in aarch64*) needs=14 ;; *) needs=13 ;; esac
+    macos=$(sw_vers -productVersion)
+    [ "${macos%%.*}" -ge $needs ] || fail "需要 macOS $needs 以上，這台是 $macos。" ;;
 Linux)
     [ "$(uname -m)" = x86_64 ] || fail '星海爭霸 II 只能在 x86_64 的電腦上執行。'
     target=x86_64-unknown-linux-gnu sum=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c ;;
@@ -63,7 +67,7 @@ install_python() {
 imports='import sc2.main, numpy, scipy, aiohttp, onnxruntime'
 if ! "$py" -c "$imports" >/dev/null 2>&1 </dev/null; then
     install_python
-    "$py" -c "$imports" </dev/null || fail '套件裝好了但無法載入。macOS 需要 14 以上（Intel Mac 是 13 以上）。'
+    "$py" -c "$imports" </dev/null || fail '套件裝好了但無法載入。刪掉這裡的 .venv 資料夾再執行一次。'
 fi
 
 find_game() { # Linux only: the Windows game inside a Wine or Lutris prefix
@@ -77,7 +81,10 @@ find_game() { # Linux only: the Windows game inside a Wine or Lutris prefix
 
 find_wine() {
     local wine newest=
-    for wine in "$HOME"/.local/share/lutris/runners/wine/*/bin/wine; do [ -x "$wine" ] && newest=$wine; done
+    for wine in "$HOME"/.local/share/lutris/runners/wine/*/bin/wine; do
+        # The one installed last: version names of different builds do not compare.
+        if [ -x "$wine" ] && { [ -z "$newest" ] || [ "$wine" -nt "$newest" ]; }; then newest=$wine; fi
+    done
     # A Lutris game was installed with a Lutris runner; ~/.wine with the system's.
     case $SC2PATH in "$HOME/.wine/"*) command -v wine || printf '%s\n' "$newest" ;; *) [ -n "$newest" ] && printf '%s\n' "$newest" || command -v wine ;; esac
 }
@@ -88,7 +95,14 @@ if [ "$system" = Linux ] && [ "${SC2PF:-WineLinux}" = WineLinux ]; then
     [ -n "$SC2PATH" ] || fail '找不到星海爭霸 II。暴雪沒有 Linux 版，要先用 Lutris 或 Wine 安裝 Battle.net 與星海，並且開過一次。裝在別的地方的話：SC2PATH="/路徑/StarCraft II" bash play.sh'
     [ -n "${WINE:-}" ] || WINE=$(find_wine)
     [ -n "$WINE" ] || fail '找不到 Wine。請指定：WINE=/路徑/bin/wine bash play.sh'
-    export SC2PF=WineLinux SC2PATH WINE WINEPREFIX="${WINEPREFIX:-${SC2PATH%%/drive_c/*}}"
+    # The prefix is where the game is, whatever the environment says.
+    case $SC2PATH in
+    */drive_c/*) WINEPREFIX=${SC2PATH%%/drive_c/*} ;;
+    *) [ -n "${WINEPREFIX:-}" ] || fail 'SC2PATH 不在 Wine 的 drive_c 裡，請一併指定 WINEPREFIX=/路徑。' ;;
+    esac
+    # python-sc2 closes the games with the wineserver it finds on PATH.
+    export SC2PF=WineLinux SC2PATH WINE WINEPREFIX PATH="$(dirname "$WINE"):$PATH"
+    echo "使用的 Wine：$WINE（要換的話：WINE=/路徑/bin/wine bash play.sh）"
     # The Windows game cannot be relied on to open a Linux path, so the map goes
     # into its own Maps folder, where it is found by name.
     maps=$SC2PATH/Maps
@@ -134,5 +148,7 @@ say '開始載入，可能要一兩分鐘。'
 echo '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
 echo '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
 echo '這個視窗也要開著，關掉對局就會中斷。'
-"$py" run.py --human --map AutomatonLE --race "$race" --micro rl || fail '對局沒有正常結束。'
+replay=$root/replays/$(date +%Y-%m-%d_%H%M)_$race-vs-AI.SC2Replay
+"$py" run.py --human --map AutomatonLE --race "$race" --micro rl --replay "$replay" || fail '對局沒有正常結束。'
+[ ! -f "$replay" ] || echo "回放存在：$replay"
 say '對局結束。想再打一場就重新執行 bash play.sh。'

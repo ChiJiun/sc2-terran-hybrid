@@ -122,8 +122,10 @@ try {
     Write-Host '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
     Write-Host '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
     Write-Host '這個視窗也要開著，關掉對局就會中斷。'
-    & $Py run.py --human --map AutomatonLE --race $Race --micro rl
+    $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmm')_$Race-vs-AI.SC2Replay"
+    & $Py run.py --human --map AutomatonLE --race $Race --micro rl --replay $Replay
     if ($LASTEXITCODE -ne 0) { throw "對局沒有正常結束（代碼 $LASTEXITCODE）。" }
+    if (Test-Path -LiteralPath $Replay) { Write-Host "回放存在：$Replay" }
     Say '對局結束。想再打一場就重新執行 play.bat。'
 }
 catch {

@@ -50,7 +50,7 @@ jobs:
             if echo "$answer" | bash "$APP/play.sh" --setup-only; then echo "went on without consent"; exit 1; fi
           done
           if bash "$APP/play.sh" --setup-only < /dev/null; then echo "went on without consent"; exit 1; fi
-          test -z "$(find "$APP" "$HOME/Games" "$RUNNER_TEMP/StarCraft II" -name '*.SC2Map' 2>/dev/null)"
+          test -z "$(find "$APP" "$HOME/Games" "$RUNNER_TEMP/StarCraft II" \( -name '*.SC2Map' -o -name maps.zip \) 2>/dev/null)"
       - name: Accepting it finishes the install
         run: echo Y | bash "$APP/play.sh" --setup-only
       - name: The second run asks nothing and downloads nothing
@@ -88,6 +88,17 @@ jobs:
         run: |
           Remove-Item HKLM:\SOFTWARE\Python, HKCU:\SOFTWARE\Python -Recurse -Force -ErrorAction SilentlyContinue
           if (Test-Path "$env:ProgramFiles\Python313") { Rename-Item "$env:ProgramFiles\Python313" Python313-hidden }
+      - name: Refusing the licence downloads nothing
+        shell: cmd
+        run: |
+          chcp 65001 >nul
+          set "SC2PATH=%RUNNER_TEMP%\StarCraft II"
+          set "PACK=%CD:\=/%/pack.zip"
+          for /d %%d in ("%RUNNER_TEMP%\*") do if exist "%%d\sc2-terran-ai\play.bat" pushd "%%d\sc2-terran-ai"
+          echo n| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& (Join-Path (Get-Location).ProviderPath 'play.ps1') -SetupOnly -MapUrl ('file:///' + $env:PACK); exit $LASTEXITCODE" && exit /b 1
+          if exist maps\AutomatonLE.SC2Map exit /b 1
+          if exist .sc2-terran-ai-download\maps.zip exit /b 1
+          exit /b 0
       - name: Install with Windows PowerShell 5.1
         shell: cmd
         run: |
