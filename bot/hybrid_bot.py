@@ -138,6 +138,7 @@ class TerranHybridBot(BotAI):
         self._scans = 0
         self._read_opening = Opening.UNKNOWN
         self._reads: list[str] = []
+        self._look_times = [75.0, 100.0, 135.0]
 
     # ------------------------------------------------------------------
 
@@ -185,6 +186,9 @@ class TerranHybridBot(BotAI):
             self._reads.append(f"{state.enemy_opening.name}@{state.game_seconds:.0f}")
         self._stance = intents[-1]
         self._state = state
+        if self._look_times and state.game_seconds >= self._look_times[0]:
+            self._look_times.pop(0)
+            self._reads.append(self.executor.look_summary())
         if state.game_seconds >= 60.0 * len(self._timeline):
             self._timeline.append(self._timeline_entry(state, intents))
         self._scans += intents.count(Intent.SCAN)

@@ -422,6 +422,18 @@ class MacroExecutor:
             self.threat_position = spot
         return len(proxies), sum(p.name in GUNS and p.progress >= 1.0 for p in proxies)
 
+    def look_summary(self) -> str:
+        """What the scout has seen so far, for the log: townhalls, production
+        buildings, seconds in the main, when the natural was last seen, and how
+        many workers are still out looking."""
+        if self.memory is None:
+            return "off"
+        v = self.memory.view("", float(self.bot.time))
+        return (
+            f"{v.now:.0f}s[{v.townhalls}th {v.production}pr {v.main_seen_seconds:.0f}s "
+            f"n{v.natural_seen_at:.0f} w{len(self._walkers)}]"
+        )
+
     def _composition(self) -> Composition:
         now = float(self.bot.time)
         self._enemy_types = {
