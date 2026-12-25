@@ -8,13 +8,15 @@ Macro（建造順序、經濟、擴張、科技）是規則式的。交戰時的
 
 這份文件與英文版 `README.md` 內容相同；兩者有出入時，以英文版與 `docs/reports/` 裡的原始報告為準。
 
-## 跟它對打（Windows）
+## 跟它對打
 
 不用懂程式。需要已安裝、更新到最新版的星海爭霸 II（零售版，免費版即可）。
 
 1. 從 [Releases](../../releases/latest) 下載 `sc2-ai-friend.zip`，按右鍵選「解壓縮全部」。
 2. 打開 `sc2-ai` 資料夾，點兩下 `play.bat`。第一次會自動安裝需要的東西，下載地圖前會請你同意暴雪的授權。
 3. 輸入數字選種族，遊戲會以全螢幕打開。AI 固定玩人族，在你的電腦上執行。
+
+上面是 Windows 的做法。macOS 和 Linux（要用 Wine 或 Lutris 裝星海）改在終端機執行 `bash play.sh`；這兩個系統只測過安裝，還沒有實際開過星海。
 
 詳細步驟與常見問題在 [`scripts/friend/README.md`](scripts/friend/README.md)。想看它打內建電腦，或讓朋友從另一台電腦連進來，看 [`docs/PLAYING.md`](docs/PLAYING.md)。
 

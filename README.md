@@ -6,13 +6,15 @@ A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scri
 
 Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~360 KB ONNX graph that runs on CPU.
 
-## Play against it (Windows)
+## Play against it
 
 No programming needed. You need the retail StarCraft II (the free edition is enough), installed and up to date.
 
 1. Download `sc2-ai-friend.zip` from [Releases](../../releases/latest), right-click it and choose "Extract All".
 2. Open the `sc2-ai` folder and double-click `play.bat`. The first run installs what it needs, and asks you to accept Blizzard's licence before it downloads the map. The prompts are in Traditional Chinese.
 3. Type a number to pick your race (1 Zerg, 2 Protoss, 3 Terran). The game opens full screen. The AI always plays Terran and runs on your computer.
+
+That is for Windows. On macOS, and on Linux with StarCraft II installed through Wine or Lutris, run `bash play.sh` in a terminal instead. On those two only the installation has been tested; no game has been started there yet.
 
 Step by step, in Chinese: [`scripts/friend/README.md`](scripts/friend/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
 
