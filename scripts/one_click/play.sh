@@ -44,11 +44,11 @@ Darwin)
     # What onnxruntime is built for.
     case $target in aarch64*) needs=14 ;; *) needs=13 ;; esac
     macos=$(sw_vers -productVersion)
-    [ "${macos%%.*}" -ge $needs ] || fail "需要 macOS $needs 以上，這台是 $macos。" ;;
+    [ "${macos%%.*}" -ge $needs ] || fail "需要 macOS $needs 以上，這台是 ${macos}。" ;;
 Linux)
     [ "$(uname -m)" = x86_64 ] || fail '星海爭霸 II 只能在 x86_64 的電腦上執行。'
     target=x86_64-unknown-linux-gnu sum=aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c ;;
-*) fail "不支援這個系統：$system。Windows 請改點 play.bat。" ;;
+*) fail "不支援這個系統：${system}。Windows 請改點 play.bat。" ;;
 esac
 
 install_python() {
@@ -95,6 +95,10 @@ if [ "$system" = Linux ] && [ "${SC2PF:-WineLinux}" = WineLinux ]; then
     [ -n "$SC2PATH" ] || fail '找不到星海爭霸 II。暴雪沒有 Linux 版，要先用 Lutris 或 Wine 安裝 Battle.net 與星海，並且開過一次。裝在別的地方的話：SC2PATH="/路徑/StarCraft II" bash play.sh'
     [ -n "${WINE:-}" ] || WINE=$(find_wine)
     [ -n "$WINE" ] || fail '找不到 Wine。請指定：WINE=/路徑/bin/wine bash play.sh'
+    case $WINE in
+    */*) ;;
+    *) WINE=$(command -v "$WINE") || fail '找不到 WINE 指定的程式，請寫完整路徑。' ;;
+    esac
     # The prefix is where the game is, whatever the environment says.
     case $SC2PATH in
     */drive_c/*) WINEPREFIX=${SC2PATH%%/drive_c/*} ;;
@@ -102,7 +106,7 @@ if [ "$system" = Linux ] && [ "${SC2PF:-WineLinux}" = WineLinux ]; then
     esac
     # python-sc2 closes the games with the wineserver it finds on PATH.
     export SC2PF=WineLinux SC2PATH WINE WINEPREFIX PATH="$(dirname "$WINE"):$PATH"
-    echo "使用的 Wine：$WINE（要換的話：WINE=/路徑/bin/wine bash play.sh）"
+    echo "使用的 Wine：${WINE}（要換的話：WINE=/路徑/bin/wine bash play.sh）"
     # The Windows game cannot be relied on to open a Linux path, so the map goes
     # into its own Maps folder, where it is found by name.
     maps=$SC2PATH/Maps
@@ -149,6 +153,10 @@ echo '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，�
 echo '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
 echo '這個視窗也要開著，關掉對局就會中斷。'
 replay=$root/replays/$(date +%Y-%m-%d_%H%M)_$race-vs-AI.SC2Replay
-"$py" run.py --human --map AutomatonLE --race "$race" --micro rl --replay "$replay" || fail '對局沒有正常結束。'
-[ ! -f "$replay" ] || echo "回放存在：$replay"
+"$py" run.py --human --map AutomatonLE --race "$race" --micro rl --replay "$replay"; status=$?
+# The replay is written once the game is decided, so a failure after that is
+# only the two games closing at different moments.
+if [ -f "$replay" ]; then echo "回放存在：$replay"
+elif [ $status -ne 0 ]; then fail '對局沒有正常結束。'
+fi
 say '對局結束。想再打一場就重新執行 bash play.sh。'
