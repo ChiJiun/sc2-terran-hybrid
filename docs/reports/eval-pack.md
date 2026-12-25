@@ -106,7 +106,7 @@ export SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0
 - `even1085`（rl）看起來比 scripted 差，主要是和局很多（20 場有 10 場打到時間上限）。但依判定規則仍未達顯著。
 - 目前沒有證據顯示 RL micro 比 scripted 好。
 
-完整數據在 `evaluation/reports/ab-baseline-mediumhard/`，包括 `summary.md`、`report.json`、`results.jsonl`、`config.json`。
+完整數據在 `evaluation/reports/2026-12-03_early-rl-vs-scripted_mediumhard-zerg/`，包括 `summary.md`、`report.json`、`results.jsonl`、`config.json`。
 
 ### 設定
 
@@ -122,7 +122,7 @@ export SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0
 | arm `v8slight` | rl，v8 剛通過 slight_disadvantage 時的 `ckpt_001793547`（`train_v8.log` 第 802–803 行）匯出的 `rl_v8slight_1793547.onnx`，sha256 `813c79d01cf5cd8c2aa45535cb0c6d3d0a896c071f4f999caf0388a4d51eec1a` |
 | 配對 | 同一張地圖的第 i 場，三個 arm 用同一個引擎 seed |
 
-**為什麼選 MediumHard**：先用 scripted 在 AutomatonLE 探測（`evaluation/reports/probe-difficulty/`，每個難度 2 場）。結果 Medium 2/2 勝，Hard 0/2，VeryHard 0/2，所以選介於 Medium 和 Hard 之間的 MediumHard，避免勝率接近 0% 或 100% 而失去鑑別度。這個探測每個難度只有 2 場，只能用來粗略選難度。
+**為什麼選 MediumHard**：先用 scripted 在 AutomatonLE 探測（`evaluation/reports/2026-11-17_scripted_difficulty-check/`，每個難度 2 場）。結果 Medium 2/2 勝，Hard 0/2，VeryHard 0/2，所以選介於 Medium 和 Hard 之間的 MediumHard，避免勝率接近 0% 或 100% 而失去鑑別度。這個探測每個難度只有 2 場，只能用來粗略選難度。
 
 ### 勝率
 
@@ -176,7 +176,7 @@ export SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0
 
 ```bash
 cd ~/sc2/eval_snapshots/107e08a && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
-  ~/sc2/venv/bin/python -m evaluation.arena run --name ab-baseline-mediumhard \
+  ~/sc2/venv/bin/python -m evaluation.arena run --name 2026-12-03_early-rl-vs-scripted_mediumhard-zerg \
   --out-root /mnt/c/Users/USER/sc2-terran-hybrid/evaluation/reports --code-dir . --games 20 --jobs 1
 ```
 
@@ -333,7 +333,7 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
 
 ### 設定
 
-已寫入 `evaluation/reports/final-ab-harder-veryhard/config.json`：
+已寫入 `evaluation/reports/2026-12-23_rl-m3-vs-scripted_harder-veryhard/config.json`：
 
 - 程式碼：commit `5340444` 的 `git archive` 快照，路徑 `~/sc2/eval_snapshots/5340444`，bot hash `40f47aeacc4a…`。12/22 續跑前重新核對過，快照的 bot hash 和模型 sha256 都和 config.json 一致。
 - arm：
@@ -393,7 +393,7 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
 - 第 0、1 場：24 格全部打完。第 2 場：打完 19 格，缺下面 5 格。第 3–5 場：都沒打。
   - 這是因為批次依「場次編號 → 地圖 → 種族 → 難度 → arm」的順序派場，中途停止時各格大致平衡。
 - 只有 2 場的格：KairosJunctionLE 對 Protoss 的 Harder 與 VeryHard（兩個 arm 都是），以及 `rl` 的 KairosJunctionLE 對 Terran VeryHard。
-- 每格的勝負見 `evaluation/reports/final-ab-harder-veryhard/summary.md` 的「Per cell」表。
+- 每格的勝負見 `evaluation/reports/2026-12-23_rl-m3-vs-scripted_harder-veryhard/summary.md` 的「Per cell」表。
 
 ### 怎麼補完
 
@@ -401,7 +401,7 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
 
 ```bash
 cd ~/sc2/eval_snapshots/5340444 && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
-  ~/sc2/venv/bin/python -m evaluation.arena run --name final-ab-harder-veryhard \
+  ~/sc2/venv/bin/python -m evaluation.arena run --name 2026-12-23_rl-m3-vs-scripted_harder-veryhard \
   --out-root /mnt/c/Users/USER/sc2-terran-hybrid/evaluation/reports --code-dir . --jobs 1
 ```
 
@@ -474,14 +474,14 @@ cd ~/sc2/zip_game_fd17462/bot && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 
 
 ### 設定
 
-已寫入 `evaluation/reports/final-combo-n1-a00facd/config.json`：
+已寫入 `evaluation/reports/2026-12-23_rl-n1-vs-scripted_harder-veryhard/config.json`：
 
 - 程式碼：HEAD `80d7329caf7c67f095ee0f74dcc9cad18d07a50b` 的 `git archive` 快照，路徑 `~/sc2/eval_snapshots/80d7329`，bot hash `1889ecc40947…`。
   - 和 `fd17462` 相比只多了 README 與 `docs/PLAYING.md`，`bot/` 與 `models/policy.onnx` 都相同，所以結果也適用於第 10 節打包的 zip。
 - arm：
   - `scripted`。
   - `rl`：模型 `~/sc2/eval_models/n1_80d7329.onnx`，是從快照複製的 `models/policy.onnx`。sha256 是 `eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b`，已核對和 HEAD、zip 內的模型相同。
-- 格子和 `final-ab-harder-veryhard` 相同：
+- 格子和 `2026-12-23_rl-m3-vs-scripted_harder-veryhard` 相同：
   - 地圖：AutomatonLE、KairosJunctionLE。
   - 對手：內建 AI 的 Zerg、Terran、Protoss，難度 Harder、VeryHard，build Macro。
   - 遊戲時間上限 1800 遊戲秒，到上限算和局，和局算沒贏。
@@ -490,7 +490,7 @@ cd ~/sc2/zip_game_fd17462/bot && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 
 
 ```bash
 cd ~/sc2/eval_snapshots/80d7329 && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=0 \
-  ~/sc2/venv/bin/python -m evaluation.arena run --name final-combo-n1-a00facd \
+  ~/sc2/venv/bin/python -m evaluation.arena run --name 2026-12-23_rl-n1-vs-scripted_harder-veryhard \
   --out-root /mnt/c/Users/USER/sc2-terran-hybrid/evaluation/reports --code-dir . \
   --arm scripted --arm rl=rl:$HOME/sc2/eval_models/n1_80d7329.onnx \
   --maps AutomatonLE,KairosJunctionLE --race Zerg,Terran,Protoss --difficulty Harder,VeryHard \
@@ -531,7 +531,7 @@ cd ~/sc2/eval_snapshots/80d7329 && SC2PATH=$HOME/sc2/StarCraftII SC2_WSL_DETECT=
 
 - 這些分組是事後看的，而且同時比了 7 組，沒有做多重比較校正。所以這 4 組「分得出」只當參考。
 - `rl` 最弱的是對 Terran（8/12）。KairosJunctionLE 對 Terran VeryHard，兩個 arm 都只有 1/3。
-- 每格的勝負見 `evaluation/reports/final-combo-n1-a00facd/summary.md` 的「Per cell」表，24 格每格都是 3 場。
+- 每格的勝負見 `evaluation/reports/2026-12-23_rl-n1-vs-scripted_harder-veryhard/summary.md` 的「Per cell」表，24 格每格都是 3 場。
 
 ### 跨版本比較（和第 10 節的上一輪比，事後補充）
 

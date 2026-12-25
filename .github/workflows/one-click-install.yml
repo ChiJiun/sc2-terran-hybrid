@@ -1,10 +1,10 @@
-# Installs scripts/friend from the built zip on clean machines. There is no
+# Installs scripts/one_click from the built zip on clean machines. There is no
 # StarCraft II here, so the game folder and the map pack are stand-ins and no
 # game is started.
-name: friend-install
+name: one-click-install
 on:
   pull_request:
-    paths: ["scripts/friend/**", "run.py", "bot/**", "models/**", ".github/workflows/friend-install.yml"]
+    paths: ["scripts/one_click/**", "run.py", "bot/**", "models/**", ".github/workflows/one-click-install.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,10 +24,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the zip and unpack it under an awkward path
         run: |
-          python3 scripts/friend/build.py
+          python3 scripts/one_click/build.py
           mkdir -p "$RUNNER_TEMP/朋友 測試(1)"
-          unzip -q dist/sc2-ai-friend.zip -d "$RUNNER_TEMP/朋友 測試(1)"
-          echo "APP=$RUNNER_TEMP/朋友 測試(1)/sc2-ai" >> "$GITHUB_ENV"
+          unzip -q dist/sc2-terran-ai.zip -d "$RUNNER_TEMP/朋友 測試(1)"
+          echo "APP=$RUNNER_TEMP/朋友 測試(1)/sc2-terran-ai" >> "$GITHUB_ENV"
       - name: Stand-ins for the game and the map pack
         run: |
           mkdir -p "$RUNNER_TEMP/pack/Ladder2018Season4"
@@ -77,8 +77,8 @@ jobs:
       - name: Build, unpack, and stand in for the game and the map
         shell: bash
         run: |
-          python scripts/friend/build.py
-          python -X utf8 -m zipfile -e dist/sc2-ai-friend.zip "$RUNNER_TEMP/朋友 [測試](1)"
+          python scripts/one_click/build.py
+          python -X utf8 -m zipfile -e dist/sc2-terran-ai.zip "$RUNNER_TEMP/朋友 [測試](1)"
           mkdir -p "$RUNNER_TEMP/StarCraft II/Versions/Base99999" pack/Ladder2018Season4
           touch "$RUNNER_TEMP/StarCraft II/Versions/Base99999/SC2_x64.exe"
           echo not-a-real-map > pack/Ladder2018Season4/AutomatonLE.SC2Map
@@ -93,12 +93,12 @@ jobs:
         run: |
           chcp 65001 >nul
           set "SC2PATH=%RUNNER_TEMP%\StarCraft II"
-          echo Y| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-ai') }; & (Join-Path $d.FullName 'sc2-ai\play.ps1') -SetupOnly -MapUrl ('file:///' + (Resolve-Path pack.zip).Path.Replace('\','/')); exit $LASTEXITCODE"
+          echo Y| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }; & (Join-Path $d.FullName 'sc2-terran-ai\play.ps1') -SetupOnly -MapUrl ('file:///' + (Resolve-Path pack.zip).Path.Replace('\','/')); exit $LASTEXITCODE"
       - name: It used the Python it installed, and the model runs
         shell: pwsh
         run: |
-          $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-ai') }
-          Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-ai')
+          $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }
+          Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-terran-ai')
           Get-Content .venv\pyvenv.cfg
           if (-not (Select-String -Path maps\AutomatonLE.SC2Map -Pattern 'not-a-real-map' -Quiet)) { throw 'no map' }
           if (-not (Select-String -Path .venv\pyvenv.cfg -Pattern 'Programs\\Python\\Python313' -Quiet)) { throw 'used another Python' }

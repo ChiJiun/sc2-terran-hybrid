@@ -129,10 +129,10 @@
 
 ### 3.2 朋友整套自己跑
 
-**最簡單的做法：** 把 `dist\sc2-ai-friend.zip` 傳給他（用 `python scripts/friend/build.py` 產生），解壓縮後點兩下 `play.bat`。Python、套件和地圖都會自動準備，說明在 [scripts/friend/README.md](../scripts/friend/README.md)。
+**最簡單的做法：** 把 `dist\sc2-terran-ai.zip` 傳給他（用 `python scripts/one_click/build.py` 產生），解壓縮後點兩下 `play.bat`。Python、套件和地圖都會自動準備，說明在 [scripts/one_click/README.md](../scripts/one_click/README.md)。
 
 **實測過（2026-12-25 至 26，在這台電腦、含中文與空格的全新資料夾）：** 安裝約 4 分鐘完成，選種族後兩邊都進入對局（選種族到進場這段是改成全螢幕之前測的）。地圖包用相同加密格式、內容相同的本機檔案代替下載。
-**自動測試（GitHub Actions，`friend-install`）：** 每次修改都會在乾淨的 Windows、macOS（Apple 與 Intel）、Linux 機器上從 zip 安裝一次，Windows 那台包含自動安裝 Python。那裡沒有星海，所以遊戲資料夾和地圖包是假的，不會開對局。
+**自動測試（GitHub Actions，`one-click-install`）：** 每次修改都會在乾淨的 Windows、macOS（Apple 與 Intel）、Linux 機器上從 zip 安裝一次，Windows 那台包含自動安裝 Python。那裡沒有星海，所以遊戲資料夾和地圖包是假的，不會開對局。
 **沒測過：** 從暴雪網站實際下載地圖包、第二台真人用的電腦、macOS 與 Wine 上的對局。
 
 想自己一步一步來的話：

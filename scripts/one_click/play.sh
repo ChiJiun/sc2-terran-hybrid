@@ -20,8 +20,8 @@ fail() {
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 root=$PWD
 py=$root/.venv/bin/python
-[ -f run.py ] || fail '這個資料夾少了 AI 的程式。請從這裡下載 sc2-ai-friend.zip，解壓縮後再執行：https://github.com/ChiJiun/sc2-terran-hybrid/releases/latest'
-temp=$root/.sc2ai-download
+[ -f run.py ] || fail '這個資料夾少了 AI 的程式。請從這裡下載 sc2-terran-ai.zip，解壓縮後再執行：https://github.com/ChiJiun/sc2-terran-hybrid/releases/latest'
+temp=$root/.sc2-terran-ai-download
 # Keep Python and every cache inside this folder: deleting it uninstalls everything.
 export UV_PYTHON_INSTALL_DIR=$root/.python UV_CACHE_DIR=$temp/uv-cache UV_NO_CONFIG=1
 export PYTHONUTF8=1 PYTHONNOUSERSITE=1
@@ -57,7 +57,7 @@ install_python() {
     say '安裝 Python 3.13 與套件...'
     rm -rf "$root/.venv"
     "$uv" venv --managed-python --python 3.13 "$root/.venv" || fail '安裝 Python 失敗，多半是網路問題。請重新執行一次。'
-    "$uv" pip install --python "$py" -r "$root/requirements-friend.txt" || fail '套件安裝失敗，多半是網路問題。請重新執行一次。'
+    "$uv" pip install --python "$py" -r "$root/requirements-play.txt" || fail '套件安裝失敗，多半是網路問題。請重新執行一次。'
 }
 
 imports='import sc2.main, numpy, scipy, aiohttp, onnxruntime'

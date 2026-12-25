@@ -1,4 +1,4 @@
-# Evaluation: final-combo-n1-a00facd
+# Evaluation: 2026-12-23_rl-n1-vs-scripted_harder-veryhard
 
 Generated 2026-12-23T14:02:05+00:00. 72/72 planned games finished, 0 errored.
 

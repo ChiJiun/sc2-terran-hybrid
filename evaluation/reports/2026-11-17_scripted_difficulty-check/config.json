@@ -1,6 +1,6 @@
 {
   "config": {
-    "name": "probe-difficulty",
+    "name": "2026-11-17_scripted_difficulty-check",
     "arms": [
       {
         "label": "scripted",

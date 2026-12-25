@@ -1,4 +1,4 @@
-# Evaluation: probe-difficulty
+# Evaluation: 2026-11-17_scripted_difficulty-check
 
 Generated 2026-11-17T13:07:31+00:00. 6/6 planned games finished, 0 errored.
 

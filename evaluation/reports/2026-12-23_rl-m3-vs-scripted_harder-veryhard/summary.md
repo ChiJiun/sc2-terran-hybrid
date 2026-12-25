@@ -1,4 +1,4 @@
-# Evaluation: final-ab-harder-veryhard
+# Evaluation: 2026-12-23_rl-m3-vs-scripted_harder-veryhard
 
 Generated 2026-12-23T00:17:22+00:00. 67/144 planned games finished, 0 errored.
 

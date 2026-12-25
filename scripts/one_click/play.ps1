@@ -11,7 +11,7 @@ $Root = $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
 $Py = Join-Path $Venv 'Scripts\python.exe'
 $Map = Join-Path $Root 'maps\AutomatonLE.SC2Map'
-$Temp = Join-Path $Root '.sc2ai-download'
+$Temp = Join-Path $Root '.sc2-terran-ai-download'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONNOUSERSITE = '1'
 Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
@@ -85,7 +85,7 @@ function Install-Map {
 
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $Root 'run.py'))) {
-        throw "這個資料夾少了 AI 的程式。請從這裡下載 sc2-ai-friend.zip，解壓縮後再執行：`nhttps://github.com/ChiJiun/sc2-terran-hybrid/releases/latest"
+        throw "這個資料夾少了 AI 的程式。請從這裡下載 sc2-terran-ai.zip，解壓縮後再執行：`nhttps://github.com/ChiJiun/sc2-terran-hybrid/releases/latest"
     }
     $imports = 'import sc2.main, numpy, scipy, aiohttp'
     if (-not ((Test-Path -LiteralPath $Py) -and (Test-Run $Py @('-c', $imports)))) {
@@ -96,7 +96,7 @@ try {
         Say '安裝套件...'
         & $base -m venv --clear $Venv
         if ($LASTEXITCODE -ne 0) { throw '建立執行環境失敗。' }
-        & $Py -m pip install --disable-pip-version-check --retries 10 -r (Join-Path $Root 'requirements-friend.txt')
+        & $Py -m pip install --disable-pip-version-check --retries 10 -r (Join-Path $Root 'requirements-play.txt')
         if ($LASTEXITCODE -ne 0) { throw '套件安裝失敗，多半是網路問題。請重新執行一次。' }
         if (-not (Test-Run $Py @('-c', $imports))) { throw '套件裝好了但無法載入。' }
     }
