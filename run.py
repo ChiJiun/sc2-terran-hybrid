@@ -13,8 +13,14 @@ It also doubles as a local launcher against the built-in AI:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import secrets
+import socket
+import struct
 import sys
+import threading
 from pathlib import Path
 
 # Make the bundled ``bot`` package importable regardless of the working directory
@@ -225,16 +231,18 @@ def _run_local(
         print("Open it in the retail StarCraft II client to watch the bot play.")
 
 
-NET_BASE_PORT = 14380
-"""First of the four consecutive ports a game across two computers uses."""
+NET_PORT = 14380
+"""The one TCP port the host opens for a game across two computers."""
+
+NET_GAME_PORT = 14381
+"""First of the four ports the game itself uses, on each computer's loopback only."""
+
+NET_PROTOCOL = 1
+"""Raised when the relay below changes in a way older copies of this file cannot follow."""
 
 
 def net_portconfig(base_port: int):
-    """The ports of a game across two computers: ``base`` .. ``base + 3``.
-
-    Host and guest have to send the identical set, so it is derived from one
-    number both sides can agree on instead of being picked at random.
-    """
+    """The ports both sides put in their join request: ``base`` .. ``base + 3``."""
     from sc2.portconfig import Portconfig
 
     return Portconfig(
@@ -250,8 +258,6 @@ def detect_lan_ip() -> str | None:
     interface it would use. On a VPN or with several adapters the answer may be
     the wrong one, which is why ``--host-ip`` can override it.
     """
-    import socket
-
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.connect(("192.0.2.1", 9))  # TEST-NET-1, never routed
@@ -260,25 +266,299 @@ def detect_lan_ip() -> str | None:
         return None
 
 
-def _is_ip_address(text: str) -> bool:
-    import ipaddress
+# --------------------------------------------------------------------------
+# Relay between the two computers.
+#
+# The game cannot be pointed at another computer: the joining client binds its
+# own sockets to the ``host_ip`` of the join request, an address only the host
+# has, and then waits forever without an error. So both games are left on
+# loopback, where each believes the other one is local, and this carries the
+# traffic: UDP between the two game ports, plus the TCP connection the joining
+# client opens to the creator. Everything runs over connections the guest opens
+# to one port on the host, so only the host has to be reachable.
+#
+# Plain threads rather than asyncio: python-sc2 occupies the event loop with the
+# bot's own computations, and those must not delay the game's packets.
+# --------------------------------------------------------------------------
 
+
+class NetLinkError(Exception):
+    """The two computers cannot play together; the message says why."""
+
+
+def _send_message(sock, message: dict) -> None:
+    sock.sendall(json.dumps(message).encode() + b"\n")
+
+
+def _read_message(sock) -> dict:
+    """One JSON line. Read bytewise, because raw game traffic follows it."""
+    line = b""
+    while not line.endswith(b"\n"):
+        byte = sock.recv(1)
+        if not byte or len(line) >= 1024:
+            raise ValueError("not a run.py link")
+        line += byte
+    message = json.loads(line)
+    if not isinstance(message, dict):
+        raise ValueError("not a run.py link")
+    return message
+
+
+def _read_exactly(sock, count: int) -> bytes:
+    data = b""
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise EOFError
+        data += chunk
+    return data
+
+
+def _start_thread(target, *args) -> None:
+    threading.Thread(target=target, args=args, daemon=True).start()
+
+
+def _open_for_traffic(sock) -> None:
+    """After the handshake: no timeout, no batching, and notice a dead peer."""
+    sock.settimeout(None)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+
+
+def _carry_datagrams(link, udp, game_port: int) -> None:
+    """Exchange UDP packets with the local game over ``link`` until it closes."""
+    done = threading.Event()
+    udp.settimeout(0.5)
+
+    def outgoing():
+        while not done.is_set():
+            try:
+                data = udp.recv(65535)
+            except (TimeoutError, ConnectionResetError):
+                continue  # Windows reports an unreachable peer on the next receive
+            except OSError:
+                return
+            try:
+                link.sendall(struct.pack("!H", len(data)) + data)
+            except OSError:
+                return
+
+    _start_thread(outgoing)
     try:
-        ipaddress.ip_address(text)
-    except ValueError:
-        return False
-    return True
+        while True:
+            (size,) = struct.unpack("!H", _read_exactly(link, 2))
+            udp.sendto(_read_exactly(link, size), ("127.0.0.1", game_port))
+    except (EOFError, OSError):
+        pass
+    finally:
+        done.set()
+        udp.close()
+        link.close()
 
 
-def join_through_host(host_ip: str):
-    """Context manager: make this process's join request name the host's address.
+def _carry_stream(a, b) -> None:
+    """Copy bytes both ways between two TCP connections until both directions end."""
 
-    StarCraft II connects the two game clients to each other itself; the join
-    request only has to say where the creator of the game is (``host_ip``, which
-    defaults to localhost). python-sc2's ``Client.join_game`` has no parameter
-    for that field, so it is filled in on the way out. The library also ignores
-    a refused join and fails later with an unrelated message, so the answer is
-    checked here, where the reason is still known.
+    def pump(source, target):
+        try:
+            while data := source.recv(65536):
+                target.sendall(data)
+        except OSError:
+            pass
+        try:
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+    other = threading.Thread(target=pump, args=(b, a), daemon=True)
+    other.start()
+    pump(a, b)
+    other.join()
+    a.close()
+    b.close()
+
+
+def _stop_listening(listener) -> None:
+    """Close a listening socket another thread is blocked on in ``accept``.
+
+    On Linux ``close`` alone leaves the port open until that call returns;
+    ``shutdown`` wakes it. Windows refuses the ``shutdown`` but needs no help.
+    """
+    try:
+        listener.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    listener.close()
+
+
+def _local_udp(port: int):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+class HostRelay:
+    """The host's end: stands in for the guest's game on this computer.
+
+    ``identity`` is what both sides must agree on, see :func:`_net_identity`.
+    One guest at a time; after one leaves or is turned away the next may connect.
+    """
+
+    def __init__(self, port: int, game_port: int, identity: dict, address: str = "0.0.0.0"):
+        self._game_port = game_port
+        self._identity = identity
+        self._token = None
+        self._lock = threading.Lock()
+        self._listener = socket.create_server((address, port))
+        self.port = self._listener.getsockname()[1]
+        _start_thread(self._accept)
+
+    def close(self) -> None:
+        _stop_listening(self._listener)
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                link, _ = self._listener.accept()
+            except OSError:
+                return  # closed
+            _start_thread(self._serve, link)
+
+    def _serve(self, link) -> None:
+        try:
+            link.settimeout(10)
+            hello = _read_message(link)
+            if hello.get("kind") == "stream":
+                self._serve_stream(link, hello)
+            else:
+                self._serve_game(link, hello)
+        except (OSError, ValueError):
+            pass  # not our guest, or it left
+        finally:
+            link.close()
+
+    def _serve_game(self, link, hello: dict) -> None:
+        for key, wanted in self._identity.items():
+            if hello.get(key) != wanted:
+                _send_message(link, {"refused": key, "host": wanted})
+                print(f"Turned a guest away: their {key} is {hello.get(key)!r}, not {wanted!r}.", flush=True)
+                return
+        token = secrets.token_hex(16)
+        with self._lock:
+            busy = self._token is not None
+            if not busy:
+                self._token = token
+        if busy:
+            _send_message(link, {"refused": "busy"})
+            return
+        try:
+            with _local_udp(self._game_port + 2) as udp:
+                _send_message(link, {"token": token})
+                print("Your friend is connected; the game starts when theirs has loaded.", flush=True)
+                _open_for_traffic(link)
+                _carry_datagrams(link, udp, self._game_port)
+        finally:
+            self._token = None
+
+    def _serve_stream(self, link, hello: dict) -> None:
+        if self._token is None or hello.get("token") != self._token:
+            return
+        with socket.create_connection(("127.0.0.1", self._game_port + 1), timeout=10) as game:
+            _open_for_traffic(link)
+            _open_for_traffic(game)
+            _carry_stream(link, game)
+
+
+class GuestRelay:
+    """The guest's end: stands in for the host's game on this computer."""
+
+    def __init__(self, host: str, port: int, game_port: int, identity: dict):
+        self._host = (host, port)
+        try:
+            udp = _local_udp(game_port)
+            self._listener = socket.create_server(("127.0.0.1", game_port + 1))
+        except OSError as exc:
+            raise NetLinkError(
+                f"Ports {game_port}-{game_port + 3} are in use on this computer ({exc}). "
+                "--host-game and --join are for two computers; to play on the host's own, use --human there."
+            ) from exc
+        try:
+            link = socket.create_connection(self._host, timeout=10)
+            _send_message(link, {"kind": "game", **identity})
+            answer = _read_message(link)
+        except ValueError as exc:
+            raise NetLinkError(f"Something other than run.py --host-game answers at {host} port {port}.") from exc
+        except OSError as exc:
+            raise NetLinkError(
+                f"Cannot reach {host} port {port} ({exc}). Check that the host shows "
+                "'Waiting for your friend', that the address is right, and that the host's "
+                f"firewall lets TCP port {port} in."
+            ) from exc
+        if "token" not in answer:
+            raise NetLinkError(_refusal(answer, identity))
+        self._token = answer["token"]
+        self._link = link
+        _open_for_traffic(link)
+        _start_thread(_carry_datagrams, link, udp, game_port + 2)
+        _start_thread(self._accept)
+
+    def close(self) -> None:
+        _stop_listening(self._listener)
+        try:
+            self._link.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                game, _ = self._listener.accept()
+            except OSError:
+                return  # closed
+            _start_thread(self._forward, game)
+
+    def _forward(self, game) -> None:
+        try:
+            link = socket.create_connection(self._host, timeout=10)
+        except OSError:
+            game.close()
+            return
+        _send_message(link, {"kind": "stream", "token": self._token})
+        _open_for_traffic(link)
+        _open_for_traffic(game)
+        _carry_stream(game, link)
+
+
+def _refusal(answer: dict, identity: dict) -> str:
+    key = answer.get("refused")
+    if key == "busy":
+        return "Someone else has already joined this game."
+    what = {
+        "protocol": "The two copies of run.py are from different versions; copy the host's run.py again.",
+        "game": "The two computers run different versions of StarCraft II; update both.",
+        "map": "The two computers use different map files; copy the host's file and pass the same --map.",
+    }.get(key, "The host turned this computer away.")
+    return f"{what} Host: {answer.get('host')}. This computer: {identity.get(key)}."
+
+
+async def _net_identity(server, shared_map: str) -> dict:
+    """What host and guest must have in common, in the order it is checked."""
+    ping = (await server.ping()).ping
+    return {
+        "protocol": NET_PROTOCOL,
+        "game": f"{ping.game_version} (build {ping.base_build})",
+        "map": shared_map,
+    }
+
+
+def report_refused_join():
+    """Context manager: stop with the reason when the game refuses a join.
+
+    python-sc2 ignores the refusal and fails later with an unrelated message.
     """
     import contextlib
 
@@ -288,22 +568,13 @@ def join_through_host(host_ip: str):
     @contextlib.contextmanager
     def patched():
         original = Client._execute
-        seen = []
 
         async def execute(self, **kwargs):
-            request = kwargs.get("join_game")
-            if request is None:
-                return await original(self, **kwargs)
-            request.host_ip = host_ip
-            seen.append(request)
             response = await original(self, **kwargs)
-            if response.join_game.HasField("error"):
+            if "join_game" in kwargs and response.join_game.HasField("error"):
                 reason = sc_pb.ResponseJoinGame.Error.Name(response.join_game.error)
                 details = response.join_game.error_details
-                raise SystemExit(
-                    f"Could not join the game: {reason} {details}".rstrip()
-                    + ". Both computers need the same map file and the same game version."
-                )
+                raise SystemExit(f"Could not join the game: {reason} {details}".rstrip())
             return response
 
         Client._execute = execute
@@ -311,13 +582,6 @@ def join_through_host(host_ip: str):
             yield
         finally:
             Client._execute = original
-        if not seen:
-            # A python-sc2 that joins some other way would leave host_ip unset and
-            # the guest waiting on localhost forever; say so instead.
-            raise SystemExit(
-                "This python-sc2 did not send its join request through Client._execute, "
-                "so the host address could not be set. Use burnysc2 7.2.1 or 7.3.0."
-            )
 
     return patched()
 
@@ -331,30 +595,31 @@ def _absolute_replay(replay: str | None) -> str | None:
     return replay
 
 
-def net_map_name(map_name: str) -> str:
+def net_map_name(map_name: str, data: bytes) -> str:
     """The name both computers give the map inside their own game client.
 
-    Lower-cased because the two sides type ``--map`` independently and the file
-    may be ``AutomatonLE.SC2Map`` on one disk and ``automatonle.SC2Map`` on the other.
+    Lower-cased because the two sides type ``--map`` independently. The digest is
+    there because the game compares names only: two different files of one name
+    would put the players on different maps without any error.
     """
-    return f"{map_name.lower()}.SC2Map"
+    return f"{map_name.lower()}-{hashlib.sha256(data).hexdigest()[:8]}.SC2Map"
 
 
 async def _hand_map_to_client(server, map_name: str) -> str:
     """Give this computer's game its own copy of the map; returns the shared name.
 
     A game across two computers cannot name the map by a path on the host's
-    disk: the guest's client looks the same string up on its own disk and
-    refuses to join when it is not there. So each side uploads its copy of the
-    file to its own client (which keeps it in its temp directory), and the game
-    is created with a bare relative name that then exists on both.
+    disk: the guest's client looks the same string up on its own disk. So each
+    side uploads its copy of the file to its own client (which keeps it in its
+    temp directory), and the game is created with a bare relative name.
     """
     from s2clientprotocol import sc2api_pb2 as sc_pb
 
     game_map = _resolve_map(map_name)
-    shared_name = net_map_name(map_name)
+    data = game_map.data
+    shared_name = net_map_name(map_name, data)
     response = await server._execute(
-        save_map=sc_pb.RequestSaveMap(map_path=shared_name, map_data=game_map.data)
+        save_map=sc_pb.RequestSaveMap(map_path=shared_name, map_data=data)
     )
     if response.save_map.HasField("error"):
         reason = sc_pb.ResponseSaveMap.Error.Name(response.save_map.error)
@@ -362,7 +627,20 @@ async def _hand_map_to_client(server, map_name: str) -> str:
     return shared_name
 
 
-def _print_net_result(result, replay: str | None) -> None:
+def _finish_net_game(play, replay: str | None) -> None:
+    """Run ``play()`` to its end and report it, also when the game is closed early."""
+    import asyncio
+
+    import aiohttp
+    from sc2.protocol import ConnectionAlreadyClosedError
+
+    try:
+        result = asyncio.run(play())
+    except NetLinkError as exc:
+        raise SystemExit(str(exc)) from None
+    except (KeyboardInterrupt, ConnectionAlreadyClosedError, aiohttp.ClientError, ConnectionError) as exc:
+        # Ctrl+C makes python-sc2 close the game, which then surfaces as one of these.
+        raise SystemExit(f"Stopped: the game was closed before it finished ({type(exc).__name__}).") from None
     print(f"Result: {result}")
     if replay and result is not None and Path(replay).is_file():
         print(f"Replay: {replay}")
@@ -371,7 +649,7 @@ def _print_net_result(result, replay: str | None) -> None:
 def _run_net_host(
     map_name: str,
     host_ip: str | None,
-    base_port: int,
+    port: int,
     *,
     replay: str | None = None,
 ) -> None:
@@ -381,8 +659,6 @@ def _run_net_host(
     computer with their own copy of the game and of the map. Only this side
     needs the model.
     """
-    import asyncio
-
     ensure_sc2_path()
     lift_ws_message_limit()
 
@@ -403,33 +679,43 @@ def _run_net_host(
 
     async def play():
         async with SC2Process() as server:
-            await server.ping()
-            shared_map = maps.Map(Path(await _hand_map_to_client(server, map_name)))
+            shared_map = await _hand_map_to_client(server, map_name)
+            identity = await _net_identity(server, shared_map)
             # The guest's race is whatever they join with; Random is a placeholder.
-            created = await server.create_game(shared_map, [bot, Human(Race.Random)], True)
+            created = await server.create_game(
+                maps.Map(Path(shared_map)), [bot, Human(Race.Random)], True
+            )
             if created.create_game.HasField("error"):
                 reason = CreateGameError(created.create_game.error).name
                 details = created.create_game.error_details
                 raise SystemExit(f"Could not create the game: {reason} {details}".rstrip())
+            try:
+                relay = HostRelay(port, NET_GAME_PORT, identity)
+            except OSError as exc:
+                raise SystemExit(f"Cannot open TCP port {port} ({exc}); pick another with --net-port.") from exc
+            custom_port = "" if port == NET_PORT else f" --net-port {port}"
             print(
                 f"Waiting for your friend. They run (--race is the race they play):\n"
-                f"    python run.py --join {address} --map {map_name} --net-port {base_port} --race Zerg\n"
-                f"Ports {base_port}-{base_port + 3} (TCP and UDP) must be reachable on both computers.",
+                f"    python run.py --join {address} --map {map_name}{custom_port} --race Zerg\n"
+                f"This computer's firewall must let TCP port {port} in.",
                 flush=True,
             )
-            with join_through_host(address):
-                return await play_from_websocket(
-                    server._ws, bot, True, net_portconfig(base_port),
-                    save_replay_as=replay, should_close=False,
-                )
+            try:
+                with report_refused_join():
+                    return await play_from_websocket(
+                        server._ws, bot, True, net_portconfig(NET_GAME_PORT),
+                        save_replay_as=replay, should_close=False,
+                    )
+            finally:
+                relay.close()
 
-    _print_net_result(asyncio.run(play()), replay)
+    _finish_net_game(play, replay)
 
 
 def _run_net_join(
-    host_ip: str,
+    host: str,
     race: str,
-    base_port: int,
+    port: int,
     map_name: str,
     *,
     replay: str | None = None,
@@ -440,8 +726,6 @@ def _run_net_join(
     from ``bot/`` is imported, so the joining side needs no model and no
     onnxruntime -- only python-sc2, this file, and the map the host is using.
     """
-    import asyncio
-
     ensure_sc2_path()
     lift_ws_message_limit()
 
@@ -456,16 +740,21 @@ def _run_net_join(
 
     async def play():
         async with SC2Process() as server:
-            await server.ping()
-            await _hand_map_to_client(server, map_name)
-            print(f"Joining the game at {host_ip} (ports {base_port}-{base_port + 3}) ...", flush=True)
-            with join_through_host(host_ip):
-                return await play_from_websocket(
-                    server._ws, player, True, net_portconfig(base_port),
-                    save_replay_as=replay, should_close=False,
-                )
+            shared_map = await _hand_map_to_client(server, map_name)
+            identity = await _net_identity(server, shared_map)
+            print(f"Connecting to {host} port {port} ...", flush=True)
+            relay = GuestRelay(host, port, NET_GAME_PORT, identity)
+            print("Connected; the game is loading.", flush=True)
+            try:
+                with report_refused_join():
+                    return await play_from_websocket(
+                        server._ws, player, True, net_portconfig(NET_GAME_PORT),
+                        save_replay_as=replay, should_close=False,
+                    )
+            finally:
+                relay.close()
 
-    _print_net_result(asyncio.run(play()), replay)
+    _finish_net_game(play, replay)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -513,7 +802,7 @@ def main(argv: list[str] | None = None) -> int:
     net.add_argument(
         "--join",
         default=None,
-        metavar="HOST_IP",
+        metavar="HOST",
         help="join the game a friend is hosting; --race is the race you play, "
              "--map the map the host is using",
     )
@@ -521,13 +810,14 @@ def main(argv: list[str] | None = None) -> int:
         "--host-ip",
         default=None,
         help="with --host-game: the address your friend reaches this computer at "
-             "(default: the address of the default network adapter)",
+             "(default: the address of the default network adapter); only used in the "
+             "command printed for them",
     )
     net.add_argument(
         "--net-port",
         type=int,
         default=None,
-        help=f"first of four consecutive ports, the same on both computers (default {NET_BASE_PORT})",
+        help=f"TCP port the host opens, the same on both computers (default {NET_PORT})",
     )
     ladder = parser.add_argument_group("ladder", "supplied by the AI Arena match runner")
     ladder.add_argument("--GamePort", type=int, default=None)
@@ -540,38 +830,41 @@ def main(argv: list[str] | None = None) -> int:
     # run should still be reported, so only the ladder path tolerates extras.
     args, extras = parser.parse_known_args(argv)
     local = args.local or args.human
-    networked = args.host_game or args.join is not None
-    if (local or networked) and extras:
-        parser.error(f"unrecognized arguments: {' '.join(extras)}")
-    if args.host_game and args.join is not None:
-        parser.error("--host-game and --join are the two sides of one game; pick one")
-    if networked and local:
-        parser.error("--host-game/--join cannot be combined with --local or --human")
-    if not networked and (args.host_ip is not None or args.net_port is not None):
-        parser.error("--host-ip and --net-port only apply to --host-game and --join")
-    if args.host_ip is not None and not args.host_game:
-        parser.error("--host-ip only applies to --host-game; --join takes the address itself")
-    net_port = NET_BASE_PORT if args.net_port is None else args.net_port
-    if networked:
-        if not 1024 <= net_port <= 65532:
-            parser.error("--net-port must be between 1024 and 65532 (four consecutive ports are used)")
-        for option, value in (("--join", args.join), ("--host-ip", args.host_ip)):
-            if value is not None and not _is_ip_address(value):
-                parser.error(f"{option} needs a numeric address such as 192.168.1.23, got {value!r}")
-    if not (local or networked) and (args.GamePort is None or args.StartPort is None):
-        parser.error(
-            "no --local or --human, and the ladder's --GamePort/--StartPort are missing; "
-            "for a game on this machine use: python run.py --local"
-        )
+    ladder_match = not local and args.GamePort is not None and args.StartPort is not None
+    networked = not ladder_match and (args.host_game or args.join is not None)
+    net_port = NET_PORT if args.net_port is None else args.net_port
+    if not ladder_match:
+        if (local or networked) and extras:
+            parser.error(f"unrecognized arguments: {' '.join(extras)}")
+        if args.host_game and args.join is not None:
+            parser.error("--host-game and --join are the two sides of one game; pick one")
+        if networked and local:
+            parser.error("--host-game/--join cannot be combined with --local or --human")
+        if not networked and (args.host_ip is not None or args.net_port is not None):
+            parser.error("--host-ip and --net-port only apply to --host-game and --join")
+        if args.host_ip is not None and not args.host_game:
+            parser.error("--host-ip only applies to --host-game; --join takes the address itself")
+        if "" in (args.join, args.host_ip):
+            parser.error("--join and --host-ip need an address such as 192.168.1.23")
+        if not 1024 <= net_port <= 65535 or 0 <= net_port - NET_GAME_PORT <= 3:
+            parser.error(
+                f"--net-port must be between 1024 and 65535 and not {NET_GAME_PORT}-{NET_GAME_PORT + 3}, "
+                "which the game itself uses"
+            )
+        if not (local or networked):
+            parser.error(
+                "no --local or --human, and the ladder's --GamePort/--StartPort are missing; "
+                "for a game on this machine use: python run.py --local"
+            )
 
     if args.micro:
         os.environ["MICRO_MODE"] = args.micro
     if args.model:
         os.environ["MICRO_MODEL_PATH"] = args.model
 
-    if args.host_game:
+    if networked and args.host_game:
         _run_net_host(args.map, args.host_ip, net_port, replay=args.replay)
-    elif args.join is not None:
+    elif networked:
         _run_net_join(args.join, args.race, net_port, args.map, replay=args.replay)
     elif local:
         _run_local(

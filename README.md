@@ -256,7 +256,7 @@ python run.py --local --difficulty Hard --micro scripted
 python run.py --local --difficulty Hard --micro rl --replay replays/game.SC2Replay
 python run.py --human --race Zerg --micro rl    # you play; retail client only
 python run.py --host-game --micro rl            # the bot plays here, a friend joins from another computer
-python run.py --join <host address> --race Zerg # the friend's side; needs only run.py and python-sc2
+python run.py --join <host address> --race Zerg # the friend's side; needs only run.py, python-sc2 and the map
 ```
 
 On Windows `run.py` finds the retail install through the registry and maps under `maps/`, so no environment variables are needed. `docs/PLAYING.md` is the step-by-step version, with what has and has not been verified.

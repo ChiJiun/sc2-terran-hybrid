@@ -260,7 +260,7 @@ python run.py --local --difficulty Hard --micro scripted
 python run.py --local --difficulty Hard --micro rl --replay replays/game.SC2Replay
 python run.py --human --race Zerg --micro rl    # 你自己下場；只能用零售版
 python run.py --host-game --micro rl            # bot 在這台電腦跑，朋友從另一台電腦加入
-python run.py --join <主機位址> --race Zerg     # 朋友那一邊；只需要 run.py 和 python-sc2
+python run.py --join <主機位址> --race Zerg     # 朋友那一邊；只需要 run.py、python-sc2 和地圖檔
 ```
 
 在 Windows 上，`run.py` 會從登錄檔找到零售版的安裝位置，地圖放在 `maps/`，不需要設定環境變數。逐步的教學，以及哪些驗證過、哪些沒有，在 `docs/PLAYING.md`。
