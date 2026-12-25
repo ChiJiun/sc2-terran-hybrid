@@ -484,6 +484,8 @@ class MacroConfig:
     """Above 0 the army is made in Factories, and Barracks stop at this many."""
 
     max_factories: int = 1
+    third_refinery_workers: int = 28
+    all_refineries_workers: int = 34
     tanks_per_thor: int = 3
     thors_max: int = 8
     hellions_max: int = 14
@@ -873,10 +875,15 @@ class MacroPlanner:
         if s.refineries < 1:
             return True
         if cfg.max_tanks and s.factories + s.factories_pending >= 1:
-            # Tanks are paid for in gas: two geysers for the first Factory, and
-            # with an all-Factory army every geyser there is.
-            if s.refineries < (2 * s.bases if self.is_mech else 3):
+            # Tanks are paid for in gas, but SCVs on gas early are Marines not
+            # made: a third geyser once the second base is working, and with an
+            # all-Factory army every geyser there is after that.
+            if s.refineries < 2:
                 return s.bases + s.bases_pending >= 2
+            if s.refineries < 3:
+                return s.workers >= cfg.third_refinery_workers
+            if self.is_mech and s.refineries < 2 * s.bases:
+                return s.workers >= cfg.all_refineries_workers
         if s.refineries < 2:
             # The second geyser pays for upgrades and the tech buildings.
             return s.barracks >= 3 and s.bases + s.bases_pending >= 2
