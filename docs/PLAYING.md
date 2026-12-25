@@ -53,7 +53,7 @@
 - 會開**兩個**星海：全螢幕的是你的（`--race` 在這裡是**你的**種族），另一個是 AI 的視窗，不要動它。
 - 滑鼠貼到畫面邊緣，鏡頭就會移動（視窗已確認蓋滿螢幕，還沒有用滑鼠實際確認捲動）。如果不動，先在遊戲畫面上點一下；切到別的視窗後，用 `Alt`＋`Tab` 切回來。
 - 一定是正常速度。
-- 你的熱鍵、滑鼠、介面和音效設定會自動帶入（`run.py` 的 `carry_player_settings`，讀「文件」裡 `StarCraft II/Accounts` 最新的 `Variables.txt`，用命令列參數交給遊戲，不改設定檔）。自訂熱鍵檔會複製到 `StarCraft II/Hotkeys`。畫質、滑鼠速度等存在電腦層的設定，遊戲本來就會讀。
+- 你的熱鍵、滑鼠、介面和音效設定會自動帶入（`run.py` 的 `carry_player_settings`，讀「文件」裡 `StarCraft II/Accounts` 最新的 `Variables.txt`，用命令列參數交給遊戲；程式不寫設定檔，但遊戲自己可能會存檔）。自訂熱鍵檔會複製到 `StarCraft II/Hotkeys`，同名而較舊的檔案會被換掉。畫質、滑鼠速度等存在電腦層的設定，遊戲本來就會讀。
 - 想比較兩種控兵方式，把 `--micro rl` 換成 `--micro scripted`。
 - 要存 replay 一樣加 `--replay replays\檔名.SC2Replay`。
 - 打完（或按 F10 投降）後兩個視窗會自己關掉。
