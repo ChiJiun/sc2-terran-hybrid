@@ -93,12 +93,15 @@ jobs:
         run: |
           chcp 65001 >nul
           set "SC2PATH=%RUNNER_TEMP%\StarCraft II"
-          set "PACK=%CD:\=/%/pack.zip"
-          for /d %%d in ("%RUNNER_TEMP%\*") do if exist "%%d\sc2-terran-ai\play.bat" pushd "%%d\sc2-terran-ai"
-          echo n| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& (Join-Path (Get-Location).ProviderPath 'play.ps1') -SetupOnly -MapUrl ('file:///' + $env:PACK); exit $LASTEXITCODE" && exit /b 1
-          if exist maps\AutomatonLE.SC2Map exit /b 1
-          if exist .sc2-terran-ai-download\maps.zip exit /b 1
+          echo n| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }; & (Join-Path $d.FullName 'sc2-terran-ai\play.ps1') -SetupOnly -MapUrl ('file:///' + (Resolve-Path pack.zip).Path.Replace('\','/')); exit $LASTEXITCODE" && exit /b 1
           exit /b 0
+      - name: ... and it did stop at the licence
+        shell: pwsh
+        run: |
+          $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }
+          Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-terran-ai')
+          if (-not (Test-Path .venv\Scripts\python.exe)) { throw 'it stopped before the question' }
+          if (Get-ChildItem -Recurse -Force -Include *.SC2Map, maps.zip) { throw 'downloaded without consent' }
       - name: Install with Windows PowerShell 5.1
         shell: cmd
         run: |
