@@ -78,9 +78,11 @@ jobs:
         shell: bash
         run: |
           python scripts/friend/build.py
-          python -X utf8 -m zipfile -e dist/sc2-ai-friend.zip "$RUNNER_TEMP/朋友 測試(1)"
-          mkdir -p "$RUNNER_TEMP/朋友 測試(1)/sc2-ai/maps" "$RUNNER_TEMP/StarCraft II/Versions/Base99999"
-          touch "$RUNNER_TEMP/朋友 測試(1)/sc2-ai/maps/AutomatonLE.SC2Map" "$RUNNER_TEMP/StarCraft II/Versions/Base99999/SC2_x64.exe"
+          python -X utf8 -m zipfile -e dist/sc2-ai-friend.zip "$RUNNER_TEMP/朋友 [測試](1)"
+          mkdir -p "$RUNNER_TEMP/StarCraft II/Versions/Base99999" pack/Ladder2018Season4
+          touch "$RUNNER_TEMP/StarCraft II/Versions/Base99999/SC2_x64.exe"
+          echo not-a-real-map > pack/Ladder2018Season4/AutomatonLE.SC2Map
+          (cd pack && 7z a -tzip -mem=ZipCrypto -piagreetotheeula ../pack.zip Ladder2018Season4 > /dev/null)
       - name: Hide the runner's Python 3.13 so the script installs its own
         shell: pwsh
         run: |
@@ -91,13 +93,14 @@ jobs:
         run: |
           chcp 65001 >nul
           set "SC2PATH=%RUNNER_TEMP%\StarCraft II"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-ai') }; & (Join-Path $d.FullName 'sc2-ai\play.ps1') -SetupOnly; exit $LASTEXITCODE"
+          echo Y| powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-ai') }; & (Join-Path $d.FullName 'sc2-ai\play.ps1') -SetupOnly -MapUrl ('file:///' + (Resolve-Path pack.zip).Path.Replace('\','/')); exit $LASTEXITCODE"
       - name: It used the Python it installed, and the model runs
         shell: pwsh
         run: |
           $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-ai') }
           Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-ai')
           Get-Content .venv\pyvenv.cfg
+          if (-not (Select-String -Path maps\AutomatonLE.SC2Map -Pattern 'not-a-real-map' -Quiet)) { throw 'no map' }
           if (-not (Select-String -Path .venv\pyvenv.cfg -Pattern 'Programs\\Python\\Python313' -Quiet)) { throw 'used another Python' }
           .\.venv\Scripts\python.exe -c "from bot.micro.rl_policy import OnnxPolicy; OnnxPolicy('models/policy.onnx'); import bot.hybrid_bot; print('model ok')"
           exit $LASTEXITCODE

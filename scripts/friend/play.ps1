@@ -11,7 +11,7 @@ $Root = $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
 $Py = Join-Path $Venv 'Scripts\python.exe'
 $Map = Join-Path $Root 'maps\AutomatonLE.SC2Map'
-$Temp = Join-Path $Root 'download'
+$Temp = Join-Path $Root '.sc2ai-download'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONNOUSERSITE = '1'
 Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
@@ -21,7 +21,8 @@ Remove-Item Env:PYTHONHOME, Env:PYTHONPATH -ErrorAction SilentlyContinue
 function Ask($prompt) {
     $answer = Read-Host $prompt
     if ($null -eq $answer) { throw '讀不到鍵盤輸入。請直接點兩下 play.bat 執行。' }
-    return ([string]$answer).Trim()
+    # Chinese input methods type full-width letters and digits.
+    return ([string]$answer).Normalize([Text.NormalizationForm]::FormKC).Trim()
 }
 
 function Say($text) { Write-Host "`n$text" -ForegroundColor Cyan }
@@ -29,7 +30,8 @@ function Say($text) { Write-Host "`n$text" -ForegroundColor Cyan }
 function Get-File($url, $path) {
     New-Item -ItemType Directory -Force $Temp | Out-Null
     foreach ($try in 1..3) {
-        try { Invoke-WebRequest -Uri $url -OutFile $path -UseBasicParsing; return }
+        # Not Invoke-WebRequest: its -OutFile takes [ and ] in the path for wildcards.
+        try { (New-Object Net.WebClient).DownloadFile($url, $path); return }
         catch { if ($try -eq 3) { throw "下載失敗：$url`n$($_.Exception.Message)" }; Start-Sleep 3 }
     }
 }
@@ -82,6 +84,9 @@ function Install-Map {
 }
 
 try {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'run.py'))) {
+        throw "這個資料夾少了 AI 的程式。請從這裡下載 sc2-ai-friend.zip，解壓縮後再執行：`nhttps://github.com/ChiJiun/sc2-terran-hybrid/releases/latest"
+    }
     $imports = 'import sc2.main, numpy, scipy, aiohttp'
     if (-not ((Test-Path -LiteralPath $Py) -and (Test-Run $Py @('-c', $imports)))) {
         Say '第一次執行，開始安裝。需要網路，大約幾分鐘，請不要關掉視窗。'
@@ -96,7 +101,7 @@ try {
         if (-not (Test-Run $Py @('-c', $imports))) { throw '套件裝好了但無法載入。' }
     }
     if (-not (Test-Run $Py @('-c', 'import onnxruntime'))) {
-        throw "模型的執行套件無法載入。請安裝微軟的 Visual C++ 套件，再執行一次：`nhttps://aka.ms/vs/17/release/vc_redist.x64.exe"
+        throw "模型的執行套件無法載入。請安裝微軟的 Visual C++ 套件，再執行一次：`nhttps://aka.ms/vs/17/release/vc_redist.x64.exe`n裝過還是不行，就刪掉這裡的 .venv 資料夾再執行一次。"
     }
     if (-not (Test-Path -LiteralPath $Map)) { Install-Map }
     if (Test-Path -LiteralPath $Temp) { Remove-Item -LiteralPath $Temp -Recurse -Force }

@@ -20,7 +20,8 @@ fail() {
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 root=$PWD
 py=$root/.venv/bin/python
-temp=$root/download
+[ -f run.py ] || fail '這個資料夾少了 AI 的程式。請從這裡下載 sc2-ai-friend.zip，解壓縮後再執行：https://github.com/ChiJiun/sc2-terran-hybrid/releases/latest'
+temp=$root/.sc2ai-download
 # Keep Python and every cache inside this folder: deleting it uninstalls everything.
 export UV_PYTHON_INSTALL_DIR=$root/.python UV_CACHE_DIR=$temp/uv-cache UV_NO_CONFIG=1
 export PYTHONUTF8=1 PYTHONNOUSERSITE=1
@@ -104,7 +105,7 @@ if [ ! -f "$map" ]; then
     printf '同意請輸入 Y 再按 Enter：'
     answer=
     read -r answer
-    case $answer in y | Y | yes | YES | Yes) ;; *) fail '沒有同意授權，無法下載地圖。' ;; esac
+    case $answer in y | Y | ｙ | Ｙ | yes | YES | Yes) ;; *) fail '沒有同意授權，無法下載地圖。' ;; esac
     download "$MAP_URL" "$temp/maps.zip"
     mkdir -p "$maps"
     "$py" - "$temp/maps.zip" "$map" <<'PY' || fail '地圖解壓縮失敗，請重新執行一次。'
@@ -126,7 +127,7 @@ race=
 while [ -z "$race" ]; do
     printf '輸入 1、2 或 3：'
     read -r pick || fail '讀不到鍵盤輸入。'
-    case $pick in 1) race=Zerg ;; 2) race=Protoss ;; 3) race=Terran ;; esac
+    case $pick in 1 | １) race=Zerg ;; 2 | ２) race=Protoss ;; 3 | ３) race=Terran ;; esac
 done
 
 say '開始載入，可能要一兩分鐘。'

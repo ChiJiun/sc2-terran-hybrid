@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "dist" / "sc2-ai-friend.zip"
 BOT = ["run.py", "bot", "models/policy.onnx"]
-LAUNCHER = ["play.bat", "play.ps1", "play.sh", "requirements-friend.txt"]
+LAUNCHER = ["play.bat", "play.ps1", "play.sh", "requirements-friend.txt", "README.md"]
 
 
 def main() -> None:
