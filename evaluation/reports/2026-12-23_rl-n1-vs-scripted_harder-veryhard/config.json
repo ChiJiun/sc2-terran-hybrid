@@ -1,6 +1,6 @@
 {
   "config": {
-    "name": "final-ab-harder-veryhard",
+    "name": "2026-12-23_rl-n1-vs-scripted_harder-veryhard",
     "arms": [
       {
         "label": "scripted",
@@ -10,7 +10,7 @@
       {
         "label": "rl",
         "micro_mode": "rl",
-        "model_path": "/home/user/sc2/eval_models/m3_254k_5340444.onnx"
+        "model_path": "/home/user/sc2/eval_models/n1_80d7329.onnx"
       }
     ],
     "maps": [
@@ -26,19 +26,19 @@
       "Harder",
       "VeryHard"
     ],
-    "games_per_cell": 6,
+    "games_per_cell": 3,
     "game_time_limit": 1800,
     "ai_build": "Macro"
   },
   "code": {
-    "code_dir": "/home/user/sc2/eval_snapshots/5340444",
-    "bot_hash": "40f47aeacc4aafa437511f994fc06f08b7bf17c31dfee3b120fb876a6049bfe9",
-    "commit": "5340444c70b90477eeb8671420abb30636d3b63c",
+    "code_dir": "/home/user/sc2/eval_snapshots/80d7329",
+    "bot_hash": "1889ecc40947e122fe58b8c8c6001fa8638c8a4257796834ca3882b71ecf8957",
+    "commit": "80d7329caf7c67f095ee0f74dcc9cad18d07a50b",
     "bot_dirty": false,
-    "snapshot": "git archive 5340444"
+    "snapshot": "git archive 80d7329"
   },
   "models": {
-    "rl": "7be733f0f1ba154fa6e1f4ca0e487f8f8a62c3d7c23333b5263a7efc4365a265"
+    "rl": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
   },
-  "started_at": "2026-12-04T02:56:52+00:00"
+  "started_at": "2026-12-23T11:19:27+00:00"
 }

@@ -6,15 +6,17 @@ A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scri
 
 Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~360 KB ONNX graph that runs on CPU.
 
-## Play against it (Windows)
+## Play against it
 
 No programming needed. You need the retail StarCraft II (the free edition is enough), installed and up to date.
 
-1. Download `sc2-ai-friend.zip` from [Releases](../../releases/latest), right-click it and choose "Extract All".
-2. Open the `sc2-ai` folder and double-click `play.bat`. The first run installs what it needs, and asks you to accept Blizzard's licence before it downloads the map. The prompts are in Traditional Chinese.
+1. Download `sc2-terran-ai.zip` from [Releases](../../releases/latest), right-click it and choose "Extract All".
+2. Open the `sc2-terran-ai` folder and double-click `play.bat`. The first run installs what it needs, and asks you to accept Blizzard's licence before it downloads the map. The prompts are in Traditional Chinese.
 3. Type a number to pick your race (1 Zerg, 2 Protoss, 3 Terran). The game opens full screen. The AI always plays Terran and runs on your computer.
 
-Step by step, in Chinese: [`scripts/friend/README.md`](scripts/friend/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
+That is for Windows. On macOS, and on Linux with StarCraft II installed through Wine or Lutris, run `bash play.sh` in a terminal instead. On those two only the installation has been tested; no game has been started there yet.
+
+Step by step, in Chinese: [`scripts/one_click/README.md`](scripts/one_click/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
 
 **Strength:** 31/36 wins against the built-in AI at Harder and VeryHard (the two highest levels that do not cheat) and 29/54 against the three cheating levels, measured on the Linux 4.10 build. It has not been measured against people or other bots.
 
@@ -143,9 +145,9 @@ Three reports in `docs/reports/` hold the details and the raw numbers; `docs/PLA
 
   The gain against melee opponents comes from imitating a hand-written "back off while shooting" rule (`train/imitate.py`); the PPO run that followed is indistinguishable from the imitation-only model on the final seeds. Earlier, m3's own gain over the older models came from the fixed environment and an action prior, not from PPO either. Against Roaches and Hydralisks n1 is about five points behind m3, a difference that is not significant.
 - **Macro was rewritten** (target counts with prerequisites instead of a fixed script, reserved budget for expansions, predictive supply, upgrades, attack timing with hysteresis, squads and regrouping): against the built-in AI at Hard / Harder / VeryHard across the three races, same seeds, scripted micro, 0/9 before and 7/9 after. A second round (commit `a00facd`) added rush defence (bunker, rush alert, worker pull against Zerglings and Zealots), detection (scans and missile turrets) and Medivacs: 6/12 before, 10/12 after on the same seeds, intervals overlapping. Twelve games a side cannot separate the two, so this neither shows an improvement nor rules out a regression. Still losing: Terran rushes at VeryHard. Not done: long games after the bases mine out.
-- **RL micro against scripted micro in full games** (code at `5340444`, model m3, Harder and VeryHard, three races, two maps, 67 of 144 planned games): RL 26/33, scripted 16/34. The verdict rule fixed before the run (non-overlapping 95% Wilson intervals; the sample size was not fixed, the run was stopped early) calls it inconclusive by 1.1 points; the difference interval [+8.6, +50.6] and the paired comparison on shared seeds (10 pairs RL-only wins, 0 the other way) both favour RL. Details in `evaluation/reports/final-ab-harder-veryhard/summary.md` and `docs/reports/eval-pack.md` §10.
-- **The shipped combination** (n1 with the `a00facd` macro, same grid and seeds as above, 72 of 72 games, no errors): RL 31/36 (86.1%, [71.3%, 93.9%]), scripted 14/36 (38.9%, [24.8%, 55.1%]). The intervals do not overlap, so by the same rule **RL micro is better than scripted micro**. This run reuses the seeds of the one above, so it is not an independent replication; on shared seeds RL won 17 games that scripted did not, and none the other way. Weakest matchup for RL: Terran, 8/12. See `evaluation/reports/final-combo-n1-a00facd/summary.md`.
-- **Against the cheating levels of the built-in AI** (merge `8637c29`, model n1, RL micro only, two maps, three races, three games a cell, 54 of 54 games, no errors): 29/54 (53.7%, [40.6%, 66.3%]). By level: CheatVision (full map vision) 14/18, CheatMoney (extra resources) 12/18, CheatInsane (both, with more resources) 3/18. By race: Zerg 15/18, Protoss 9/18, Terran 5/18. All three CheatInsane wins were against Zerg on one map. Eighteen games a level only show the trend: the first two levels are mostly won, the last is mostly lost. The bot itself uses no cheats — no debug commands and fog of war on; the training scenarios do spawn units with the debug API, and that code is not in `bot/`. See `evaluation/reports/cheat-levels-n1/summary.md`.
+- **RL micro against scripted micro in full games** (code at `5340444`, model m3, Harder and VeryHard, three races, two maps, 67 of 144 planned games): RL 26/33, scripted 16/34. The verdict rule fixed before the run (non-overlapping 95% Wilson intervals; the sample size was not fixed, the run was stopped early) calls it inconclusive by 1.1 points; the difference interval [+8.6, +50.6] and the paired comparison on shared seeds (10 pairs RL-only wins, 0 the other way) both favour RL. Details in `evaluation/reports/2026-12-23_rl-m3-vs-scripted_harder-veryhard/summary.md` and `docs/reports/eval-pack.md` §10.
+- **The shipped combination** (n1 with the `a00facd` macro, same grid and seeds as above, 72 of 72 games, no errors): RL 31/36 (86.1%, [71.3%, 93.9%]), scripted 14/36 (38.9%, [24.8%, 55.1%]). The intervals do not overlap, so by the same rule **RL micro is better than scripted micro**. This run reuses the seeds of the one above, so it is not an independent replication; on shared seeds RL won 17 games that scripted did not, and none the other way. Weakest matchup for RL: Terran, 8/12. See `evaluation/reports/2026-12-23_rl-n1-vs-scripted_harder-veryhard/summary.md`.
+- **Against the cheating levels of the built-in AI** (merge `8637c29`, model n1, RL micro only, two maps, three races, three games a cell, 54 of 54 games, no errors): 29/54 (53.7%, [40.6%, 66.3%]). By level: CheatVision (full map vision) 14/18, CheatMoney (extra resources) 12/18, CheatInsane (both, with more resources) 3/18. By race: Zerg 15/18, Protoss 9/18, Terran 5/18. All three CheatInsane wins were against Zerg on one map. Eighteen games a level only show the trend: the first two levels are mostly won, the last is mostly lost. The bot itself uses no cheats — no debug commands and fog of war on; the training scenarios do spawn units with the debug API, and that code is not in `bot/`. See `evaluation/reports/2026-12-24_rl-n1_cheating-ai/summary.md`.
 - **What that does not show:** compared across the two runs on shared seeds, the new combination is not separable from the old one (RL 30 vs 26 of 33, scripted 14 vs 16 of 34), so the overnight macro and model changes have no demonstrated full-game effect of their own. Every number here is against the built-in AI on two 2018 maps; nothing has been played against other bots or on the ladder map pool.
 
 ### First full training run (2026-08-07, WSL, 3.04M steps, ~3 h)
@@ -329,7 +331,7 @@ evaluation/batch.py       batch scheduling, resume, retries, provenance checks
 docs/PLAYING.md           how to start a game, play against the bot, watch replays
 docs/reports/             micro-train, macro and eval-pack reports (2026-12)
 scripts/package.py        ladder zip builder and validator
-scripts/friend/           one-click install-and-play for a friend; build.py makes dist/sc2-ai-friend.zip
+scripts/one_click/           one-click install-and-play for a friend; build.py makes dist/sc2-terran-ai.zip
 scripts/export_checkpoint.py  export a chosen checkpoint to ONNX with a parity check
 scripts/wsl_*.sh          WSL training environment: setup, smoke test, background runs
 notebooks/00_setup.ipynb  Colab bootstrap

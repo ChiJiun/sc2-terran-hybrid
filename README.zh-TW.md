@@ -8,15 +8,17 @@ Macro（建造順序、經濟、擴張、科技）是規則式的。交戰時的
 
 這份文件與英文版 `README.md` 內容相同；兩者有出入時，以英文版與 `docs/reports/` 裡的原始報告為準。
 
-## 跟它對打（Windows）
+## 跟它對打
 
 不用懂程式。需要已安裝、更新到最新版的星海爭霸 II（零售版，免費版即可）。
 
-1. 從 [Releases](../../releases/latest) 下載 `sc2-ai-friend.zip`，按右鍵選「解壓縮全部」。
-2. 打開 `sc2-ai` 資料夾，點兩下 `play.bat`。第一次會自動安裝需要的東西，下載地圖前會請你同意暴雪的授權。
+1. 從 [Releases](../../releases/latest) 下載 `sc2-terran-ai.zip`，按右鍵選「解壓縮全部」。
+2. 打開 `sc2-terran-ai` 資料夾，點兩下 `play.bat`。第一次會自動安裝需要的東西，下載地圖前會請你同意暴雪的授權。
 3. 輸入數字選種族，遊戲會以全螢幕打開。AI 固定玩人族，在你的電腦上執行。
 
-詳細步驟與常見問題在 [`scripts/friend/README.md`](scripts/friend/README.md)。想看它打內建電腦，或讓朋友從另一台電腦連進來，看 [`docs/PLAYING.md`](docs/PLAYING.md)。
+上面是 Windows 的做法。macOS 和 Linux（要用 Wine 或 Lutris 裝星海）改在終端機執行 `bash play.sh`；這兩個系統只測過安裝，還沒有實際開過星海。
+
+詳細步驟與常見問題在 [`scripts/one_click/README.md`](scripts/one_click/README.md)。想看它打內建電腦，或讓朋友從另一台電腦連進來，看 [`docs/PLAYING.md`](docs/PLAYING.md)。
 
 **實力**：對內建電腦 Harder 與 VeryHard（不作弊的最高兩級）贏 31/36 場，對三個作弊級贏 29/54 場（Linux 4.10 版量測）。沒有量過對真人或其他 bot 的勝率。
 
@@ -147,9 +149,9 @@ Macro（建造順序、經濟、擴張、科技）是規則式的。交戰時的
 
   對近戰對手的增益來自模仿手寫的「邊退邊打」規則（`train/imitate.py`）；之後的 PPO 在最終種子上和只做模仿的模型分不出差別。更早之前，m3 贏過舊模型的原因也是修好的環境和動作先驗，不是 PPO。對蟑螂和刺蛇，n1 比 m3 低約五個百分點，這個差距在統計上不顯著。
 - **Macro 重寫過**（用帶有前置條件的目標數量取代固定腳本、為擴張保留預算、預測式補給、升級、帶遲滯的進攻時機、分隊與重新集結）：對內建電腦 Hard／Harder／VeryHard、三個種族、相同的種子、手寫 micro，重寫前 0/9，重寫後 7/9。第二輪（提交 `a00facd`）加入快攻防守（碉堡、快攻警報、對小狗和狂戰士拉工兵）、偵測（掃描與飛彈砲台）和醫療艇：相同種子下之前 6/12、之後 10/12，區間重疊。每邊 12 場分不出兩者，所以這既不能說有進步，也排除不了退步。還會輸的：VeryHard 的人族快攻。沒做的：礦採完之後的長局。
-- **整場對局裡，RL micro 對手寫 micro**（程式 `5340444`、模型 m3、Harder 與 VeryHard、三個種族、兩張地圖，預定 144 場跑了 67 場）：RL 26/33，手寫 16/34。依事先訂好的判定規則（兩個 95% Wilson 區間不重疊；場數沒有事先固定，這次是提前停止的），差 1.1 個百分點，判為無法下結論；差值的區間 [+8.6, +50.6] 和相同種子的配對比較（只有 RL 贏的有 10 對，反過來 0 對）都偏向 RL。細節在 `evaluation/reports/final-ab-harder-veryhard/summary.md` 和 `docs/reports/eval-pack.md` 第 10 節。
-- **出貨的組合**（n1 加上 `a00facd` 的 macro，格子和種子與上面相同，72 場全部跑完、沒有錯誤）：RL 31/36（86.1%，[71.3%, 93.9%]），手寫 14/36（38.9%，[24.8%, 55.1%]）。兩個區間不重疊，所以依同一條規則，**RL micro 比手寫 micro 好**。這一輪沿用了上一輪的種子，所以不是獨立的重現；相同種子下，RL 贏而手寫沒贏的有 17 場，反過來 0 場。RL 最弱的對手是人族，8/12。見 `evaluation/reports/final-combo-n1-a00facd/summary.md`。
-- **對內建電腦的作弊級難度**（合併 `8637c29`、模型 n1、只跑 RL micro、兩張地圖、三個種族、每格 3 場，54 場全部跑完、沒有錯誤）：29/54（53.7%，[40.6%, 66.3%]）。依難度：CheatVision（全圖視野）14/18、CheatMoney（額外資源）12/18、CheatInsane（兩者都有，資源更多）3/18。依種族：蟲族 15/18、神族 9/18、人族 5/18。CheatInsane 贏的 3 場都是在同一張地圖上對蟲族。每個難度 18 場只能看趨勢：前兩級大多能贏，最後一級大多會輸。bot 本身沒有用任何作弊功能：沒有 debug 指令，戰爭迷霧是開著的；訓練情境確實用 debug API 生成單位，但那段程式不在 `bot/` 裡。見 `evaluation/reports/cheat-levels-n1/summary.md`。
+- **整場對局裡，RL micro 對手寫 micro**（程式 `5340444`、模型 m3、Harder 與 VeryHard、三個種族、兩張地圖，預定 144 場跑了 67 場）：RL 26/33，手寫 16/34。依事先訂好的判定規則（兩個 95% Wilson 區間不重疊；場數沒有事先固定，這次是提前停止的），差 1.1 個百分點，判為無法下結論；差值的區間 [+8.6, +50.6] 和相同種子的配對比較（只有 RL 贏的有 10 對，反過來 0 對）都偏向 RL。細節在 `evaluation/reports/2026-12-23_rl-m3-vs-scripted_harder-veryhard/summary.md` 和 `docs/reports/eval-pack.md` 第 10 節。
+- **出貨的組合**（n1 加上 `a00facd` 的 macro，格子和種子與上面相同，72 場全部跑完、沒有錯誤）：RL 31/36（86.1%，[71.3%, 93.9%]），手寫 14/36（38.9%，[24.8%, 55.1%]）。兩個區間不重疊，所以依同一條規則，**RL micro 比手寫 micro 好**。這一輪沿用了上一輪的種子，所以不是獨立的重現；相同種子下，RL 贏而手寫沒贏的有 17 場，反過來 0 場。RL 最弱的對手是人族，8/12。見 `evaluation/reports/2026-12-23_rl-n1-vs-scripted_harder-veryhard/summary.md`。
+- **對內建電腦的作弊級難度**（合併 `8637c29`、模型 n1、只跑 RL micro、兩張地圖、三個種族、每格 3 場，54 場全部跑完、沒有錯誤）：29/54（53.7%，[40.6%, 66.3%]）。依難度：CheatVision（全圖視野）14/18、CheatMoney（額外資源）12/18、CheatInsane（兩者都有，資源更多）3/18。依種族：蟲族 15/18、神族 9/18、人族 5/18。CheatInsane 贏的 3 場都是在同一張地圖上對蟲族。每個難度 18 場只能看趨勢：前兩級大多能贏，最後一級大多會輸。bot 本身沒有用任何作弊功能：沒有 debug 指令，戰爭迷霧是開著的；訓練情境確實用 debug API 生成單位，但那段程式不在 `bot/` 裡。見 `evaluation/reports/2026-12-24_rl-n1_cheating-ai/summary.md`。
 - **這些數字沒有證明的事：** 把兩輪在相同種子上互相比較，新的組合和舊的分不出差別（RL 是 33 場裡 30 對 26，手寫是 34 場裡 14 對 16），所以那一晚對 macro 和模型的修改，沒有被證明對整場對局有獨立的效果。這裡所有的數字都是在兩張 2018 年的地圖上對內建電腦量的；沒有對其他 bot 打過，也沒有在天梯的地圖池上打過。
 
 ### 第一次完整訓練（2026-08-07，WSL，304 萬步，約 3 小時）
@@ -333,7 +335,7 @@ evaluation/batch.py       批次排程、續跑、重試、來源檢查
 docs/PLAYING.md           怎麼開對局、自己跟 bot 打、看 replay
 docs/reports/             micro-train、macro、eval-pack 三份報告（2026-12）
 scripts/package.py        天梯 zip 的打包與檢查
-scripts/friend/           給朋友的一鍵安裝與開打程式；build.py 產生 dist/sc2-ai-friend.zip
+scripts/one_click/           給朋友的一鍵安裝與開打程式；build.py 產生 dist/sc2-terran-ai.zip
 scripts/export_checkpoint.py  把指定的 checkpoint 匯出成 ONNX，並檢查一致性
 scripts/wsl_*.sh          WSL 訓練環境：安裝、測試對局、背景執行
 notebooks/00_setup.ipynb  Colab 的啟動流程

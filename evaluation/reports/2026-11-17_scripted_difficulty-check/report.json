@@ -1,8 +1,8 @@
 {
-  "name": "probe-difficulty",
+  "name": "2026-11-17_scripted_difficulty-check",
   "generated_at": "2026-11-17T13:07:31+00:00",
   "config": {
-    "name": "probe-difficulty",
+    "name": "2026-11-17_scripted_difficulty-check",
     "arms": [
       {
         "label": "scripted",
