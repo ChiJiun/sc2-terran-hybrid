@@ -55,7 +55,7 @@ class CannonRush(_Partner):
     """Forge first, then a Pylon and Cannons creeping into the enemy natural and
     main, with Zealots once the money is there."""
 
-    race = Race.Protoss
+    plays = Race.Protoss
     max_workers = 18
     max_cannons = 8
 
@@ -118,7 +118,7 @@ class CannonRush(_Partner):
 class ProxyGate(_Partner):
     """Three Gateways outside the enemy natural, Zealots without a pause."""
 
-    race = Race.Protoss
+    plays = Race.Protoss
     max_workers = 18
 
     def __init__(self):
@@ -162,7 +162,7 @@ class ProxyGate(_Partner):
 class TwelvePool(_Partner):
     """Spawning Pool before anything else, Zerglings for ever."""
 
-    race = Race.Zerg
+    plays = Race.Zerg
     max_workers = 14
 
     async def on_step(self, iteration: int) -> None:
@@ -198,7 +198,7 @@ class TwelvePool(_Partner):
 class WorkerRush(_Partner):
     """Every worker but the ones being trained, from the first second."""
 
-    race = Race.Protoss
+    plays = Race.Protoss
     max_workers = 30
 
     async def on_step(self, iteration: int) -> None:
@@ -211,7 +211,7 @@ class WorkerRush(_Partner):
 class ProxyBarracks(_Partner):
     """Three Barracks outside the enemy natural, Marines and SCVs."""
 
-    race = Race.Terran
+    plays = Race.Terran
     max_workers = 18
 
     def __init__(self):
@@ -278,7 +278,7 @@ def play(name: str, *, map_name: str, seed: int, micro: str, model: str | None,
         with larger_ws_messages():
             run_game(
                 maps.get(map_name),
-                [Bot(Race.Terran, ours), Bot(partner.race, partner, name=name)],
+                [Bot(Race.Terran, ours), Bot(partner.plays, partner, name=name)],
                 realtime=False, random_seed=seed, game_time_limit=limit, save_replay_as=replay,
             )
     except Exception as exc:
