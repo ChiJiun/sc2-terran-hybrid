@@ -81,7 +81,7 @@ def test_every_third_factory_of_a_mech_army_makes_hellions():
 
 def test_gas_follows_the_workers():
     mech, tanks = planner("mech"), planner("tanks")
-    s = lambda workers, refineries: state(factories=1, workers=workers, refineries=refineries, vespene=50)
+    s = lambda workers, refineries: state(factories=1, workers=workers, refineries=refineries, minerals=300, vespene=50)
     assert mech.needs_refinery(s(20, 1)) and not mech.needs_refinery(s(24, 2))
     assert mech.needs_refinery(s(30, 2)) and not mech.needs_refinery(s(30, 3))
     assert mech.needs_refinery(s(36, 3)) and not tanks.needs_refinery(s(36, 3))
