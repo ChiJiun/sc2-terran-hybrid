@@ -174,6 +174,8 @@ class MacroState:
     but goes nowhere."""
     enemy_army_supply_seen: float = 0.0
     enemy_army_supply_known: float = 0.0
+    enemy_viking_tech: bool = False
+    """A building seen that makes Colossi, Carriers or the like possible."""
     marines: int = 0
     marauders: int = 0
 
@@ -490,6 +492,9 @@ class MacroConfig:
     fighting after its first engagement."""
 
     max_vikings: int = 16
+    vikings_on_tech: int = 4
+    """Built on sight of the tech alone. Waiting for the first Colossus means
+    meeting three of them without a Viking."""
     max_starports: int = 4
 
     scan_cooldown_seconds: float = 9.0
@@ -511,6 +516,17 @@ class MacroConfig:
     recon_unseen_seconds: float = 75.0
     """From then on, spend a scan on the enemy this often, but only if their
     army has not been seen for a while anyway. Costs one MULE each time."""
+
+    recon_save_seconds: float = 60.0
+    """Keep a charge of energy from this long before a scan is due. MULEs take
+    every charge the moment it is there, and the scan would never happen."""
+
+    look_unseen_seconds: float = 45.0
+    look_scans: int = 2
+    look_wait_seconds: float = 45.0
+    look_result_seconds: float = 3.0
+    """Before setting out, look for an army not seen for this long: with up to
+    this many scans, and without waiting longer than this for them."""
 
     proxy_barracks: int = 0
     """The first Barracks go up near the enemy, this many of them."""
@@ -636,6 +652,8 @@ class MacroPlanner:
     def __init__(self, config: MacroConfig | None = None):
         self.cfg = config or MacroConfig()
         self._last_recon = 0.0
+        self._looks = 0
+        self._look_from: float | None = None
         # The stance has memory: an attack, once begun, continues until the
         # army has taken real losses rather than until it dips under the
         # threshold that started it.
@@ -672,6 +690,7 @@ class MacroPlanner:
         for _ in range(self.depots_wanted(s)):
             want(Intent.BUILD_SUPPLY)
 
+        self._note_readiness(s)
         scans = self.scans_wanted(s)
         if scans:
             intents.append(Intent.SCAN)
@@ -812,8 +831,12 @@ class MacroPlanner:
             return 0
         if s.game_seconds - self._last_scan < self.cfg.scan_cooldown_seconds:
             return 0
-        if not s.hidden_threat and not self._recon_due(s):
-            return 0
+        if not s.hidden_threat:
+            if self._must_look(s) and self._looks < self.cfg.look_scans:
+                self._looks += 1
+                self._last_recon = s.game_seconds
+            elif not self._recon_due(s):
+                return 0
         self._last_scan = s.game_seconds
         return 1
 
@@ -839,7 +862,15 @@ class MacroPlanner:
     def mules_wanted(self, s: MacroState, scans: int = 0) -> int:
         """Energy charges to spend on MULEs: all of them, until the enemy has
         shown something that takes a scan to kill."""
-        reserve = self.cfg.scan_reserve if s.cloak_tech_seen else 0
+        cfg = self.cfg
+        reserve = cfg.scan_reserve if s.cloak_tech_seen else 0
+        now = s.game_seconds
+        soon = now + cfg.recon_save_seconds
+        if not self.attacking and s.enemy_army_unseen_seconds >= cfg.look_unseen_seconds and (
+            self._look_from is not None
+            or soon >= max(cfg.recon_from_seconds, self._last_recon + cfg.recon_every_seconds)
+        ):
+            reserve = max(reserve, 1)
         return max(0, s.orbital_energy_charges - scans - reserve)
 
     def turrets_wanted(self, s: MacroState) -> int:
@@ -1231,7 +1262,8 @@ class MacroPlanner:
 
     def viking_target(self, s: MacroState) -> int:
         prey = s.enemy_composition.viking_prey
-        return min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
+        seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
+        return max(seen, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
     def _plan_starports(self, s: MacroState, want) -> None:
         vikings = max(0, min(s.starports_idle, self.viking_target(s) - s.vikings))
@@ -1285,6 +1317,29 @@ class MacroPlanner:
         return min(cfg.attack_army_supply_max, needed)
 
     def ready_to_attack(self, s: MacroState) -> bool:
+        return self._big_enough_to_attack(s) and not self._must_look(s)
+
+    def _must_look(self, s: MacroState) -> bool:
+        """Is the army ready to go, without knowing what it would run into?"""
+        cfg = self.cfg
+        if self._look_from is None or s.enemy_army_unseen_seconds < cfg.look_unseen_seconds:
+            return False
+        if self._looks >= cfg.look_scans:
+            return s.game_seconds - self._last_recon < cfg.look_result_seconds
+        return s.game_seconds - self._look_from < cfg.look_wait_seconds
+
+    def _note_readiness(self, s: MacroState) -> None:
+        """Start the clock for the look before an attack. Once per step."""
+        if self.attacking or s.supply_used >= self.cfg.max_out_supply:
+            self._look_from, self._looks = None, 0
+        elif s.game_seconds < self.cfg.recon_from_seconds:
+            pass  # an early push goes before there is energy for a scan
+        elif not self._big_enough_to_attack(s):
+            self._look_from, self._looks = None, 0
+        elif self._look_from is None:
+            self._look_from, self._looks = s.game_seconds, 0
+
+    def _big_enough_to_attack(self, s: MacroState) -> bool:
         cfg = self.cfg
         if s.supply_used >= cfg.max_out_supply:
             return True

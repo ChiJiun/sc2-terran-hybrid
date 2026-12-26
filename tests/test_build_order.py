@@ -965,6 +965,48 @@ def test_the_plan_asks_for_one_militia_intent_per_scv_and_still_ends_with_a_stan
     assert Intent.MILITIA not in quiet
 
 
+def ready(**kw) -> MacroState:
+    return state(**{**dict(army_supply=60.0, game_seconds=490.0, enemy_army_unseen_seconds=200.0), **kw})
+
+
+def test_looks_at_the_enemy_army_before_setting_out(planner: MacroPlanner):
+    """Six games against Protoss were lost by attacking an army of 1.6 times
+    the value or more, with nothing known of it."""
+    plan = planner.plan(ready(orbital_energy_charges=1))
+    assert Intent.SCAN in plan and Intent.CALL_MULE not in plan
+    assert plan[-1] is Intent.RALLY
+    seen = dict(enemy_army_unseen_seconds=2.0, game_seconds=492.0)
+    assert planner.plan(ready(**seen, enemy_army_supply_known=70.0))[-1] is Intent.RALLY
+    assert planner.plan(ready(**seen, enemy_army_supply_known=30.0))[-1] is Intent.ATTACK
+
+
+def test_does_not_wait_for_ever_for_a_look(planner: MacroPlanner):
+    assert planner.plan(ready())[-1] is Intent.RALLY
+    assert planner.plan(ready(game_seconds=520.0))[-1] is Intent.RALLY
+    assert planner.plan(ready(game_seconds=536.0))[-1] is Intent.ATTACK
+
+
+def test_attacks_after_two_looks_that_found_nothing(planner: MacroPlanner):
+    assert Intent.SCAN in planner.plan(ready(orbital_energy_charges=2))
+    second = planner.plan(ready(orbital_energy_charges=1, game_seconds=500.0))
+    assert Intent.SCAN in second and second[-1] is Intent.RALLY  # not before it shows
+    assert planner.plan(ready(game_seconds=504.0))[-1] is Intent.ATTACK
+
+
+def test_keeps_the_energy_for_a_scan_that_is_due_soon(planner: MacroPlanner):
+    unseen = dict(enemy_army_unseen_seconds=200.0, orbital_energy_charges=1)
+    assert planner.mules_wanted(state(**unseen, game_seconds=200.0)) == 1
+    assert planner.mules_wanted(state(**unseen, game_seconds=300.0)) == 0
+    assert planner.mules_wanted(state(orbital_energy_charges=1, game_seconds=300.0)) == 1
+
+
+def test_vikings_are_started_on_the_tech_alone(planner: MacroPlanner):
+    assert planner.viking_target(state()) == 0
+    assert planner.viking_target(state(enemy_viking_tech=True)) == planner.cfg.vikings_on_tech
+    plan = planner.plan(state(enemy_viking_tech=True, starports_idle=1))
+    assert Intent.TRAIN_VIKING in plan
+
+
 # --------------------------------------------------------------------------
 # detection: scans and turrets
 # --------------------------------------------------------------------------

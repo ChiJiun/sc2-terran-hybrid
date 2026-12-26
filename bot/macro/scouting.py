@@ -166,6 +166,10 @@ VIKING_PREY = frozenset(
 )
 """Big, slow, and best fought by Vikings, from further than infantry reaches."""
 
+VIKING_PREY_TECH = frozenset({"ROBOTICSBAY", "FLEETBEACON", "GREATERSPIRE", "FUSIONCORE"})
+"""Buildings that mean some of those are coming. A Robotics Bay stands a minute
+before the first Colossus, which is what a Viking takes to be built."""
+
 
 @dataclass(frozen=True)
 class Composition:
@@ -474,6 +478,9 @@ class EnemyMemory:
         gone = self._buildings.pop(_place(x, y), None)
         if gone is not None and gone.name == "PYLON":
             self.lost_pylons.append(gone)
+
+    def has_any(self, names: frozenset[str]) -> bool:
+        return any(b.name in names for b in self._buildings.values())
 
     def is_proxy(self, b: Sighting) -> bool:
         if b.name in NOT_AN_ATTACK or b.name in TOWNHALLS:

@@ -30,6 +30,7 @@ from bot.macro.scouting import (
     Route,
     STORMABLE,
     THREATENING,
+    VIKING_PREY_TECH,
     Sighting,
     armed,
     composition,
@@ -452,6 +453,7 @@ class MacroExecutor:
             garrison_supply=float(sum(s.cargo_used for s in b.structures(U.BUNKER).ready)),
             enemy_army_supply_seen=float(self.enemy_army_supply()),
             enemy_army_supply_known=known,
+            enemy_viking_tech=self.memory is not None and self.memory.has_any(VIKING_PREY_TECH),
             marines=marines,
             marauders=marauders,
             stimpack_done=UpgradeId.STIMPACK in b.state.upgrades,
@@ -1116,8 +1118,9 @@ class MacroExecutor:
         target = self.scan_target
         if target is None:
             # Nothing hidden: this is a look at what the enemy is making. Their
-            # natural and main in turn; the army stands near one of them.
-            spots = [p for p in (self.enemy_natural, self.bot.enemy_start_locations[0]) if p]
+            # main, where the tech is, and natural in turn; the army stands
+            # near one of them.
+            spots = [p for p in (self.bot.enemy_start_locations[0], self.enemy_natural) if p]
             target = spots[self._recon_scans % len(spots)]
             self._recon_scans += 1
         for oc in self.bot.townhalls(U.ORBITALCOMMAND).ready:
