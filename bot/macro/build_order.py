@@ -37,7 +37,7 @@ Design references (ideas only, no code copied; both projects are MIT-licensed):
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 
 from bot.macro.scouting import THREATENING, Composition, Opening, marauder_share
@@ -505,6 +505,14 @@ class MacroConfig:
     expand_from_seconds: float = 0.0
     refinery_from_seconds: float = 0.0
     until_seconds: float = math.inf
+
+    # Changing the army in the middle of a game (``MacroPlanner.change_army``).
+    change_from_seconds: float = 480.0
+    bank_minerals: int = 1000
+    bank_vespene: int = 400
+    late_tanks: int = 6
+    air_force_supply: float = 16.0
+    air_force_share: float = 0.5
     """An opening ends here; the standard build takes over."""
 
 
@@ -610,6 +618,7 @@ class MacroPlanner:
     def plan(self, s: MacroState) -> list[Intent]:
         if s.game_seconds >= self.cfg.until_seconds:
             self.cfg = MacroConfig()
+        self.change_army(s)
         intents: list[Intent] = []
         budget = _Budget(s.minerals, s.vespene, s.prices)
 
@@ -701,6 +710,25 @@ class MacroPlanner:
     # ------------------------------------------------------------------
     # economy
     # ------------------------------------------------------------------
+
+    def change_army(self, s: MacroState) -> None:
+        """Switch to other units when the game has gone past the ones we make.
+
+        Both changes are for good: Factories are too dear to go back and forth.
+        """
+        cfg = self.cfg
+        if s.game_seconds < cfg.change_from_seconds or cfg.until_seconds < math.inf:
+            return
+        c = s.enemy_composition
+        air_force = c.air >= cfg.air_force_supply and c.air >= cfg.air_force_share * c.total
+        if self.is_mech:
+            if air_force:
+                # Tanks cannot shoot up. Marines can, and the Thors stay.
+                self.cfg = replace(OPENINGS["standard"])
+        elif not cfg.max_tanks and not air_force:
+            if s.minerals >= cfg.bank_minerals and s.vespene >= cfg.bank_vespene:
+                # More money than the Barracks can spend: better units, not more.
+                self.cfg = replace(cfg, max_tanks=cfg.late_tanks, max_factories=2)
 
     def is_emergency(self, s: MacroState) -> bool:
         if not s.enemy_in_our_base:

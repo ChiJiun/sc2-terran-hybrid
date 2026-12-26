@@ -150,6 +150,28 @@ def test_auto_plays_mech_against_terran_and_the_standard_game_otherwise():
         assert choose_opening("auto", race) == "standard"
 
 
+def test_infantry_adds_tanks_once_money_piles_up():
+    late = dict(game_seconds=700.0, minerals=1500, vespene=600)
+    p = MacroPlanner(replace(OPENINGS["standard"]))
+    p.plan(state(game_seconds=700.0, minerals=500, vespene=600))
+    p.plan(state(**{**late, "game_seconds": 300.0}))
+    p.plan(state(**late, enemy_composition=Composition(air=30.0)))
+    assert p.cfg.max_tanks == 0
+    p.plan(state(**late))
+    assert p.cfg.max_tanks == p.cfg.late_tanks and not p.is_mech
+    p.plan(state(game_seconds=720.0, minerals=0))
+    assert p.cfg.max_tanks == p.cfg.late_tanks
+
+
+def test_mech_goes_back_to_infantry_against_an_air_force():
+    p = MacroPlanner(replace(OPENINGS["mech"]))
+    p.plan(state(game_seconds=700.0, enemy_composition=Composition(armored=30.0, air=20.0)))
+    p.plan(state(game_seconds=300.0, enemy_composition=Composition(air=30.0)))
+    assert p.is_mech
+    p.plan(state(game_seconds=700.0, enemy_composition=Composition(armored=10.0, air=30.0)))
+    assert p.cfg == OPENINGS["standard"]
+
+
 def test_a_named_way_to_play_is_kept_whatever_the_enemy_is():
     assert choose_opening("standard", "Terran") == "standard"
     assert choose_opening("tanks", "Zerg") == "tanks"
