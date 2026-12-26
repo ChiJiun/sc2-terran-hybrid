@@ -973,7 +973,7 @@ def test_looks_at_the_enemy_army_before_setting_out(planner: MacroPlanner):
     """Six games against Protoss were lost by attacking an army of 1.6 times
     the value or more, with nothing known of it."""
     plan = planner.plan(ready(orbital_energy_charges=1))
-    assert Intent.SCAN in plan and Intent.CALL_MULE not in plan
+    assert Intent.SCAN_ARMY in plan and Intent.CALL_MULE not in plan
     assert plan[-1] is Intent.RALLY
     seen = dict(enemy_army_unseen_seconds=2.0, game_seconds=492.0)
     assert planner.plan(ready(**seen, enemy_army_supply_known=70.0))[-1] is Intent.RALLY
@@ -987,9 +987,9 @@ def test_does_not_wait_for_ever_for_a_look(planner: MacroPlanner):
 
 
 def test_attacks_after_two_looks_that_found_nothing(planner: MacroPlanner):
-    assert Intent.SCAN in planner.plan(ready(orbital_energy_charges=2))
+    assert Intent.SCAN_ARMY in planner.plan(ready(orbital_energy_charges=2))
     second = planner.plan(ready(orbital_energy_charges=1, game_seconds=500.0))
-    assert Intent.SCAN in second and second[-1] is Intent.RALLY  # not before it shows
+    assert Intent.SCAN_ARMY in second and second[-1] is Intent.RALLY  # not before it shows
     assert planner.plan(ready(game_seconds=504.0))[-1] is Intent.ATTACK
 
 

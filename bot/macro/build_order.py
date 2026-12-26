@@ -63,6 +63,8 @@ class Intent(Enum):
     UPGRADE_ORBITAL = auto()
     CALL_MULE = auto()
     SCAN = auto()
+    SCAN_ARMY = auto()
+    """A scan to find their army, rather than their tech or something hidden."""
     BUILD_TECHLAB = auto()
     BUILD_REACTOR = auto()
     RESEARCH_STIMPACK = auto()
@@ -286,6 +288,7 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.BUILD_BUNKER: "BUNKER",
     Intent.BUILD_MISSILE_TURRET: "MISSILETURRET",
     Intent.SCAN: "SCAN",
+    Intent.SCAN_ARMY: "SCAN",
     Intent.EXPAND: "COMMANDCENTER",
     Intent.UPGRADE_ORBITAL: "ORBITALCOMMAND",
     Intent.CALL_MULE: "MULE",
@@ -654,6 +657,7 @@ class MacroPlanner:
         self._last_recon = 0.0
         self._looks = 0
         self._look_from: float | None = None
+        self._scan_for_army = False
         # The stance has memory: an attack, once begun, continues until the
         # army has taken real losses rather than until it dips under the
         # threshold that started it.
@@ -693,7 +697,7 @@ class MacroPlanner:
         self._note_readiness(s)
         scans = self.scans_wanted(s)
         if scans:
-            intents.append(Intent.SCAN)
+            intents.append(Intent.SCAN_ARMY if self._scan_for_army else Intent.SCAN)
 
         if emergency:
             # The base is under real pressure: army before economy, and nothing
@@ -831,8 +835,10 @@ class MacroPlanner:
             return 0
         if s.game_seconds - self._last_scan < self.cfg.scan_cooldown_seconds:
             return 0
+        self._scan_for_army = False
         if not s.hidden_threat:
             if self._must_look(s) and self._looks < self.cfg.look_scans:
+                self._scan_for_army = True
                 self._looks += 1
                 self._last_recon = s.game_seconds
             elif not self._recon_due(s):

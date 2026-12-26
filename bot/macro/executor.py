@@ -30,6 +30,7 @@ from bot.macro.scouting import (
     Route,
     STORMABLE,
     THREATENING,
+    TOWNHALLS,
     VIKING_PREY_TECH,
     Sighting,
     armed,
@@ -93,6 +94,12 @@ _SITE_MEMORY_SECONDS = 12.0
 appeared. Without it the next step picks the same spot for the next building."""
 
 _ENEMY_MEMORY_SECONDS = 120.0
+_SIGHTING_SHARE = 0.25
+"""Their army counts as seen when this much of it, next to ours, is in sight at
+once. Two Zealots at their natural say nothing about the rest."""
+_FRONT = 0.66
+"""How far along the way to them their army tends to stand, before they have a
+base further out."""
 """How long an enemy unit we lost sight of still counts towards the enemy army
 we plan against. Long enough to remember the army that just beat us back; short
 enough that units which died out of sight stop counting."""
@@ -186,6 +193,8 @@ class MacroExecutor:
         self._supply_cache: dict = {}
         self._enemy_types: dict[int, tuple[str, float, float]] = {}
         self._army_seen_at = 0.0
+        self._army_seen_near: Optional[Point2] = None
+        self._army_scans = 0
         self._scout_sent = False
         self._patrol_sent = False
         self._walkers: dict[int, Route] = {}
@@ -688,6 +697,7 @@ class MacroExecutor:
         """
         b = self.bot
         now = b.time
+        in_sight = []
         for unit in b.enemy_units:
             if unit.is_snapshot or unit.is_structure or unit.type_id in _ENEMY_WORKERS:
                 continue
@@ -698,7 +708,12 @@ class MacroExecutor:
                 self._enemy_memory[unit.tag] = (cost, now)
                 self._enemy_types[unit.tag] = (unit.type_id.name, cost, now)
                 if unit.type_id != U.QUEEN:
-                    self._army_seen_at = now
+                    in_sight.append((cost, unit.position))
+        if in_sight and sum(c for c, _ in in_sight) >= _SIGHTING_SHARE * b.supply_army:
+            self._army_seen_at = now
+            middle = Point2.center([p for _, p in in_sight])
+            if middle.distance_to(b.enemy_start_locations[0]) < middle.distance_to(b.start_location):
+                self._army_seen_near = middle
         stale = [
             tag
             for tag, (_, seen) in self._enemy_memory.items()
@@ -873,6 +888,11 @@ class MacroExecutor:
 
         elif intent is Intent.SCAN:
             self._scan()
+
+        elif intent is Intent.SCAN_ARMY:
+            spots = self._army_spots()
+            self._scan(spots[self._army_scans % len(spots)])
+            self._army_scans += 1
 
         elif intent is Intent.BUILD_SUPPLY:
             await self._build_at(U.SUPPLYDEPOT, await self._depot_site())
@@ -1114,8 +1134,19 @@ class MacroExecutor:
                 self._claimed.add(oc.tag)
                 return
 
-    def _scan(self) -> None:
-        target = self.scan_target
+    def _army_spots(self) -> list[Point2]:
+        """Where their army may be standing, the likeliest first."""
+        b = self.bot
+        home, enemy = b.start_location, b.enemy_start_locations[0]
+        first = self._army_seen_near or home.towards(enemy, home.distance_to(enemy) * _FRONT)
+        bases = [t.position for t in b.enemy_structures if t.type_id.name in TOWNHALLS]
+        front = min(bases, key=lambda p: p.distance_to(home), default=None)
+        if front is None or front.distance_to(enemy) < 5.0:
+            front = self.enemy_natural or enemy
+        return [first, front]
+
+    def _scan(self, target: Optional[Point2] = None) -> None:
+        target = target or self.scan_target
         if target is None:
             # Nothing hidden: this is a look at what the enemy is making. Their
             # main, where the tech is, and natural in turn; the army stands

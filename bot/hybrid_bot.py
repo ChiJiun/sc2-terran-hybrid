@@ -262,7 +262,7 @@ class TerranHybridBot(BotAI):
             self._reads.append(self.executor.look_summary())
         if state.game_seconds >= 60.0 * len(self._timeline):
             self._timeline.append(self._timeline_entry(state, intents))
-        self._scans += intents.count(Intent.SCAN)
+        self._scans += intents.count(Intent.SCAN) + intents.count(Intent.SCAN_ARMY)
 
     # ------------------------------------------------------------------
     # micro
