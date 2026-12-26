@@ -183,7 +183,8 @@ class MacroState:
     proxy_guns: int = 0
     """...how many of them are finished and shoot..."""
     proxy_guns_on_base: int = 0
-    """...and how many of those reach one of our townhalls or its workers."""
+    """...and how many of those SCVs can bring down (Cannons, not Bunkers) and
+    reach one of our townhalls or its workers."""
 
     enemy_base_known: bool = False
     scout_sent: bool = False
@@ -387,7 +388,7 @@ class MacroConfig:
     militia_per_storm_gun: int = 8
     """A finished gun that reaches our mineral line kills the SCVs that go on
     mining there. Up to this many are stormed by this many SCVs each; against
-    more, SCVs stay away and the army has to do it."""
+    more, and against Bunkers, SCVs stay away and the army has to do it."""
 
     army_per_proxy_gun: float = 8.0
     """Infantry needed per finished gun before attacking it."""
@@ -714,7 +715,7 @@ class MacroPlanner:
             and s.army_supply < cfg.army_per_proxy_gun * max(1, s.proxy_guns)
         ):
             if 0 < s.proxy_guns <= cfg.storm_guns_max and s.proxy_guns_on_base:
-                return min(s.proxy_guns * cfg.militia_per_storm_gun, s.workers)
+                return min(s.proxy_guns * cfg.militia_per_storm_gun, spare)
             if not s.proxy_guns and not s.enemy_in_our_base:
                 return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:

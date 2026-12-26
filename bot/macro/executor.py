@@ -27,6 +27,7 @@ from bot.macro.scouting import (
     EnemyMemory,
     Opening,
     Route,
+    STORMABLE,
     THREATENING,
     Sighting,
     armed,
@@ -395,7 +396,7 @@ class MacroExecutor:
     def _read_enemy_buildings(self) -> tuple[int, int, int]:
         """Update the memory of enemy buildings and the read of the opening.
         Returns how many stand next to us, how many of those shoot, and how
-        many of those reach one of our mineral lines."""
+        many of those SCVs can storm and reach one of our mineral lines."""
         b = self.bot
         self.proxy_target = None
         self.proxy_enemy_builders = []
@@ -404,7 +405,7 @@ class MacroExecutor:
         now = float(b.time)
         visible = [s for s in b.enemy_structures if not s.is_snapshot]
         here = {(round(s.position.x), round(s.position.y)) for s in visible}
-        for old in self.memory.proxies():
+        for old in self.memory.on_our_side():
             spot = Point2((old.x, old.y))
             if (round(old.x), round(old.y)) not in here and b.is_visible(spot):
                 self.memory.forget(old.x, old.y)  # destroyed, or it left
@@ -429,10 +430,12 @@ class MacroExecutor:
         self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
         if self.threat_position is None:
             self.threat_position = spot
-        guns = [Point2((p.x, p.y)) for p in armed(proxies)]
+        guns = armed(proxies)
         self._find_proxy_builders([Point2((p.x, p.y)) for p in proxies])
         on_base = sum(
-            any(g.distance_to(t) < _GUN_REACHES_BASE for t in b.townhalls) for g in guns
+            g.name in STORMABLE
+            and any(t.distance_to(Point2((g.x, g.y))) < _GUN_REACHES_BASE for t in b.townhalls)
+            for g in guns
         )
         return len(proxies), len(guns), on_base
 
@@ -984,6 +987,9 @@ class MacroExecutor:
         ]
         near = [w for w in free if w.distance_to(self.proxy_site) < 25.0]
         if free and not near:
+            for w in free:
+                if w.is_idle or w.is_gathering or w.is_returning:
+                    w.move(self.proxy_site)  # sent back to mine between two buildings
             return  # still walking: do not spend the money at home instead
         site = await b.find_placement(building, self.proxy_site, max_distance=12, placement_step=2)
         if site is None or self._site_taken((site.x, site.y)):

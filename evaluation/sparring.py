@@ -249,10 +249,70 @@ class ProxyBarracks(_Partner):
                 rax.train(U.MARINE)
 
 
+class ProxyBunker(_Partner):
+    """One Barracks outside the enemy natural and Bunkers next to the natural
+    itself, with four Marines in each."""
+
+    plays = Race.Terran
+    max_workers = 18
+    max_bunkers = 2
+
+    def __init__(self):
+        super().__init__()
+        self.builders: list[int] = []
+
+    async def on_step(self, iteration: int) -> None:
+        marines = self.units(U.MARINE)
+        if not self.townhalls:
+            self.attack_with(marines, reissue=iteration % 40 == 0)
+            return
+        self.make_workers(U.SCV)
+        if iteration % 8 == 0:
+            await self.distribute_workers()
+        home = self.enemy_start_locations[0]
+        natural = min(
+            (p for p in self.expansion_locations_list if p.distance_to(home) > 5),
+            key=lambda p: p.distance_to(home),
+        )
+        site = home.towards(self.game_info.map_center, 48)
+        spot = natural.towards(self.game_info.map_center, 8)
+        if not self.builders and self.time > 18:
+            self.builders = [w.tag for w in self.workers.random_group_of(2)]
+        builders = [w for w in self.workers.tags_in(self.builders) if not w.is_constructing_scv]
+        depots = self.structures.of_type({U.SUPPLYDEPOT, U.SUPPLYDEPOTLOWERED})
+        want_depot = not depots or self.supply_left < 3
+        if want_depot and not self.already_pending(U.SUPPLYDEPOT) and self.can_afford(U.SUPPLYDEPOT):
+            await self.build(
+                U.SUPPLYDEPOT, near=self.townhalls.first.position.towards(self.game_info.map_center, 6)
+            )
+        barracks = self.structures(U.BARRACKS)
+        bunkers = self.structures(U.BUNKER)
+        goal = spot if barracks.ready else site
+        for w in builders:
+            if w.distance_to(goal) > 12 and (iteration % 8 == 0):
+                w.move(goal)
+        free = [w for w in builders if w.distance_to(goal) < 14]
+        if free and depots.ready and not barracks and self.can_afford(U.BARRACKS):
+            await self.build(U.BARRACKS, near=site, build_worker=free[0], placement_step=4)
+        elif free and barracks.ready and len(bunkers) < self.max_bunkers and self.can_afford(U.BUNKER):
+            await self.build(U.BUNKER, near=spot, build_worker=free[0], max_distance=10)
+        for rax in barracks.ready.idle:
+            if self.can_afford(U.MARINE):
+                rax.train(U.MARINE)
+        if iteration % 8 == 0:
+            for marine in marines:
+                open_bunkers = [k for k in bunkers.ready if k.cargo_used < k.cargo_max]
+                if open_bunkers:
+                    marine.smart(min(open_bunkers, key=marine.distance_to))
+                elif marine.is_idle:
+                    marine.attack(spot)
+
+
 PARTNERS = {
     "cannon": CannonRush,
     "proxy_gate": ProxyGate,
     "proxy_barracks": ProxyBarracks,
+    "proxy_bunker": ProxyBunker,
     "twelve_pool": TwelvePool,
     "worker_rush": WorkerRush,
 }

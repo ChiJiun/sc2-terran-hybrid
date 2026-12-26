@@ -15,6 +15,8 @@ from bot.macro.build_order import (
     MacroState,
 )
 from bot.macro.scouting import (
+    GUNS,
+    STORMABLE,
     Composition,
     EnemyMemory,
     EnemyView,
@@ -207,13 +209,42 @@ def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
 def test_a_single_gun_on_our_mineral_line_is_stormed_but_not_more():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
-    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 5
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 3
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 0
     assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 0
     assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
 
 
+def test_a_finished_bunker_is_left_to_the_army():
+    """Marines inside kill SCVs as fast as they come: the executor does not
+    count a Bunker as one to storm, and then none are sent."""
+    assert "BUNKER" not in STORMABLE and "BUNKER" in GUNS
+    p = MacroPlanner()
+    bunker = dict(proxies=1, proxy_guns=1, proxy_guns_on_base=0, workers=22)
+    assert p.militia_wanted(early(**bunker)) == 0
+    assert p.stance(early(**bunker, army_supply=4.0)) is Intent.RALLY
+    assert p.stance(early(**bunker, army_supply=8.0)) is Intent.DEFEND
+
+
 def at(name, x, y=0.0, progress=1.0):
     return Sighting(name, x, y, progress)
+
+
+def test_what_flies_over_or_times_out_is_not_a_proxy():
+    m = EnemyMemory(HOME, ENEMY)
+    m.observe(200.0, [at("BARRACKSFLYING", 30, 30), at("AUTOTURRET", 32, 30)],
+              sees_main=False, sees_natural=False)
+    assert m.proxies() == []
+    m.observe(200.0, [at("BARRACKS", 30, 30)], sees_main=False, sees_natural=False)
+    assert len(m.proxies()) == 1
+
+
+def test_barracks_in_the_open_can_be_forgotten_once_destroyed():
+    m = EnemyMemory(HOME, ENEMY)
+    m.observe(80.0, [at("BARRACKS", 70, 70)], sees_main=False, sees_natural=False)
+    assert m.proxies() == [] and len(m.on_our_side()) == 1
+    m.forget(70.0, 70.0)
+    assert m.view("Terran", 100.0).forward == 0
 
 
 def test_barracks_in_the_open_on_our_side_are_a_proxy():
