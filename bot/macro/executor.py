@@ -124,11 +124,11 @@ _MILITIA_LEAVE_HEALTH = 15.0
 a dead SCV costs more than the damage its last two hits would have done."""
 
 _TYPE_MEMORY_SECONDS = 240.0
+"""How long an enemy unit counts towards what the enemy army is made of."""
 
 _MINED_OUT_BELOW = 2500
 """Minerals left at a base when its replacement is due: a full base brings in
 some 900 a minute, and a Command Center takes 71 seconds plus the walk."""
-"""How long an enemy unit counts towards what the enemy army is made of."""
 
 _SCOUT_LEAVE_HEALTH = 18.0
 _SCOUT_HOME_BY = 150.0
