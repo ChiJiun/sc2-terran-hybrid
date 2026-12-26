@@ -1,6 +1,7 @@
 ﻿# First run: installs everything into this folder. Later runs: straight to the game.
 param(
     [ValidateSet('', 'Zerg', 'Protoss', 'Terran', 'Random')][string]$Race = '',
+    [string]$Map = '',
     [string]$MapUrl = 'https://blzdistsc2-a.akamaihd.net/MapPacks/Ladder2018Season4.zip',
     [switch]$SetupOnly
 )
@@ -10,7 +11,12 @@ $ProgressPreference = 'SilentlyContinue'   # the progress bar makes 5.1 download
 $Root = $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
 $Py = Join-Path $Venv 'Scripts\python.exe'
-$Map = Join-Path $Root 'maps\AutomatonLE.SC2Map'
+$MapDir = Join-Path $Root 'maps'
+# The names the game itself uses. All from the one map pack.
+$Maps = [ordered]@{
+    AutomatonLE = '自動化'; BlueshiftLE = '藍移'; CeruleanFallLE = '天藍降臨'; KairosJunctionLE = '凱羅斯交會點'
+    ParaSiteLE = '空降地點'; PortAleksanderLE = '亞歷克桑德港'; StasisLE = '靜滯'
+}
 $Temp = Join-Path $Root '.sc2-terran-ai-download'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONNOUSERSITE = '1'
@@ -68,18 +74,31 @@ function Install-Python {
     if ($p.ExitCode -notin 0, 3010) { throw "Python 安裝失敗（代碼 $($p.ExitCode)）。" }
 }
 
-function Install-Map {
-    Say '下載地圖（約 8 MB，暴雪官方地圖包）'
+function Test-Map($name) { Test-Path -LiteralPath (Join-Path $MapDir "$name.SC2Map") }
+
+function Install-Maps {
+    Say '下載地圖（7 張，約 8 MB，暴雪官方地圖包）'
     Write-Host '使用這個地圖包必須同意暴雪的 AI and Machine Learning License：'
     Write-Host 'https://github.com/Blizzard/s2client-proto#map-packs'
     if ((Ask '同意請輸入 Y 再按 Enter') -notin 'y', 'yes') { throw '沒有同意授權，無法下載地圖。' }
     $zip = Join-Path $Temp 'maps.zip'
     Get-File $MapUrl $zip
-    New-Item -ItemType Directory -Force (Split-Path $Map) | Out-Null
+    New-Item -ItemType Directory -Force $MapDir | Out-Null
     # Python rather than tar: older Windows tar cannot open password-protected zips.
     # zipfile checks the CRC, and the rename means a half-written map never counts.
-    $code = 'import os,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); n=[i for i in z.namelist() if i.endswith(''/AutomatonLE.SC2Map'')][0]; d=z.read(n,pwd=b''iagreetotheeula''); open(sys.argv[2]+''.part'',''wb'').write(d); os.replace(sys.argv[2]+''.part'',sys.argv[2])'
-    & $Py -c $code $zip $Map
+    # Only the names listed above are taken, whatever the pack holds.
+    $code = @'
+import os, sys, zipfile
+pack = zipfile.ZipFile(sys.argv[1])
+for item in pack.namelist():
+    name = item.rsplit('/', 1)[-1]
+    if name.endswith('.SC2Map') and name[:-7] in sys.argv[3:]:
+        target = os.path.join(sys.argv[2], name)
+        with open(target + '.part', 'wb') as part:
+            part.write(pack.read(item, pwd=b'iagreetotheeula'))
+        os.replace(target + '.part', target)
+'@
+    & $Py -c $code $zip $MapDir @($Maps.Keys)
     if ($LASTEXITCODE -ne 0) { throw '地圖解壓縮失敗，請重新執行一次。' }
 }
 
@@ -103,7 +122,9 @@ try {
     if (-not (Test-Run $Py @('-c', 'import onnxruntime'))) {
         throw "模型的執行套件無法載入。請安裝微軟的 Visual C++ 套件，再執行一次：`nhttps://aka.ms/vs/17/release/vc_redist.x64.exe`n裝過還是不行，就刪掉這裡的 .venv 資料夾再執行一次。"
     }
-    if (-not (Test-Path -LiteralPath $Map)) { Install-Map }
+    # The second one is for folders set up when there was only one map.
+    if (-not ((Test-Map AutomatonLE) -and (Test-Map KairosJunctionLE))) { Install-Maps }
+    if (-not (Test-Map AutomatonLE)) { throw '地圖包裡沒有需要的地圖，請重新執行一次。' }
     if (Test-Path -LiteralPath $Temp) { Remove-Item -LiteralPath $Temp -Recurse -Force }
 
     Push-Location -LiteralPath $Root
@@ -118,12 +139,22 @@ try {
         do { $pick = Ask '輸入 1、2 或 3' } until ($pick -in '1', '2', '3')
         $Race = @{ '1' = 'Zerg'; '2' = 'Protoss'; '3' = 'Terran' }[$pick]
     }
+    $Have = @($Maps.Keys | Where-Object { Test-Map $_ })
+    if (-not $Map) {
+        Say '你要玩哪張地圖？'
+        for ($i = 0; $i -lt $Have.Count; $i++) { Write-Host "  $($i + 1) = $($Maps[$Have[$i]])（$($Have[$i] -creplace 'LE$')）" }
+        Write-Host '  0 = 隨機'
+        do { $pick = Ask "輸入 0 到 $($Have.Count)，直接按 Enter 是 1" } until ($pick -match '^\d?$' -and [int]"0$pick" -le $Have.Count)
+        $Map = if ($pick -eq '') { $Have[0] } elseif ($pick -eq '0') { Get-Random $Have } else { $Have[[int]$pick - 1] }
+    }
+    elseif (-not (Test-Map $Map)) { throw "找不到地圖 $Map。可以用的有：$($Have -join '、')" }
+    Say "地圖：$(if ($Maps[$Map]) { $Maps[$Map] } else { $Map })"
     Say '開始載入，可能要一兩分鐘。'
     Write-Host '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
     Write-Host '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
     Write-Host '這個視窗也要開著，關掉對局就會中斷。'
-    $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_$Race-vs-AI.SC2Replay"
-    & $Py run.py --human --map AutomatonLE --race $Race --micro rl --replay $Replay
+    $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_$Race-vs-AI_$Map.SC2Replay"
+    & $Py run.py --human --map $Map --race $Race --micro rl --replay $Replay
     # The replay is written once the game is decided, so a failure after that is
     # only the two games closing at different moments.
     if (Test-Path -LiteralPath $Replay) {

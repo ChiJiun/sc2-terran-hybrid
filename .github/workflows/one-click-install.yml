@@ -31,7 +31,8 @@ jobs:
       - name: Stand-ins for the game and the map pack
         run: |
           mkdir -p "$RUNNER_TEMP/pack/Ladder2018Season4"
-          echo not-a-real-map > "$RUNNER_TEMP/pack/Ladder2018Season4/AutomatonLE.SC2Map"
+          for map in AutomatonLE KairosJunctionLE; do echo not-a-real-map > "$RUNNER_TEMP/pack/Ladder2018Season4/$map.SC2Map"; done
+          echo no > "$RUNNER_TEMP/pack/Ladder2018Season4/NotOnTheList.SC2Map"
           (cd "$RUNNER_TEMP/pack" && zip -q -r -P iagreetotheeula ../pack.zip Ladder2018Season4)
           echo "MAP_URL=file://$RUNNER_TEMP/pack.zip" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = macOS ]; then
@@ -68,6 +69,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = macOS ]; then maps="$APP/maps"; else maps="$HOME/Games/battlenet/drive_c/Program Files (x86)/StarCraft II/Maps"; fi
           grep -q not-a-real-map "$maps/AutomatonLE.SC2Map"
+          grep -q not-a-real-map "$maps/KairosJunctionLE.SC2Map"
+          test ! -e "$maps/NotOnTheList.SC2Map"
 
   windows:
     runs-on: windows-latest
@@ -81,7 +84,8 @@ jobs:
           python -X utf8 -m zipfile -e dist/sc2-terran-ai.zip "$RUNNER_TEMP/朋友 [測試](1)"
           mkdir -p "$RUNNER_TEMP/StarCraft II/Versions/Base99999" pack/Ladder2018Season4
           touch "$RUNNER_TEMP/StarCraft II/Versions/Base99999/SC2_x64.exe"
-          echo not-a-real-map > pack/Ladder2018Season4/AutomatonLE.SC2Map
+          for map in AutomatonLE KairosJunctionLE; do echo not-a-real-map > pack/Ladder2018Season4/$map.SC2Map; done
+          echo no > pack/Ladder2018Season4/NotOnTheList.SC2Map
           (cd pack && 7z a -tzip -mem=ZipCrypto -piagreetotheeula ../pack.zip Ladder2018Season4 > /dev/null)
       - name: Hide the runner's Python 3.13 so the script installs its own
         shell: pwsh
@@ -114,7 +118,8 @@ jobs:
           $d = Get-ChildItem $env:RUNNER_TEMP -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'sc2-terran-ai') }
           Set-Location -LiteralPath (Join-Path $d.FullName 'sc2-terran-ai')
           Get-Content .venv\pyvenv.cfg
-          if (-not (Select-String -Path maps\AutomatonLE.SC2Map -Pattern 'not-a-real-map' -Quiet)) { throw 'no map' }
+          foreach ($map in 'AutomatonLE', 'KairosJunctionLE') { if (-not (Select-String -Path maps\$map.SC2Map -Pattern 'not-a-real-map' -Quiet)) { throw "no $map" } }
+          if (Test-Path maps\NotOnTheList.SC2Map) { throw 'took a map that is not on the list' }
           if (-not (Select-String -Path .venv\pyvenv.cfg -Pattern 'Programs\\Python\\Python313' -Quiet)) { throw 'used another Python' }
           .\.venv\Scripts\python.exe -c "from bot.micro.rl_policy import OnnxPolicy; OnnxPolicy('models/policy.onnx'); import bot.hybrid_bot; print('model ok')"
           exit $LASTEXITCODE
