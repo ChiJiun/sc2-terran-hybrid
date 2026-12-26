@@ -236,11 +236,13 @@ def list_replay_in_game(replay: Path, folder: Path | None) -> list[Path]:
     A game started through the API is not signed in and keeps its own replays
     outside ``Accounts``, where the list does not show them.
     """
-    account = _newest(folder.glob("Accounts/*/Variables.txt")) if folder else None
-    if account is None or not replay.is_file():
+    if folder is None or not replay.is_file():
         return []
+    # An account without settings of its own has no Variables.txt.
+    account = _newest(folder.glob("Accounts/*/Variables.txt"))
+    characters = account.parent.glob("*-S2-*") if account else folder.glob("Accounts/*/*-S2-*")
     copies = []
-    for character in account.parent.glob("*-S2-*"):
+    for character in characters:
         target = character / "Replays" / "Multiplayer" / replay.name
         try:
             target.parent.mkdir(parents=True, exist_ok=True)

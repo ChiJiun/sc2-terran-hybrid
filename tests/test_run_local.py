@@ -951,3 +951,10 @@ def test_a_replay_is_added_to_the_list_of_the_account_last_used(tmp_path):
     assert run.list_replay_in_game(replay, docs) == [copy]
     assert copy.read_text() == "replay"
     assert run.list_replay_in_game(tmp_path / "missing.SC2Replay", docs) == []
+
+
+def test_a_replay_is_listed_for_an_account_without_settings(tmp_path):
+    replay = _write(tmp_path / "game.SC2Replay", "replay")
+    (tmp_path / "docs/Accounts/1/3-S2-1-11").mkdir(parents=True)
+    copies = run.list_replay_in_game(replay, tmp_path / "docs")
+    assert copies == [tmp_path / "docs/Accounts/1/3-S2-1-11/Replays/Multiplayer/game.SC2Replay"]
