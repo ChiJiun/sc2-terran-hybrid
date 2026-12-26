@@ -1,0 +1,8 @@
+python -m evaluation.sparring --opponent cannon_creep --limit 330, one game per map and version, micro rl (n1).
+"gun up" is the first and last game second at which a finished enemy Photon Cannon stood next to our base, sampled every 4 s.
+AutomatonLE v1.2.0 | first building seen T 92 | gun up ('T112', 'T192') | fewest scv 17 | end T328 scv 20 army 30 | Tie
+AutomatonLE 688591b | first building seen T 68 | gun up never | fewest scv 18 | end T328 scv 19 army 29 | Tie
+KairosJunctionLE v1.2.0 | first building seen T 52 | gun up never | fewest scv 17 | end T328 scv 21 army 34 | Tie
+KairosJunctionLE 688591b | first building seen T 52 | gun up never | fewest scv 17 | end T328 scv 20 army 32 | Tie
+PortAleksanderLE v1.2.0 | first building seen T 80 | gun up ('T108', 'T124') | fewest scv 18 | end T328 scv 23 army 27 | Tie
+PortAleksanderLE 688591b | first building seen T 68 | gun up never | fewest scv 18 | end T328 scv 24 army 29 | Tie

@@ -161,6 +161,7 @@
 ## 4. 看 replay
 
 - 零售版打出來的 replay 在專案的 `replays\`。先從 Battle.net 啟動並登入星海，再雙擊 `.SC2Replay` 檔。
+- 自己下場打的對局（`--human`、朋友的一鍵程式）會另外複製一份到星海帳號的回放清單，登入遊戲後在「回放」裡找。清單裡看不看得到還沒有實際確認過。
 - 已經有三個可以看：`replays\retail_final_rl_hard.SC2Replay`（目前的模型，對 Hard）、`replays\retail_rl_easy.SC2Replay`（前一版模型，對 Easy）、`replays\retail_scripted_easy.SC2Replay`（手寫控兵，對 Easy）。
 - WSL 批次評估的 replay 在 `evaluation\reports\<名稱>\replays\`，是 4.10 版，零售版要先下載舊版資料才能播，步驟在 `docs\reports\eval-pack.md` 第 6 節。
 

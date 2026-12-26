@@ -1,0 +1,9 @@
+One spell dropped on a group standing still, version 2d3885c, StarCraft II 4.10, three times each.
+Health lost, without and with dodging:
+storm MARINE (20) of 1100: [1100, 880, 1100] -> [525, 590, 550], mean 1027 -> 555
+storm MEDIVAC (6) of 900: [480, 430, 360] -> [230, 90, 80], mean 423 -> 133
+storm VIKINGFIGHTER (6) of 810: [480, 480, 480] -> [190, 230, 180], mean 480 -> 200
+bile MARAUDER (10) of 1250: [120, 120, 120] -> [0, 0, 0], mean 120 -> 0
+storm SCV of 900-1358: [295, 285, 330] -> [135, 330, 290], mean 303 -> 252
+Marines killed of 60: 56 -> 5. SCVs killed: 16 -> 7.
+blinding cloud MARINE (20), unit-steps spent inside: [600, 600, 600] -> [82, 52, 70]
