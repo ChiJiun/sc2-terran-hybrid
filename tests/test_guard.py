@@ -53,6 +53,9 @@ def bot():
         def upkeep(self):
             self.calls.append("upkeep")
 
+        async def mine(self):
+            self.calls.append("mine")
+
     made = TerranHybridBot(micro_mode="scripted")
     made.executor = Stub()
     made.dispatcher = object()
@@ -68,7 +71,7 @@ def bot():
 def test_mining_goes_on_when_the_state_cannot_be_read(bot):
     bot.executor.snapshot_error = KeyError("a unit nobody has met")
     asyncio.run(bot.on_step(0))
-    assert bot.executor.calls == ["snapshot"]
+    assert bot.executor.calls == ["snapshot", "mine"]
     assert bot.workers_sent == 1
     assert bot.guard.failures == {"macro": 1}
 
