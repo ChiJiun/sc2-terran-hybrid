@@ -144,8 +144,9 @@ class CannonCreep(_Partner):
     def __init__(self):
         super().__init__()
         self.team: list[int] = []
-        self.step_at = 0
-        self.tried = 0.0
+        self.next_site = 0
+        self.jobs: dict[int, list] = {}
+        """Per Probe: the site it is on, where it was told to build, since when."""
 
     def _spot(self, along: float, across: float) -> Point2:
         home, us = self.enemy_start_locations[0], self.start_location
@@ -173,35 +174,40 @@ class CannonCreep(_Partner):
         spare = self.workers.filter(lambda w: w.tag not in self.team)
         if self.time > 20 and len(self.team) < self.builders and len(spare) > 6:
             self.team.append(spare.closest_to(self.enemy_start_locations[0]).tag)
-        # Two sites are open at a time, one for each Probe on the two sides.
-        for i, tag in enumerate(self.team):
-            probe = self.workers.find_by_tag(tag)
-            if probe is None:
-                continue
-            at = self.step_at + i
-            what, along, across, when = self.sites[at % len(self.sites)]
-            spot = self._spot(along, across)
-            if probe.distance_to(spot) > 9.0:
-                probe.move(spot)
-            elif i == 0 or self.time > self.tried + 1.0:
-                await self._next_site(probe, what, spot, when)
+        self.jobs = {t: j for t, j in self.jobs.items() if t in self.team}
+        for tag in self.team:
+            if tag not in self.jobs:
+                self.jobs[tag] = [self.next_site, None, self.time]
+                self.next_site += 1
+                if self.next_site >= len(self.sites):
+                    self.next_site = 7
+            if await self._work(self.workers.find_by_tag(tag), self.jobs[tag]):
+                del self.jobs[tag]
 
-    async def _next_site(self, probe, what: U, spot: Point2, when: float) -> None:
-        if self.time < when or not self.can_afford(what) or self.time < self.tried + 1.0:
-            return
-        if what is U.PHOTONCANNON and not self.structures(U.FORGE).ready:
-            return
-        powered = self.structures(U.PYLON).ready.closer_than(6.5, spot)
-        self.tried = self.time
-        if what is U.PYLON or powered:
-            at = await self.find_placement(what, spot, max_distance=5, placement_step=1)
-            if at is not None:
-                probe.build(what, at)
-        elif self.structures(U.PYLON).not_ready.closer_than(6.5, spot):
-            return  # wait for the power
-        self.step_at += 1
-        if self.step_at >= len(self.sites):
-            self.step_at = 7
+    async def _work(self, probe, job: list) -> bool:
+        """One step towards the building ``job`` is about. True when done with it."""
+        what, along, across, when = self.sites[job[0]]
+        spot, now = self._spot(along, across), self.time
+        if job[1] is not None:
+            placed = self.structures(what).closer_than(1.0, job[1])
+            return bool(placed) or now - job[2] > 5.0
+        if probe.distance_to(spot) > 7.0:
+            probe.move(spot)
+            return now - job[2] > 60.0
+        if now < when or not self.can_afford(what):
+            return False
+        if what is U.PHOTONCANNON:
+            if not self.structures(U.FORGE).ready:
+                return False
+            if not self.structures(U.PYLON).ready.closer_than(6.5, spot):
+                # Wait for the power if it is coming, else leave the site.
+                return not self.structures(U.PYLON).not_ready.closer_than(6.5, spot)
+        at = await self.find_placement(what, spot, max_distance=5, placement_step=1)
+        if at is None:
+            return True
+        probe.build(what, at)
+        job[1], job[2] = at, now
+        return False
 
 
 class ProxyGate(_Partner):
