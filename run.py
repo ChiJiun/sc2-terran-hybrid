@@ -101,12 +101,12 @@ PLAYER_SETTINGS = frozenset(
     simplecommandcard displayunitstatus displayflyerhelper tickedunitstatus subtitles
     sound soundeffects soundambience soundherds soundresponses soundvoices soundui soundglobal
     soundmovement sounderrors music musiccontinuous alternateclock alertfadesound
-    mastervolume musicvolume soundeffectsvolume soundambiencevolume sounduivolume soundvoicesvolume
+    soundeffectsvolume soundambiencevolume sounduivolume soundvoicesvolume
     """.split()
 )
 """The settings the game keeps per account, minus the social and campaign ones.
-Everything else (graphics, mouse speed) is kept per computer, and the game reads
-that by itself."""
+Everything else (graphics, mouse speed, main and music volume) is kept per
+computer, and the game reads that by itself."""
 
 
 def player_settings_dir() -> Path | None:
@@ -129,14 +129,36 @@ def player_settings_dir() -> Path | None:
     return next((path for path in candidates if path.is_dir()), None)
 
 
-def _read_variables(path: Path) -> dict[str, str]:
+def _read_variables(path: Path) -> dict[str, tuple[str, str]]:
+    """``{lower-case name: (name as written, value)}``. The game may care about
+    the spelling of a name, so it is handed back the way the game wrote it."""
     lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-    pairs = (line.split("=", 1) for line in lines if "=" in line)
-    return {name.strip().lower(): value.strip() for name, value in pairs}
+    pairs = [line.split("=", 1) for line in lines if "=" in line]
+    return {n.strip().lower(): (n.strip(), v.strip()) for n, v in pairs}
+
+
+def _tell(message: str) -> None:
+    """Print, whatever the console can show: a file name must not stop a game."""
+    encoding = sys.stdout.encoding or "utf-8"
+    print(message.encode(encoding, "replace").decode(encoding), flush=True)
 
 
 def _newest(paths) -> Path | None:
     return max(paths, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def _copy_newer(source: Path, target: Path) -> None:
+    """Copy unless ``target`` is as new. Never leaves half a file behind: it
+    would look newer than the good one and stay for ever."""
+    if target.exists() and target.stat().st_mtime >= source.stat().st_mtime:
+        return
+    target.parent.mkdir(exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    try:
+        shutil.copy2(source, part)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def player_settings(folder: Path) -> dict[str, str]:
@@ -148,18 +170,22 @@ def player_settings(folder: Path) -> dict[str, str]:
     """
     account = _newest(folder.glob("Accounts/*/Variables.txt"))
     found = _read_variables(account) if account else {}
-    settings = {name: value for name, value in found.items() if name in PLAYER_SETTINGS and value}
+    settings = {
+        name: value
+        for key, (name, value) in found.items()
+        if key in PLAYER_SETTINGS and value.isprintable() and value
+    }
 
     source = account.parent if account else folder / "Accounts"
     profiles = list(source.glob("Hotkeys/*.SC2Hotkeys" if account else "*/Hotkeys/*.SC2Hotkeys"))
     for profile in profiles:
-        copy = folder / "Hotkeys" / profile.name
-        if not copy.exists() or copy.stat().st_mtime < profile.stat().st_mtime:
-            copy.parent.mkdir(exist_ok=True)
-            shutil.copy2(profile, copy)
+        try:
+            _copy_newer(profile, folder / "Hotkeys" / profile.name)
+        except OSError as exc:
+            _tell(f"Could not copy the hotkeys {profile.name}: {exc}")
 
     shared = folder / "Variables.txt"
-    chosen = shared.is_file() and _read_variables(shared).get("hotkeyprofile")
+    chosen = shared.is_file() and "hotkeyprofile" in _read_variables(shared)
     if account is None and profiles and not chosen:
         # Nothing says which one is in use: the one edited last.
         settings["hotkeyprofile"] = _newest(profiles).stem
@@ -174,12 +200,12 @@ def carry_player_settings() -> None:
     try:
         settings = player_settings(folder) if folder else {}
     except OSError as exc:
-        print(f"Could not read your StarCraft II settings ({exc}); using the game's own.", flush=True)
+        _tell(f"Could not read your StarCraft II settings ({exc}); using the game's own.")
         return
     if not settings:
         return
-    print(f"Using {len(settings)} of your StarCraft II settings; "
-          f"hotkeys: {settings.get('hotkeyprofile', 'unchanged')}", flush=True)
+    hotkeys = next((v for n, v in settings.items() if n.lower() == "hotkeyprofile"), "unchanged")
+    _tell(f"Using {len(settings)} of your StarCraft II settings; hotkeys: {hotkeys}")
     launch = SC2Process._launch
 
     def launch_with_settings(self):
