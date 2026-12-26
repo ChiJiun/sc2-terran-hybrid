@@ -9,6 +9,7 @@ tested without a game.
 
 from __future__ import annotations
 
+import traceback
 from collections import Counter
 from typing import Optional
 
@@ -222,6 +223,7 @@ class MacroExecutor:
         self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
         self._addon_blocked: set[int] = set()
+        self._reported: set[tuple[str, str]] = set()
         self._base_tries: dict[tuple[float, float], list[float]] = {}
         # Per-step scratch, rebuilt by ``snapshot``.
         self._claimed: set[int] = set()
@@ -843,28 +845,36 @@ class MacroExecutor:
     async def execute(self, intents: list[Intent], state: MacroState) -> None:
         """Issue one order per intent, in priority order.
 
-        Failures are silent by design: an intent that cannot be placed this
-        frame will simply be re-proposed next frame. Raising here would end the
-        match over a transient condition like a blocked build site.
+        A failure never ends the match: an intent that cannot be placed this
+        frame will simply be re-proposed next frame. Each kind is printed once,
+        so that a fault in our own code does not go unnoticed.
         """
         try:
             self._muster(intents.count(Intent.MILITIA))
-        except Exception:
-            pass
+        except Exception as exc:
+            self._report("militia", exc)
         try:
             self._walk()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._report("scouting", exc)
         try:
             self._follow_visitors()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._report("following visitors", exc)
         for intent in intents:
             try:
                 await self._execute_one(intent, state)
-            except Exception:
+            except Exception as exc:
                 # A single failed order must never forfeit the game.
-                continue
+                self._report(intent.name, exc)
+
+    def _report(self, part: str, exc: Exception) -> None:
+        """Print a failure the first time this part fails in this way."""
+        kind = (part, type(exc).__name__)
+        if kind not in self._reported:
+            self._reported.add(kind)
+            print(f"MACRO: {part} failed, the game goes on", flush=True)
+            traceback.print_exception(exc)
 
     async def _execute_one(self, intent: Intent, state: MacroState) -> None:
         b = self.bot
@@ -1546,7 +1556,7 @@ class MacroExecutor:
             return await b.find_placement(U.MISSILETURRET, near, max_distance=5, placement_step=1)
         return None
 
-    def _walkable(self, x: int, y: int) -> bool:
+    def _open_cell(self, x: int, y: int) -> bool:
         """Can units walk on this cell now? The game's grid has the buildings."""
         grid = self.bot.game_info.pathing_grid
         return 0 <= x < grid.width and 0 <= y < grid.height and grid[(x, y)] == 1
@@ -1583,7 +1593,7 @@ class MacroExecutor:
                     U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
                 )
                 for pos, good in zip(candidates, ok):
-                    if good and not placement.makes_pocket((pos.x, pos.y), self._walkable):
+                    if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell):
                         return pos
         # Nothing suitable: let the API search.
         return await b.find_placement(
