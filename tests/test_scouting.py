@@ -28,8 +28,11 @@ from bot.macro.scouting import (
     composition,
     first_target,
     marauder_share,
+    nearly_down,
     read_opening,
     ring,
+    share_out,
+    tear_down_order,
     uncovered,
     under_fire,
 )
@@ -202,7 +205,7 @@ def test_an_old_read_does_not_hold_the_build_back_for_ever():
 def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=1)) == 6
-    assert p.militia_wanted(early(proxies=5)) == 10
+    assert p.militia_wanted(early(proxies=5)) == 12
     assert p.militia_wanted(early(proxies=5, workers=9)) == 3
     assert p.militia_wanted(early(proxies=2, proxy_guns=1)) == 0
     assert p.militia_wanted(early(proxies=1, army_supply=10.0)) == 0
@@ -214,8 +217,7 @@ def test_a_single_gun_on_our_mineral_line_is_stormed_but_not_more():
     assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
     assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 7
     assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 3
-    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 14
-    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=13)) == 0
+    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 0
     assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
 
 
@@ -226,12 +228,37 @@ def test_what_no_gun_covers_is_torn_down_however_many_guns_stand_elsewhere():
     up = dict(proxies=5, proxy_guns=2, workers=19)
     assert p.militia_wanted(early(**up)) == 0
     assert p.militia_wanted(early(**up, proxies_uncovered=1)) == 6
-    assert p.militia_wanted(early(**up, proxies_uncovered=2)) == 10
+    assert p.militia_wanted(early(**up, proxies_uncovered=2)) == 12
     assert p.stance(early(**up)) == Intent.RALLY
     assert p.stance(early(**up, proxies_uncovered=1)) == Intent.DEFEND
     outside, inside = at("PHOTONCANNON", 13), at("PYLON", 0, 8)
     assert uncovered([outside, inside], [outside]) == [inside]
     assert uncovered([outside, at("PYLON", 9, 3)], [outside]) == []
+
+
+def test_scvs_split_over_two_building_sites():
+    near, far = (10.0, 0.0), (-30.0, 0.0)
+    workers = {i: (-29.0, float(i)) for i in range(4)} | {i: (0.0, float(i)) for i in range(4, 12)}
+    plan = share_out(workers, [near, far], each=8)
+    assert [plan[i] for i in range(4)] == [1] * 4
+    assert [plan[i] for i in range(4, 12)] == [0] * 8
+    assert share_out(workers, [near], each=8) == dict.fromkeys(workers, 0)
+    assert share_out({}, [near], each=8) == {}
+
+
+def test_every_building_going_up_is_listed_most_urgent_first():
+    home = (0.0, 0.0)
+    pylon, a, b = at("PYLON", 10), at("PHOTONCANNON", 12, 0, 0.4), at("PHOTONCANNON", 8, 0, 0.2)
+    alone = at("PYLON", -25)
+    order = tear_down_order([alone, a, b, pylon], home)
+    assert order[0] is pylon and order[-1] is alone and len(order) == 4
+    assert tear_down_order([], home) == []
+
+
+def test_a_building_about_to_fall_is_finished_under_fire():
+    assert nearly_down(150.0, 8)
+    assert not nearly_down(400.0, 8)
+    assert not nearly_down(20.0, 1)
 
 
 def test_the_army_does_not_wait_under_a_gun():

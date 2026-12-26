@@ -445,18 +445,16 @@ class MacroConfig:
 
     proxy_until_seconds: float = 420.0
     militia_per_proxy: int = 6
-    proxy_militia_max: int = 10
+    proxy_militia_max: int = 12
     """SCVs sent against buildings going up next to us: six kill a Photon
     Cannon in 13 seconds, less than half of what it takes to build."""
 
-    storm_guns_max: int = 2
+    storm_guns_max: int = 1
     militia_per_storm_gun: int = 8
-    storm_least_per_gun: int = 6
     storm_keep_mining: int = 2
     """A finished gun that reaches our mineral line kills the SCVs that go on
-    mining there. Up to this many are stormed by this many SCVs each, two only
-    with the least it takes; against more, and against Bunkers, SCVs stay away
-    and the army has to do it."""
+    mining there. Up to this many are stormed by this many SCVs each; against
+    more, and against Bunkers, SCVs stay away and the army has to do it."""
 
     army_per_proxy_gun: float = 8.0
     """Infantry needed per finished gun before attacking it."""
@@ -868,8 +866,7 @@ class MacroPlanner:
             if 0 < guns <= cfg.storm_guns_max:
                 # Mining under a gun is over anyway, so hardly anyone stays.
                 attackers = max(0, s.workers - cfg.storm_keep_mining)
-                if guns == 1 or attackers >= cfg.storm_least_per_gun * guns:
-                    return min(guns * cfg.militia_per_storm_gun, attackers)
+                return min(guns * cfg.militia_per_storm_gun, attackers)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:
             return 0
         if s.proxy_bunkers:

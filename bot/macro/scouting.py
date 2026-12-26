@@ -389,6 +389,49 @@ def first_target(
     return min(proxies, key=near)
 
 
+def tear_down_order(
+    going_up: Sequence[Sighting], home: tuple[float, float], current: Sighting | None = None,
+    lost: Sequence[Sighting] = (),
+) -> list[Sighting]:
+    """All of ``going_up``, the one to tear down first in front."""
+    left, order = list(going_up), []
+    while left:
+        first = first_target(left, home, current, lost)
+        order.append(first)
+        left.remove(first)
+        current = None
+    return order
+
+
+def share_out(
+    workers: Mapping[int, tuple[float, float]], targets: Sequence[tuple[float, float]], each: int,
+) -> dict[int, int]:
+    """Which target every worker goes for, as an index into ``targets``.
+
+    The first target gets the ``each`` workers nearest to it, the next one the
+    nearest of those left, and what is over helps with the first. Sending all
+    of them from one building to the next, across the base, is how the guns of
+    a person building in two places got finished.
+    """
+    free, plan = dict(workers), {}
+    for i, target in enumerate(targets):
+        for tag in sorted(free, key=lambda t: math.dist(free[t], target))[:each]:
+            plan[tag] = i
+            del free[tag]
+    plan.update(dict.fromkeys(free, 0))
+    return plan
+
+
+SCV_DAMAGE_PER_SECOND = 3.7
+"""Against a Protoss building, measured over whole fights."""
+
+
+def nearly_down(health: float, scvs: int, within: float = 6.0) -> bool:
+    """Worth finishing under fire? Half the SCVs die on the way out anyway, and
+    a Pylon that falls takes the guns around it out of the fight."""
+    return scvs >= 4 and health <= scvs * SCV_DAMAGE_PER_SECOND * within
+
+
 PROXY_FADES_SECONDS = 60.0
 """A building next to us that nobody has seen for this long no longer holds the
 SCVs and the army back. It may be gone, and waiting for it is what the enemy

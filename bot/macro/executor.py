@@ -33,9 +33,11 @@ from bot.macro.scouting import (
     Sighting,
     armed,
     composition,
-    first_target,
+    nearly_down,
     read_opening,
     ring,
+    share_out,
+    tear_down_order,
     uncovered,
     under_fire,
 )
@@ -139,6 +141,11 @@ _SCOUT_HOME_BY = 150.0
 _PATROL_FROM_SECONDS = 60.0
 _BUILDER_NEAR_PROXY = 16.0
 _CHASERS_PER_BUILDER = 2
+_SCVS_PER_PROXY = 8
+_FOLLOW_UNTIL = 270.0
+_FOLLOW_WITHIN = 34.0
+_FOLLOW_AFTER = 2.0
+_FOLLOWERS_MAX = 2
 _GUN_REACHES_BASE = 14.0  # range 7 and the mineral line 7 from the townhall
 _PROXY_WALK_SECONDS = 18.0
 """When the builders of a proxy set out: they arrive as the money does."""
@@ -192,6 +199,12 @@ class MacroExecutor:
 
         self.proxy_enemy_builders: list = []
         self._tearing_down: Optional[Sighting] = None
+        self._proxy_targets: list = []
+        """What the SCVs tear down, most urgent first: units, or places."""
+        self._finish_it = False
+        self._followers: dict[int, int] = {}
+        """SCVs walking behind an enemy worker in our base, and which one."""
+        self._visitors: dict[int, float] = {}
 
         self.proxy_site: Optional[Point2] = None
         self.proxy_builders_wanted = 0
@@ -506,6 +519,8 @@ class MacroExecutor:
         self.proxy_target = None
         self.proxy_enemy_builders = []
         self._proxy_bunkers = 0
+        self._proxy_targets = []
+        self._finish_it = False
         self.guns = []
         self._uncovered = 0
         if self.memory is None:
@@ -534,11 +549,21 @@ class MacroExecutor:
         guns = self.guns = armed(proxies, self.memory.lost_pylons)
         going_up = uncovered(proxies, guns)
         self._uncovered = len(going_up)
-        first = self._tearing_down = first_target(
+        standing = {(s.position.x, s.position.y): s for s in visible}
+        at_it = standing.get((self._tearing_down.x, self._tearing_down.y)) if self._tearing_down else None
+        self._finish_it = at_it is not None and nearly_down(
+            at_it.health + at_it.shield,
+            sum(w.tag in self._militia and w.distance_to(at_it) < at_it.radius + 2.0 for w in b.workers),
+        )
+        order = tear_down_order(
             going_up or proxies, self.memory.home, self._tearing_down, self.memory.lost_pylons
         )
-        spot = Point2((first.x, first.y))
-        self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
+        if self._finish_it:
+            order = [self._tearing_down] + [p for p in order if (p.x, p.y) != (at_it.position.x, at_it.position.y)]
+        self._tearing_down = order[0]
+        self._proxy_targets = [standing.get((p.x, p.y), Point2((p.x, p.y))) for p in order]
+        spot = Point2((order[0].x, order[0].y))
+        self.proxy_target = self._proxy_targets[0]
         if self.threat_position is None:
             self.threat_position = spot
         self._proxy_bunkers = sum(g.name == "BUNKER" for g in guns)
@@ -813,6 +838,10 @@ class MacroExecutor:
             self._walk()
         except Exception:
             pass
+        try:
+            self._follow_visitors()
+        except Exception:
+            pass
         for intent in intents:
             try:
                 await self._execute_one(intent, state)
@@ -1040,7 +1069,7 @@ class MacroExecutor:
         halls = b.townhalls.ready
         if not halls or not b.mineral_field:
             return
-        busy = set(self._walkers) | set(self._militia) | set(self._proxy_builders)
+        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
         home = {
             m.tag: th for th in halls for m in b.mineral_field.closer_than(10.0, th)
         }
@@ -1163,7 +1192,7 @@ class MacroExecutor:
 
     def _free_worker(self, near: Point2):
         """A worker that is mining, not carrying anything if there is one."""
-        busy = set(self._walkers) | set(self._militia) | set(self._proxy_builders)
+        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
         free = [
             w for w in self.bot.workers
             if w.tag not in busy and not w.is_constructing_scv and (w.is_gathering or w.is_idle)
@@ -1239,8 +1268,11 @@ class MacroExecutor:
         b = self.bot
         workers = {w.tag: w for w in b.workers}
         target = self.threat_position
-        if self.proxy_target is not None and self.threat_melee <= 0.0:
+        tearing_down = bool(self._proxy_targets) and self.threat_melee <= 0.0
+        if tearing_down:
             target = self.proxy_target
+            if self._finish_it:
+                wanted = max(wanted, len(self._militia))
         if wanted <= 0 or target is None:
             self._stand_down(workers, list(self._militia))
             return
@@ -1266,6 +1298,7 @@ class MacroExecutor:
                     for w in workers.values()
                     if w.tag not in self._militia
                     and w.tag not in self._walkers
+                    and w.tag not in self._followers
                     and not w.is_constructing_scv
                     and w.health >= _MILITIA_JOIN_HEALTH
                 ),
@@ -1283,11 +1316,49 @@ class MacroExecutor:
                 free = [workers[t] for t in self._militia if t not in chase]
                 free.sort(key=lambda w: w.distance_to(builder))
                 chase.update((w.tag, builder) for w in free[:_CHASERS_PER_BUILDER])
+        goals = self._proxy_targets if tearing_down else [target]
+        share = share_out(
+            {t: tuple(workers[t].position) for t in self._militia if t not in chase},
+            [(g.x, g.y) if isinstance(g, Point2) else tuple(g.position) for g in goals],
+            _SCVS_PER_PROXY,
+        )
         for tag, last in self._militia.items():
             worker = workers[tag]
             if worker.is_idle or now - last >= _MILITIA_REORDER_SECONDS:
-                worker.attack(chase.get(tag, target))
+                worker.attack(chase[tag] if tag in chase else goals[share[tag]])
                 self._militia[tag] = now
+
+    def _follow_visitors(self) -> None:
+        """Put one SCV behind each Protoss Probe that stays in our base early.
+
+        What it builds is then seen as it is placed. A Photon Cannon takes 29
+        seconds and the SCVs need most of that, so it is the first ten that
+        decide.
+        """
+        b = self.bot
+        now = float(b.time)
+        probes = {} if now > _FOLLOW_UNTIL else {
+            e.tag: e for e in b.enemy_units.of_type(U.PROBE)
+            if not e.is_snapshot and e.distance_to(b.start_location) < _FOLLOW_WITHIN
+        }
+        for tag in probes:
+            self._visitors.setdefault(tag, now)
+        workers = {w.tag: w for w in b.workers}
+        gone = [t for t, e in self._followers.items() if t not in workers or e not in probes]
+        self._stand_down(workers, [t for t in gone if t in workers])
+        for t in gone:
+            del self._followers[t]
+        for tag, probe in probes.items():
+            if (
+                tag not in self._followers.values() and now - self._visitors[tag] >= _FOLLOW_AFTER
+                and len(self._followers) < _FOLLOWERS_MAX
+            ):
+                worker = self._free_worker(probe.position)
+                if worker is not None:
+                    self._followers[worker.tag] = tag
+        for t, e in self._followers.items():
+            if e in probes:
+                workers[t].attack(probes[e])
 
     def _stand_down(self, workers: dict, tags: list[int]) -> None:
         b = self.bot
