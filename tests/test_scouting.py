@@ -209,8 +209,8 @@ def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
 def test_a_single_gun_on_our_mineral_line_is_stormed_but_not_more():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
-    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 3
-    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 0
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 7
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 3
     assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 0
     assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
 
@@ -261,11 +261,44 @@ def test_barracks_in_the_open_on_our_side_are_a_proxy():
 
 def test_a_cannon_shoots_only_when_finished_and_powered():
     ready, growing = at("PHOTONCANNON", 12), at("PHOTONCANNON", 13, progress=0.9)
-    assert armed([ready, growing]) == []
+    # Finished with no Pylon known: it stands on one we have not seen.
+    assert armed([ready, growing]) == [ready]
+    # Its Pylon is gone: that one we do know about.
+    assert armed([ready, growing], lost=[at("PYLON", 10)]) == []
+    assert armed([ready, at("PYLON", 9)], lost=[at("PYLON", 10)]) == [ready]
     assert armed([ready, at("PYLON", 10, progress=0.9)]) == []
     assert armed([ready, growing, at("PYLON", 10)]) == [ready]
-    assert armed([ready, at("PYLON", 30)]) == []
+    assert armed([ready, at("PYLON", 30)]) == [ready]
     assert armed([at("BUNKER", 10)]) == [at("BUNKER", 10)]
+
+
+def test_killing_the_pylon_is_remembered():
+    m = EnemyMemory(HOME, ENEMY)
+    x, y = HOME[0] + 10.0, HOME[1]
+    pylon, gun = Sighting("PYLON", x, y), Sighting("PHOTONCANNON", x + 2.0, y)
+    m.observe(100.0, [pylon, gun], sees_main=False, sees_natural=False)
+    assert armed(m.proxies(), m.lost_pylons) == [gun]
+    m.forget(x, y)
+    assert armed(m.proxies(), m.lost_pylons) == []
+
+
+def test_a_proxy_nobody_has_seen_for_a_minute_stops_holding_us_back():
+    m = EnemyMemory(HOME, ENEMY)
+    gun = Sighting("PHOTONCANNON", HOME[0] + 10.0, HOME[1])
+    m.observe(100.0, [gun], sees_main=False, sees_natural=False)
+    m.observe(150.0, [], sees_main=False, sees_natural=False)
+    assert m.proxies() == [gun]
+    m.observe(170.0, [], sees_main=False, sees_natural=False)
+    assert m.proxies() == []
+    m.observe(171.0, [gun], sees_main=False, sees_natural=False)
+    assert m.proxies() == [gun]
+
+
+def test_scvs_are_not_baited_into_a_bunker_by_the_workers_around_it():
+    p = MacroPlanner()
+    raid = dict(enemy_in_our_base=True, base_threat_supply=5.0, base_threat_melee_supply=5.0, workers=20)
+    assert p.militia_wanted(early(**raid)) > 0
+    assert p.militia_wanted(early(**raid, proxies=1, proxy_guns=1, proxy_bunkers=1)) == 0
 
 
 def test_the_pylon_that_alone_powers_the_guns_goes_first():

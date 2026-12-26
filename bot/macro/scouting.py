@@ -269,25 +269,38 @@ POWER_RADIUS = 6.6
 NEEDS_POWER = frozenset({"PHOTONCANNON", "SHIELDBATTERY"})
 
 
-def _powering(gun: Sighting, proxies: Sequence[Sighting]) -> list[Sighting]:
+def _pylons_near(gun: Sighting, buildings: Sequence[Sighting]) -> list[Sighting]:
     return [
-        p for p in proxies
-        if p.name == "PYLON" and p.progress >= 1.0
-        and math.hypot(p.x - gun.x, p.y - gun.y) <= POWER_RADIUS
+        p for p in buildings
+        if p.name == "PYLON" and math.hypot(p.x - gun.x, p.y - gun.y) <= POWER_RADIUS
     ]
 
 
-def armed(proxies: Sequence[Sighting]) -> list[Sighting]:
-    """The guns next to us that can shoot now: finished, and powered."""
+def _powering(gun: Sighting, proxies: Sequence[Sighting]) -> list[Sighting]:
+    return [p for p in _pylons_near(gun, proxies) if p.progress >= 1.0]
+
+
+def armed(proxies: Sequence[Sighting], lost: Sequence[Sighting] = ()) -> list[Sighting]:
+    """The guns next to us that can shoot now: finished, and powered.
+
+    A gun is only taken for unpowered when we know why: its Pylon is not
+    finished, or is among the ``lost`` ones. With no Pylon ever seen near it,
+    it stands on one we have not found, and it shoots.
+    """
     return [
         g for g in proxies
         if g.name in GUNS and g.progress >= 1.0
-        and (g.name not in NEEDS_POWER or _powering(g, proxies))
+        and (
+            g.name not in NEEDS_POWER
+            or _powering(g, proxies)
+            or not (_pylons_near(g, proxies) or _pylons_near(g, lost))
+        )
     ]
 
 
 def first_target(
-    proxies: Sequence[Sighting], home: tuple[float, float], current: Sighting | None = None
+    proxies: Sequence[Sighting], home: tuple[float, float], current: Sighting | None = None,
+    lost: Sequence[Sighting] = (),
 ) -> Sighting | None:
     """The enemy building next to us to tear down first.
 
@@ -312,7 +325,7 @@ def first_target(
             spot = (source[0].x, source[0].y)
             only[spot] = only.get(spot, 0) + 1
     keys = [p for p in proxies if only.get((p.x, p.y), 0) >= 2]
-    shooting = armed(proxies)
+    shooting = armed(proxies, lost)
     if current is not None:
         same = next((p for p in proxies if _place(p.x, p.y) == _place(current.x, current.y)
                      and p.name == current.name), None)
@@ -333,6 +346,12 @@ def first_target(
     return min(proxies, key=near)
 
 
+PROXY_FADES_SECONDS = 60.0
+"""A building next to us that nobody has seen for this long no longer holds the
+SCVs and the army back. It may be gone, and waiting for it is what the enemy
+gets out of one they never finish."""
+
+
 class EnemyMemory:
     """Remembers the enemy buildings seen, and what that says about the opening."""
 
@@ -340,6 +359,8 @@ class EnemyMemory:
         self.home = home
         self.enemy = enemy
         self._buildings: dict[tuple[int, int], Sighting] = {}
+        self._seen_at: dict[tuple[int, int], float] = {}
+        self.lost_pylons: list[Sighting] = []
         self._main_seen = 0.0
         self._natural_seen_at = -1.0
         self._production_started = math.inf
@@ -355,6 +376,7 @@ class EnemyMemory:
             self._natural_seen_at = now
         for b in buildings:
             self._buildings[_place(b.x, b.y)] = b
+            self._seen_at[_place(b.x, b.y)] = now
             if b.name in PRODUCTION and b.progress > 0.0:
                 started = now - b.progress * BUILD_SECONDS.get(b.name, 46.0)
                 if b.progress >= 1.0:
@@ -363,7 +385,9 @@ class EnemyMemory:
                 self._production_started = min(self._production_started, started)
 
     def forget(self, x: float, y: float) -> None:
-        self._buildings.pop(_place(x, y), None)
+        gone = self._buildings.pop(_place(x, y), None)
+        if gone is not None and gone.name == "PYLON":
+            self.lost_pylons.append(gone)
 
     def is_proxy(self, b: Sighting) -> bool:
         if b.name in NOT_AN_ATTACK or b.name in TOWNHALLS:
@@ -379,7 +403,12 @@ class EnemyMemory:
         return [b for b in self._buildings.values() if self._on_our_side(b)]
 
     def proxies(self) -> list[Sighting]:
-        return [b for b in self._buildings.values() if self.is_proxy(b)]
+        """Those next to us, as far as they were seen lately."""
+        now = self._last or 0.0
+        return [
+            b for place, b in self._buildings.items()
+            if self.is_proxy(b) and now - self._seen_at[place] <= PROXY_FADES_SECONDS
+        ]
 
     def view(self, race: str, now: float) -> EnemyView:
         names = [b.name for b in self._buildings.values()]

@@ -156,6 +156,7 @@ class MacroExecutor:
         self.threat_melee = 0.0
         """The part of ``base_threat`` that walks, i.e. that SCVs can hit."""
 
+        self._proxy_bunkers = 0
         self._militia: dict[int, float] = {}
         self._militia_calls: list[float] = []
 
@@ -444,6 +445,7 @@ class MacroExecutor:
             proxies=proxies,
             proxy_guns=guns,
             proxy_guns_on_base=guns_on_base,
+            proxy_bunkers=self._proxy_bunkers,
             enemy_base_known=bool(b.enemy_structures),
             scout_sent=self._scout_sent,
             game_seconds=float(b.time),
@@ -485,6 +487,7 @@ class MacroExecutor:
         b = self.bot
         self.proxy_target = None
         self.proxy_enemy_builders = []
+        self._proxy_bunkers = 0
         if self.memory is None:
             return 0, 0, 0
         now = float(b.time)
@@ -509,13 +512,14 @@ class MacroExecutor:
         if not proxies:
             return 0, 0, 0
         first = self._tearing_down = first_target(
-            proxies, self.memory.home, self._tearing_down
+            proxies, self.memory.home, self._tearing_down, self.memory.lost_pylons
         )
         spot = Point2((first.x, first.y))
         self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
         if self.threat_position is None:
             self.threat_position = spot
-        guns = armed(proxies)
+        guns = armed(proxies, self.memory.lost_pylons)
+        self._proxy_bunkers = sum(g.name == "BUNKER" for g in guns)
         self._find_proxy_builders([Point2((p.x, p.y)) for p in proxies])
         on_base = sum(
             g.name in STORMABLE

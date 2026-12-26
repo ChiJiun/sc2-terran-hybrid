@@ -208,6 +208,7 @@ class MacroState:
     proxy_guns: int = 0
     """...how many of them are finished and shoot..."""
     proxy_guns_on_base: int = 0
+    proxy_bunkers: int = 0
     """...and how many of those SCVs can bring down (Cannons, not Bunkers) and
     reach one of our townhalls or its workers."""
 
@@ -426,6 +427,7 @@ class MacroConfig:
 
     storm_guns_max: int = 1
     militia_per_storm_gun: int = 8
+    storm_keep_mining: int = 2
     """A finished gun that reaches our mineral line kills the SCVs that go on
     mining there. Up to this many are stormed by this many SCVs each; against
     more, and against Bunkers, SCVs stay away and the army has to do it."""
@@ -799,11 +801,15 @@ class MacroPlanner:
             and s.army_supply < cfg.army_per_proxy_gun * max(1, s.proxy_guns)
         ):
             if 0 < s.proxy_guns <= cfg.storm_guns_max and s.proxy_guns_on_base:
-                return min(s.proxy_guns * cfg.militia_per_storm_gun, spare)
+                # Mining under a gun is over anyway, so hardly anyone stays.
+                attackers = max(0, s.workers - cfg.storm_keep_mining)
+                return min(s.proxy_guns * cfg.militia_per_storm_gun, attackers)
             if not s.proxy_guns and not s.enemy_in_our_base:
                 return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:
             return 0
+        if s.proxy_bunkers:
+            return 0  # the workers around it are bait: the Marines inside shoot
         deficit = s.base_threat_melee_supply - s.army_supply - s.garrison_supply
         if deficit <= 0.0:
             return 0
