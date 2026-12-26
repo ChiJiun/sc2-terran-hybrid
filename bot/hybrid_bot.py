@@ -60,6 +60,7 @@ TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
 SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
 STORM_STIM_HEALTH = 25.0
+"""Below this a unit storming Siege Tanks does not pay the health for Stimpack."""
 TANK_POST_RADIUS = 9.0
 """A Tank this close to the rally point digs in there while the army waits."""
 
@@ -368,20 +369,20 @@ class TerranHybridBot(BotAI):
 
         The policy keeps its distance, as it learned to against infantry. Under
         Tanks that outrange it by eight that is the worst place to be: a Tank
-        cannot shoot what stands next to it, and hits its own side trying."""
-        mode = os.environ.get("STORM", "1")
+        cannot shoot what stands next to it, and hits its own side trying.
+        Each unit goes for a Tank itself; attack-moving at them stops at the
+        first Marine in front and lost more (docs/reports/macro.md).
+        """
         for unit in units:
             gun = min(guns, key=lambda g: unit.distance_to(g))
-            if (
+            fresh = (
                 can_stim and unit.health > STORM_STIM_HEALTH
-                and not unit.has_buff(BuffId.STIMPACK) and not unit.has_buff(BuffId.STIMPACKMARAUDER)
-            ):
+                and not unit.has_buff(BuffId.STIMPACK)
+                and not unit.has_buff(BuffId.STIMPACKMARAUDER)
+            )
+            if fresh:
                 unit(STIM_ABILITIES[unit.type_id.name])
-                unit.attack(gun if mode == "1" else gun.position, queue=True)
-            elif mode == "1":
-                unit.attack(gun)
-            else:
-                unit.attack(gun.position)
+            unit.attack(gun, queue=fresh)
 
     def _fight_with_vehicles(self, vehicles, dug_in: set[int], enemies) -> None:
         """Factory units in a fight attack-move at the nearest enemy; the game
