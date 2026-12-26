@@ -728,6 +728,6 @@ WSL 4.10，預設打法 `auto`（對人族用機械化）。新舊模型的整�
 
 ### 18.2 防偷襲
 
-程式 `c9ca27e`（在 18.1 的修正之前）。八種偷襲的陪練 bot 各 3 場，贏 24/24 場，每場的地圖與種子記在原始結果裡。陪練 bot 是自己寫的，防守規則也是看著它們調的，不代表擋得住真人的偷襲。
+程式 `c9ca27e`（在 18.1 的修正之前）。八種偷襲的陪練 bot 各 3 場，都在 AutomatonLE，贏 24/24 場。陪練 bot 是自己寫的，防守規則也是看著它們調的，不代表擋得住真人的偷襲。
 
 原始結果在 `evaluation/reports/2026-12-27_all-maps`、`evaluation/reports/2026-12-27_all-maps_before-pocket-fix` 與 `evaluation/reports/2026-12-27_new-micro_sneak-attacks`。
