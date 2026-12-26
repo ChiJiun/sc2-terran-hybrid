@@ -331,7 +331,9 @@ def test_floating_minerals_buy_an_extra_barracks(planner: MacroPlanner):
 
 def test_never_exceeds_the_barracks_ceiling(planner: MacroPlanner):
     cfg = planner.cfg
-    s = state(bases=4, barracks=cfg.max_barracks, barracks_slots_free=0, minerals=5000)
+    s = state(bases=4, barracks=cfg.max_barracks, barracks_slots_free=0, minerals=cfg.rich_minerals - 1)
+    assert planner.barracks_wanted(s) == 0
+    s = state(bases=4, barracks=cfg.max_barracks_floating, barracks_slots_free=0, minerals=5000)
     assert planner.barracks_wanted(s) == 0
 
 
@@ -728,7 +730,8 @@ def test_does_not_march_out_again_until_the_army_is_rebuilt(planner: MacroPlanne
     planner.stance(state(army_supply=55.0))
     planner.stance(state(army_supply=10.0))
     assert planner.stance(state(army_supply=30.0)) is Intent.RALLY
-    assert planner.stance(state(army_supply=50.0)) is Intent.ATTACK
+    assert planner.stance(state(army_supply=55.0)) is Intent.RALLY, "the size that failed"
+    assert planner.stance(state(army_supply=75.0)) is Intent.ATTACK
 
 
 def test_a_maxed_out_army_never_retreats(planner: MacroPlanner):

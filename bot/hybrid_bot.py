@@ -34,7 +34,7 @@ from bot.macro.build_order import (
     choose_opening,
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
-from bot.macro.scouting import Opening
+from bot.macro.scouting import VIKING_PREY, Opening
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -113,6 +113,8 @@ BUNKER_REACH = 30.0
 
 MEDIVAC_ARRIVED = 3.0
 MEDIVAC_RETREAT_HEALTH = 0.35
+VIKING_REACH = 16.0
+"""Vikings leave the army for a target this close, their range being nine."""
 
 CHORES_EVERY_N_STEPS = 8
 """Worker distribution and upkeep run every eighth step (~1.4 s of game time).
@@ -265,6 +267,8 @@ class TerranHybridBot(BotAI):
             self.siege.reset()
             if state.medivacs:
                 self._lead_medivacs(as_xy([]), np.zeros(0, dtype=bool))
+            if state.vikings:
+                self._lead_vikings(as_xy([]), np.zeros(0, dtype=bool))
             return
 
         units = list(army)
@@ -320,6 +324,8 @@ class TerranHybridBot(BotAI):
         self._march_army(units, xy, fighting, at_home, rally, dug_in)
         if state.medivacs:
             self._lead_medivacs(xy, fighting)
+        if state.vikings:
+            self._lead_vikings(xy, fighting)
 
     def _dig_tanks(self, units, xy, threats, enemy_xy, at_home, rally: Point2) -> set[int]:
         """Siege and unsiege. Returns the Tanks that take no other order now:
@@ -408,6 +414,22 @@ class TerranHybridBot(BotAI):
                 self._march(medivac, home, attack=False)
             else:
                 self._march(medivac, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+
+    def _lead_vikings(self, xy: np.ndarray, fighting: np.ndarray) -> None:
+        """Vikings fly with the infantry, which covers them from the ground, and
+        shoot the big targets they were built for."""
+        home = self._rally_point()
+        dest = Point2(support_point(xy, fighting, (home.x, home.y)))
+        prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible]
+        for viking in self.units.of_type(UnitTypeId.VIKINGFIGHTER):
+            target = min(prey, key=lambda e: viking.distance_to(e), default=None)
+            if viking.health_percentage < MEDIVAC_RETREAT_HEALTH:
+                self._march(viking, home, attack=False)
+            elif target is not None and viking.distance_to(target) < VIKING_REACH:
+                viking.attack(target)
+                self._marching.pop(viking.tag, None)
+            else:
+                self._march(viking, dest, attack=True, arrived=MEDIVAC_ARRIVED)
 
     def _fill_bunkers(self, units: list) -> None:
         """Send the nearest Marines into any Bunker with room.

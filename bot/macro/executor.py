@@ -263,7 +263,7 @@ class MacroExecutor:
         barracks_ready = []
         factories_ready = []
         techlabs_idle = engineering_bays_idle = starports_idle = armories_idle = 0
-        medivacs = 0
+        medivacs = vikings = 0
         research_orders: set = set()
         for s in b.structures:
             if not s.is_ready:
@@ -280,7 +280,11 @@ class MacroExecutor:
                 if s.is_idle:
                     starports_idle += 1
                 else:
-                    medivacs += len(s.orders)
+                    for o in s.orders:
+                        if o.ability.exact_id == AbilityId.STARPORTTRAIN_VIKINGFIGHTER:
+                            vikings += 1
+                        else:
+                            medivacs += 1
             elif kind_id in _RESEARCH_BUILDINGS:
                 if s.is_idle:
                     techlabs_idle += kind_id == U.BARRACKSTECHLAB
@@ -312,6 +316,8 @@ class MacroExecutor:
                 army.append(u)
             elif kind_id == U.MEDIVAC:
                 medivacs += 1
+            elif kind_id in (U.VIKINGFIGHTER, U.VIKINGASSAULT):
+                vikings += 1
             elif kind_id in VEHICLES:
                 vehicles[_VEHICLE_KIND[kind_id]] += 1
                 vehicle_supply += VEHICLES[kind_id]
@@ -358,6 +364,7 @@ class MacroExecutor:
         proxies, guns, guns_on_base = self._read_enemy_buildings()
         hidden = self._hidden_threat(hurt, army)
 
+        score = b.state.score
         return MacroState(
             minerals=b.minerals,
             vespene=b.vespene,
@@ -402,6 +409,9 @@ class MacroExecutor:
             starports_pending=self._pending(U.STARPORT),
             starports_idle=starports_idle,
             medivacs=medivacs,
+            vikings=vikings,
+            army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
+            value_killed=score.killed_value_units + score.killed_value_structures,
             engineering_bays=ready[U.ENGINEERINGBAY],
             engineering_bays_pending=self._pending(U.ENGINEERINGBAY),
             engineering_bays_idle=engineering_bays_idle,
@@ -895,10 +905,11 @@ class MacroExecutor:
             unit = U.HELLIONTANK if state.armories else U.HELLION
             self._train_from_factory(unit, ("reactor", "bare"))
 
-        elif intent is Intent.TRAIN_MEDIVAC:
+        elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING):
+            unit = U.VIKINGFIGHTER if intent is Intent.TRAIN_VIKING else U.MEDIVAC
             for port in b.structures(U.STARPORT).ready.idle:
-                if port.tag not in self._claimed and b.can_afford(U.MEDIVAC):
-                    port.train(U.MEDIVAC)
+                if port.tag not in self._claimed and b.can_afford(unit):
+                    port.train(unit)
                     self._claimed.add(port.tag)
                     return
 

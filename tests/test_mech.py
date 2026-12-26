@@ -13,7 +13,7 @@ from bot.macro.build_order import (
     MacroState,
     choose_opening,
 )
-from bot.macro.scouting import Composition
+from bot.macro.scouting import Composition, composition
 from bot.tactics.siege import Dig, SiegeControl
 
 
@@ -176,3 +176,42 @@ def test_a_named_way_to_play_is_kept_whatever_the_enemy_is():
     assert choose_opening("standard", "Terran") == "standard"
     assert choose_opening("tanks", "Zerg") == "tanks"
     assert choose_opening("no-such-plan", "Terran") == "standard"
+
+
+def test_an_attack_that_only_loses_units_is_called_off_although_it_is_reinforced():
+    # Two lost games against people: Marines walked into Siege Tanks for twelve
+    # minutes, and new ones kept the army too big to be judged beaten.
+    p = planner("standard")
+    fight = dict(army_supply=60.0, game_seconds=600.0)
+    assert p.stance(state(**fight)) is Intent.ATTACK
+    assert p.stance(state(**fight, army_value_lost=1900.0)) is Intent.ATTACK
+    assert p.stance(state(**fight, army_value_lost=2400.0, value_killed=400.0)) is Intent.RALLY
+    assert p.stance(state(**fight, army_value_lost=2400.0, value_killed=400.0)) is Intent.RALLY
+    bigger = dict(fight, army_supply=80.0, army_value_lost=2400.0, value_killed=400.0)
+    assert p.stance(state(**bigger)) is Intent.ATTACK
+
+
+def test_an_even_trade_is_kept_up_until_it_turns():
+    p = planner("standard")
+    fight = dict(army_supply=60.0, game_seconds=600.0)
+    p.stance(state(**fight))
+    assert p.stance(state(**fight, army_value_lost=2100.0, value_killed=2000.0)) is Intent.ATTACK
+    # Judged from there on: the first exchange does not pay for the second.
+    assert p.stance(state(**fight, army_value_lost=4200.0, value_killed=2500.0)) is Intent.RALLY
+
+
+def test_vikings_are_made_for_carriers_and_not_for_mutalisks():
+    p = planner("standard")
+    port = dict(factories=1, starports=1, starports_idle=1, medivacs=2, minerals=3000)
+    carriers = composition({"CARRIER": 18.0, "ZEALOT": 10.0})
+    plan = p.plan(state(**port, enemy_composition=carriers))
+    assert Intent.TRAIN_VIKING in plan and Intent.BUILD_STARPORT in plan
+    plan = p.plan(state(**port, enemy_composition=composition({"MUTALISK": 20.0})))
+    assert Intent.TRAIN_VIKING not in plan and Intent.BUILD_STARPORT not in plan
+
+
+def test_a_big_bank_buys_more_barracks_than_the_usual_limit():
+    p = planner("standard")
+    busy = dict(bases=4, barracks=p.cfg.max_barracks, barracks_slots_free=0)
+    assert p.barracks_target(state(**{**busy, "minerals": 900})) == p.cfg.max_barracks
+    assert p.barracks_target(state(**{**busy, "minerals": 2500})) == p.cfg.max_barracks + 1

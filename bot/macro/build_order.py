@@ -73,6 +73,7 @@ class Intent(Enum):
     TRAIN_MARINE = auto()
     TRAIN_MARAUDER = auto()
     TRAIN_MEDIVAC = auto()
+    TRAIN_VIKING = auto()
     BUILD_FACTORY_TECHLAB = auto()
     BUILD_FACTORY_REACTOR = auto()
     TRAIN_TANK = auto()
@@ -145,6 +146,10 @@ class MacroState:
     starports: int = 0
     starports_pending: int = 0
     starports_idle: int = 0
+    vikings: int = 0
+    army_value_lost: float = 0.0
+    """Minerals and gas of all army units lost so far, and of all we killed."""
+    value_killed: float = 0.0
     medivacs: int = 0
     """Medivacs alive plus those in production."""
 
@@ -229,6 +234,7 @@ DEFAULT_PRICES: dict[str, tuple[int, int]] = {
     "FACTORY": (150, 100),
     "STARPORT": (150, 100),
     "MEDIVAC": (100, 100),
+    "VIKINGFIGHTER": (150, 75),
     "ENGINEERINGBAY": (125, 0),
     "ARMORY": (150, 100),
     "BUNKER": (100, 0),
@@ -270,6 +276,7 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.BUILD_FACTORY: "FACTORY",
     Intent.BUILD_STARPORT: "STARPORT",
     Intent.TRAIN_MEDIVAC: "MEDIVAC",
+    Intent.TRAIN_VIKING: "VIKINGFIGHTER",
     Intent.BUILD_ENGINEERING_BAY: "ENGINEERINGBAY",
     Intent.BUILD_ARMORY: "ARMORY",
     Intent.BUILD_BUNKER: "BUNKER",
@@ -348,6 +355,9 @@ class MacroConfig:
     max_barracks_pending: int = 2
     float_minerals: int = 500
     """Bank above which idle money is turned into an extra Barracks."""
+    max_barracks_floating: int = 16
+    rich_minerals: int = 1500
+    """With this much banked and every Barracks busy, go past ``max_barracks``."""
 
     techlab_fraction: float = 0.4
     marauder_ratio: float = 0.3
@@ -387,6 +397,15 @@ class MacroConfig:
     retreat_fraction: float = 0.4
     """Break off once the army is below this fraction of its size at the
     peak of the attack (and never fight on below ``retreat_army_supply``)."""
+
+    bad_trade_value: float = 2000.0
+    bad_trade_ratio: float = 1.5
+    """Also break off when the attack has lost this much, and this many times
+    what it killed. Reinforcements keep the size of the army up, so its size
+    alone does not show that they are walking into Siege Tanks one by one."""
+
+    after_failure_factor: float = 1.3
+    """After an attack that was broken off, wait for an army this much bigger."""
 
     recall_threat_supply: float = 6.0
     """While attacking, an enemy force at home smaller than this is left to
@@ -458,6 +477,9 @@ class MacroConfig:
     """One Medivac per this much infantry, between the two limits above. Gas
     otherwise piles up unspent, and healing is what lets a Stimpack army keep
     fighting after its first engagement."""
+
+    max_vikings: int = 16
+    max_starports: int = 4
 
     scan_cooldown_seconds: float = 9.0
     """A scan lasts about twelve seconds; do not stack them."""
@@ -608,6 +630,8 @@ class MacroPlanner:
         # threshold that started it.
         self.attacking = False
         self._attack_peak = 0.0
+        self._failed_peak = 0.0
+        self._trade_from = (0.0, 0.0)
         # So does the rush alert: it outlives the sighting that raised it.
         self.rush_active = False
         self._rush_until = -1.0
@@ -697,7 +721,7 @@ class MacroPlanner:
         self._plan_factories(s, want)
         self._plan_infantry_upgrades(s, want)
         self._plan_vehicle_upgrades(s, want)
-        self._plan_medivacs(s, want)
+        self._plan_starports(s, want)
         if not army_first:
             self._plan_army(s, want, bare_reserved=addons)
 
@@ -978,7 +1002,8 @@ class MacroPlanner:
         if self.is_mech:
             # Early trouble is met with Marines whatever the plan is.
             target = min(target, cfg.max_barracks_with_mech + self.rush_active)
-        return min(target, cfg.max_barracks)
+        rich = s.minerals >= cfg.rich_minerals and not self.is_mech
+        return min(target, cfg.max_barracks_floating if rich else cfg.max_barracks)
 
     @property
     def is_mech(self) -> bool:
@@ -1138,10 +1163,15 @@ class MacroPlanner:
         )
         # ...and the Starport, for Medivacs, once the infantry they are for exists.
         air = stim_started and total_bases >= 2 and s.barracks >= 3
-        factories = max(self.factory_target(s), int(upgrades_started or air))
+        factories = max(self.factory_target(s), int(upgrades_started or air or self.viking_target(s) > 0))
         if s.factories + s.factories_pending < factories and s.factories_pending < 2:
             want(Intent.BUILD_FACTORY)
         if air and s.factories >= 1 and s.starports + s.starports_pending < cfg.starports:
+            want(Intent.BUILD_STARPORT)
+        elif (
+            s.factories >= 1 and s.starports_pending == 0
+            and s.starports < min(cfg.max_starports, math.ceil(self.viking_target(s) / 4))
+        ):
             want(Intent.BUILD_STARPORT)
         armories = int(upgrades_started and s.factories >= 1)
         if self.is_mech and s.factories >= 2:
@@ -1176,9 +1206,16 @@ class MacroPlanner:
         by_army = int(infantry // cfg.army_supply_per_medivac)
         return min(cfg.max_medivacs, max(cfg.min_medivacs, by_army))
 
-    def _plan_medivacs(self, s: MacroState, want) -> None:
+    def viking_target(self, s: MacroState) -> int:
+        prey = s.enemy_composition.viking_prey
+        return min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
+
+    def _plan_starports(self, s: MacroState, want) -> None:
+        vikings = max(0, min(s.starports_idle, self.viking_target(s) - s.vikings))
+        for _ in range(vikings):
+            want(Intent.TRAIN_VIKING)
         missing = self.medivac_target(s) - s.medivacs
-        for _ in range(max(0, min(s.starports_idle, missing))):
+        for _ in range(max(0, min(s.starports_idle - vikings, missing))):
             want(Intent.TRAIN_MEDIVAC)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:
@@ -1217,7 +1254,11 @@ class MacroPlanner:
     def attack_threshold(self, s: MacroState) -> float:
         """Army supply needed to start an attack."""
         cfg = self.cfg
-        needed = max(cfg.attack_army_supply, cfg.attack_enemy_margin * s.enemy_army_supply_known)
+        needed = max(
+            cfg.attack_army_supply,
+            cfg.attack_enemy_margin * s.enemy_army_supply_known,
+            cfg.after_failure_factor * self._failed_peak,
+        )
         return min(cfg.attack_army_supply_max, needed)
 
     def ready_to_attack(self, s: MacroState) -> bool:
@@ -1227,6 +1268,17 @@ class MacroPlanner:
         if not s.stimpack_done and s.game_seconds < cfg.attack_requires_stim_until:
             return False
         return s.army_supply >= self.attack_threshold(s)
+
+    def _trading_badly(self, s: MacroState) -> bool:
+        """Whether the attack loses far more than it kills. Judged in blocks of
+        ``bad_trade_value`` lost, so that an early success is not lived off."""
+        cfg = self.cfg
+        lost = s.army_value_lost - self._trade_from[0]
+        if lost < cfg.bad_trade_value:
+            return False
+        killed = s.value_killed - self._trade_from[1]
+        self._trade_from = (s.army_value_lost, s.value_killed)
+        return lost > cfg.bad_trade_ratio * killed
 
     def stance(self, s: MacroState) -> Intent:
         """Attack, defend, or gather. Updates the attack memory, so call it
@@ -1251,13 +1303,16 @@ class MacroPlanner:
         if self.attacking:
             self._attack_peak = max(self._attack_peak, s.army_supply)
             floor = max(cfg.retreat_army_supply, cfg.retreat_fraction * self._attack_peak)
-            if s.army_supply < floor and s.supply_used < cfg.max_out_supply:
+            beaten = s.army_supply < floor and s.supply_used < cfg.max_out_supply
+            if self._trading_badly(s) or beaten:
                 self.attacking = False
+                self._failed_peak = self._attack_peak
                 return Intent.RALLY
             return Intent.ATTACK
         if self.ready_to_attack(s):
             self.attacking = True
             self._attack_peak = s.army_supply
+            self._trade_from = (s.army_value_lost, s.value_killed)
             return Intent.ATTACK
         return Intent.RALLY
 

@@ -158,6 +158,14 @@ AIR = frozenset(
 )
 """Units only Marines can shoot at."""
 
+VIKING_PREY = frozenset(
+    {
+        "CARRIER", "TEMPEST", "MOTHERSHIP", "VOIDRAY", "COLOSSUS",
+        "BATTLECRUISER", "LIBERATOR", "LIBERATORAG", "BROODLORD",
+    }
+)
+"""Big, slow, and best fought by Vikings, from further than infantry reaches."""
+
 
 @dataclass(frozen=True)
 class Composition:
@@ -166,6 +174,7 @@ class Composition:
     armored: float = 0.0
     air: float = 0.0
     other: float = 0.0
+    viking_prey: float = 0.0  # also counted in one of the three above
 
     @property
     def total(self) -> float:
@@ -176,7 +185,8 @@ def composition(units: Mapping[str, float]) -> Composition:
     """Sort known enemy supply per unit type name into a ``Composition``."""
     armored = sum(s for n, s in units.items() if n in ARMORED)
     air = sum(s for n, s in units.items() if n in AIR)
-    return Composition(armored, air, sum(units.values()) - armored - air)
+    prey = sum(s for n, s in units.items() if n in VIKING_PREY)
+    return Composition(armored, air, sum(units.values()) - armored - air, prey)
 
 
 def marauder_share(c: Composition, base: float, *, low: float = 0.12, high: float = 0.5,
