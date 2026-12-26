@@ -8,6 +8,7 @@ StarCraft II.
 
 from __future__ import annotations
 
+import io
 import itertools
 import os
 import socket
@@ -798,7 +799,7 @@ def test_the_account_settings_are_carried_over_without_the_private_ones(tmp_path
     _write(tmp_path / "Accounts/2/Hotkeys/My Keys.SC2Hotkeys", "keys")
     _write(tmp_path / "Accounts/1/Hotkeys/Other.SC2Hotkeys", "other account")
 
-    assert run.player_settings(tmp_path) == {"hotkeyprofile": "My Keys", "quickcastmode": "1"}
+    assert run.player_settings(tmp_path) == {"hotkeyprofile": "My Keys", "QuickCastMode": "1"}
     assert [p.name for p in (tmp_path / "Hotkeys").iterdir()] == ["My Keys.SC2Hotkeys"]
 
 
@@ -822,6 +823,35 @@ def test_the_last_edited_hotkeys_are_used_only_when_nothing_says_which(tmp_path)
     shared.unlink()
     _write(tmp_path / "Accounts/1/Variables.txt", "music=false\n")  # the default is not written down
     assert run.player_settings(tmp_path) == {"music": "false"}
+
+
+def test_a_value_that_cannot_be_an_argument_is_left_out(tmp_path):
+    _write(tmp_path / "Accounts/1/Variables.txt", "music=false\0\nsound=true\n")
+    assert run.player_settings(tmp_path) == {"sound": "true"}
+
+
+def test_a_failed_copy_costs_only_that_file(monkeypatch, tmp_path, capsys):
+    _write(tmp_path / "Accounts/1/Variables.txt", "sound=true\n")
+    _write(tmp_path / "Accounts/1/Hotkeys/Bad.SC2Hotkeys", "keys")
+    _write(tmp_path / "Accounts/1/Hotkeys/Good.SC2Hotkeys", "keys")
+    copy = run.shutil.copy2
+
+    def full_disk(source, target):
+        copy(source, target)
+        if source.name.startswith("Bad"):
+            raise OSError("disk full")
+
+    monkeypatch.setattr(run.shutil, "copy2", full_disk)
+    assert run.player_settings(tmp_path) == {"sound": "true"}
+    assert [p.name for p in (tmp_path / "Hotkeys").iterdir()] == ["Good.SC2Hotkeys"]
+    assert "Bad.SC2Hotkeys" in capsys.readouterr().out
+
+
+def test_a_name_the_console_cannot_show_does_not_stop_the_game(monkeypatch):
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp950"))
+    run._tell("hotkeys: \ub2e8\ucd95\ud0a4")
+    assert raw.getvalue().strip() == b"hotkeys: ???"
 
 
 def test_only_the_humans_game_is_started_with_them(monkeypatch, tmp_path):
