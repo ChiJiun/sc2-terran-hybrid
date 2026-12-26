@@ -479,3 +479,16 @@ def test_every_opening_hands_over_to_the_standard_build(name: str):
     plan = p.plan(late(game_seconds=400.0))
     assert p.cfg == MacroConfig()
     assert plan[-1] in STANCES
+
+
+def test_after_a_rush_that_failed_the_money_goes_into_a_base():
+    def expands(**kw):
+        p = MacroPlanner()
+        p.plan(early(proxies=1, game_seconds=140.0))
+        return p.should_expand(early(**{**dict(
+            game_seconds=220.0, supply_used=33, barracks=3, workers=19, minerals=200), **kw}))
+    assert not expands(army_supply=10.0)
+    assert expands(army_supply=10.0, garrison_supply=8.0)
+    assert expands(army_supply=10.0, minerals=500)
+    assert not expands(army_supply=4.0, minerals=500)
+    assert not expands(army_supply=10.0, minerals=500, proxies=1)

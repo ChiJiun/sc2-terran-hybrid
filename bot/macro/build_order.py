@@ -463,7 +463,13 @@ class MacroConfig:
     """How long the alert lasts after the last sign of the rush."""
 
     rush_safe_army_supply: float = 16.0
-    """Under an alert, no expansion until the army is this big."""
+    """Under an alert, no expansion until the army is this big, those in the
+    Bunkers included..."""
+
+    rush_idle_minerals: float = 475.0
+    rush_idle_army_supply: float = 8.0
+    """...or until there is money the Barracks have no use for. Kept in the bank
+    it defends nothing, and the enemy is behind after an attack that failed."""
 
     militia_until_seconds: float = 330.0
     """SCVs only fight early. Later the attackers are too many and too strong
@@ -945,8 +951,14 @@ class MacroPlanner:
             return not self.is_emergency(s)
         if s.enemy_in_our_base or s.game_seconds < cfg.expand_from_seconds:
             return False
-        if self.rush_active and s.army_supply < cfg.rush_safe_army_supply:
-            return False
+        if self.rush_active:
+            army = s.army_supply + s.garrison_supply
+            idle_money = (
+                s.minerals >= cfg.rush_idle_minerals and army >= cfg.rush_idle_army_supply
+                and not s.proxies
+            )
+            if army < cfg.rush_safe_army_supply and not idle_money:
+                return False
         if total <= 1:
             return s.supply_used >= cfg.expand_at_supply and (s.barracks + s.barracks_pending) >= 1
         if total == 2:
