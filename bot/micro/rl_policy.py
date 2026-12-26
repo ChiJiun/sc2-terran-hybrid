@@ -46,6 +46,10 @@ class OnnxPolicy:
         inputs = self.session.get_inputs()
         self._obs_name = inputs[0].name
         self._mask_name = inputs[1].name
+        # What this model was trained on. New observations and actions are only
+        # ever added at the end, so an older model reads the front of both.
+        self.obs_dim = int(inputs[0].shape[1])
+        self.action_dim = int(inputs[1].shape[1])
 
     def act(self, obs: np.ndarray, mask: Optional[np.ndarray] = None) -> np.ndarray:
         """Greedy action ids for ``(n_units, OBS_DIM)`` observations.
@@ -60,8 +64,8 @@ class OnnxPolicy:
         out = self.session.run(
             None,
             {
-                self._obs_name: np.ascontiguousarray(obs, dtype=np.float32),
-                self._mask_name: np.ascontiguousarray(mask, dtype=bool),
+                self._obs_name: np.ascontiguousarray(obs[:, : self.obs_dim], dtype=np.float32),
+                self._mask_name: np.ascontiguousarray(mask[:, : self.action_dim], dtype=bool),
             },
         )
         return out[0].astype(np.int64)

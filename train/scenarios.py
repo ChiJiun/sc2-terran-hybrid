@@ -234,13 +234,51 @@ MATCHUPS: dict[str, Scenario] = {
     for s in (VS_ZERGLINGS, VS_BANELINGS, VS_ZEALOTS, VS_ROACHES, VS_HYDRALISKS, VS_STALKERS)
 }
 
+_BIG_SQUAD = (UnitGroup("MARINE", 20, spread=4.0), UnitGroup("MARAUDER", 5, spread=4.0))
+
+
+def _army(name: str, **enemies: int) -> Scenario:
+    return Scenario(
+        name=name,
+        allies=_BIG_SQUAD,
+        enemies=tuple(UnitGroup(unit, count, spread=4.0) for unit, count in enemies.items()),
+        separation=16.0,
+        max_seconds=45.0,
+        allow_stim=True,
+        randomize_counts=True,
+    )
+
+
+# Protoss armies as they stand in a real game, against a force of the size the
+# bot attacks with. Counts were chosen so that the trained model of the time won
+# about half: the squad scenarios above are too small to hold a Colossus.
+PROTOSS_ARMIES: dict[str, Scenario] = {
+    s.name: s
+    for s in (
+        _army("army_vs_gateway", ZEALOT=8, STALKER=7),
+        _army("army_vs_colossi", COLOSSUS=2, ZEALOT=6, STALKER=4),
+        _army("army_vs_many_colossi", COLOSSUS=3, ZEALOT=3, STALKER=2),
+        _army("army_vs_immortals", IMMORTAL=2, ZEALOT=6, STALKER=6),
+        _army("army_vs_robotics", COLOSSUS=1, IMMORTAL=1, ZEALOT=6, STALKER=5),
+    )
+}
+
+# Never trained on: whether what was learned carries over to armies not seen.
+UNSEEN_ARMIES: dict[str, Scenario] = {
+    s.name: s
+    for s in (
+        _army("army_vs_archons", ARCHON=2, ZEALOT=6, STALKER=2),
+        _army("army_vs_roach_hydra", ROACH=9, HYDRALISK=7),
+    )
+}
+
 MELEE_MATCHUPS = ("vs_zerglings", "vs_banelings", "vs_zealots")
 """The match-ups whose enemies have to touch us to hurt us."""
 
 
 def all_scenarios() -> dict[str, Scenario]:
     """Every scenario that can be asked for by name."""
-    return {**SCENARIOS, **DRILLS, **MATCHUPS}
+    return {**SCENARIOS, **DRILLS, **MATCHUPS, **PROTOSS_ARMIES, **UNSEEN_ARMIES}
 
 
 def stages_by_name(names) -> tuple[Scenario, ...]:

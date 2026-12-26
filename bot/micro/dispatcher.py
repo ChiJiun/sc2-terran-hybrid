@@ -19,6 +19,7 @@ from sc2.units import Units
 
 from bot.micro.actions import MOVE_STEP, MicroAction, direction_of, is_move
 from bot.micro.encoder import health_fraction
+from bot.micro.targeting import best_target
 
 STIM_ABILITIES = {
     "MARINE": AbilityId.EFFECT_STIM_MARINE,
@@ -77,6 +78,8 @@ class MicroDispatcher:
         elif action == MicroAction.ATTACK_WEAKEST:
             target = self._weakest(enemies)
             self._attack(unit, target)
+        elif action == MicroAction.ATTACK_BEST:
+            self._attack(unit, best_target(unit, enemies))
         elif action == MicroAction.STIM:
             self._stim(unit)
         elif action == MicroAction.RETREAT:

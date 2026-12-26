@@ -94,7 +94,7 @@ def relabel(data: dict, radius: float) -> np.ndarray:
     """
     from bot.micro.actions import MicroAction
     from bot.micro.encoder import ENEMY_SLICE, VISION_RADIUS
-    from bot.micro.scripted import _compass
+    from bot.micro.actions import compass as _compass
 
     obs, mask = data["obs"], data["mask"]
     e = ENEMY_SLICE.start
@@ -161,6 +161,7 @@ def collect(
     stage_names,
     *,
     samples: int,
+    teacher=None,
     teacher_share: float = 0.5,
     radius: float = DEFAULT_RADIUS,
     stim_prob: float = 0.8,
@@ -194,7 +195,10 @@ def collect(
             )
 
         def decide(self, obs, masks, allies, enemies):
-            label = kite_actions(allies, enemies, masks, radius=radius)
+            if teacher is not None:
+                label = [int(a) for a in teacher.act(obs, masks, allies, enemies, self._spec)]
+            else:
+                label = kite_actions(allies, enemies, masks, radius=radius)
             store["obs"].append(obs)
             store["mask"].append(masks)
             store["label"].append(np.asarray(label, dtype=np.int64))
@@ -238,6 +242,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--student", default=None, help="checkpoint that acts in the non-teacher episodes")
     c.add_argument("--stages", required=True, help="comma-separated scenario names, drawn uniformly")
     c.add_argument("--samples", type=int, default=200_000, help="unit-decisions to record")
+    c.add_argument(
+        "--teacher", default=None,
+        help="policy to imitate instead of the kite rule, spelled as for train.evaluate, "
+        "e.g. sharp:onnx:models/policy.onnx",
+    )
     c.add_argument("--teacher-share", type=float, default=0.5)
     c.add_argument("--radius", type=float, default=DEFAULT_RADIUS)
     c.add_argument("--stim-prob", type=float, default=0.8)
@@ -267,6 +276,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     if args.command == "collect":
+        from train.evaluate import load_policy
+
         student = None
         if args.student:
             from train.mappo import MAPPO
@@ -276,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
             student,
             [s.strip() for s in args.stages.split(",") if s.strip()],
             samples=args.samples,
+            teacher=load_policy(args.teacher) if args.teacher else None,
             teacher_share=args.teacher_share,
             radius=args.radius,
             stim_prob=args.stim_prob,
@@ -285,14 +297,15 @@ def main(argv: list[str] | None = None) -> int:
         out = Path(args.out).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(out, **data)
-        counts = np.bincount(data["label"], minlength=13)
+        counts = np.bincount(data["label"], minlength=14)
         print(f"wrote {out}: {len(data['label'])} rows, labels {counts.tolist()}")
         return 0
 
     from bot.micro.actions import ACTION_DIM, MicroAction
     from train.mappo import MAPPO
 
-    agent = MAPPO.from_checkpoint(str(Path(args.init).expanduser()), device="cpu")
+    # An init from before the observation grew is carried onto the current one.
+    agent = MAPPO.widened(str(Path(args.init).expanduser()), device="cpu")
     data = merge_datasets(args.data)
     if args.radius is not None:
         fresh = relabel(data, args.radius)

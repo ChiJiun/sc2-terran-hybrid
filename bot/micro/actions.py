@@ -1,6 +1,6 @@
 """Discrete micro action space shared by training and the ladder bot.
 
-Thirteen actions: eight compass moves, two targeting choices, Stimpack,
+Fourteen actions: eight compass moves, three targeting choices, Stimpack,
 retreat, and hold. The set is deliberately small -- every extra action widens
 the policy's output layer and slows convergence, and with only a few million
 training steps available on Colab we cannot afford a wide head.
@@ -35,10 +35,12 @@ class MicroAction(IntEnum):
     STIM = 10
     RETREAT = 11
     HOLD = 12
+    # New actions go at the end: a policy trained on fewer keeps its numbering.
+    ATTACK_BEST = 13
 
 
 ACTION_DIM = len(MicroAction)
-assert ACTION_DIM == 13, f"action layout drifted: {ACTION_DIM} != 13"
+assert ACTION_DIM == 14, f"action layout drifted: {ACTION_DIM} != 14"
 
 MOVE_ACTIONS = tuple(range(MicroAction.MOVE_N, MicroAction.MOVE_NW + 1))
 
@@ -60,6 +62,41 @@ def direction_of(action: int) -> Vec2:
     if not is_move(action):
         raise ValueError(f"{MicroAction(action).name} is not a move action")
     return _DIRECTIONS[int(action) - int(MicroAction.MOVE_N)]
+
+
+# Compass sectors, ordered to match MicroAction.MOVE_*. Each move action covers
+# a 45-degree sector; we pick the one whose centre is closest to the desired
+# heading. Doing this with comparisons rather than atan2 keeps it exact at the
+# axis-aligned cases that come up most often.
+_SECTORS: tuple[tuple[float, float, int], ...] = (
+    (0.0, 1.0, int(MicroAction.MOVE_N)),
+    (0.7071067811865476, 0.7071067811865476, int(MicroAction.MOVE_NE)),
+    (1.0, 0.0, int(MicroAction.MOVE_E)),
+    (0.7071067811865476, -0.7071067811865476, int(MicroAction.MOVE_SE)),
+    (0.0, -1.0, int(MicroAction.MOVE_S)),
+    (-0.7071067811865476, -0.7071067811865476, int(MicroAction.MOVE_SW)),
+    (-1.0, 0.0, int(MicroAction.MOVE_W)),
+    (-0.7071067811865476, 0.7071067811865476, int(MicroAction.MOVE_NW)),
+)
+
+
+def compass(dx: float, dy: float) -> int:
+    """Nearest of the eight move actions to the heading ``(dx, dy)``.
+
+    A zero vector -- two units occupying the same point, which the engine does
+    allow briefly -- falls back to HOLD rather than picking an arbitrary
+    direction.
+    """
+    norm = (dx * dx + dy * dy) ** 0.5
+    if norm == 0.0:
+        return int(MicroAction.HOLD)
+    ux, uy = dx / norm, dy / norm
+    best, best_dot = int(MicroAction.HOLD), -2.0
+    for sx, sy, action in _SECTORS:
+        dot = ux * sx + uy * sy
+        if dot > best_dot:
+            best, best_dot = action, dot
+    return best
 
 
 def move_target(origin: Vec2, action: int, *, step: float = MOVE_STEP) -> Vec2:
@@ -90,6 +127,7 @@ def legal_mask(
     mask = [True] * ACTION_DIM
     mask[MicroAction.ATTACK_NEAREST] = has_enemies
     mask[MicroAction.ATTACK_WEAKEST] = has_enemies
+    mask[MicroAction.ATTACK_BEST] = has_enemies
     mask[MicroAction.STIM] = bool(can_stim) and not bool(is_stimmed) and hp_fraction > 0.25
     return mask
 

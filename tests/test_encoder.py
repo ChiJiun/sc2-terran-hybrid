@@ -1,7 +1,7 @@
 """Tests for the egocentric observation encoder.
 
 These are the highest-value tests in the project. The encoder writes into a flat
-83-element array by computed offset, so an off-by-one in one block silently
+112-element array by computed offset, so an off-by-one in one block silently
 corrupts the next one; the model would still train, just on garbage. Every
 block boundary is therefore asserted explicitly.
 """
@@ -21,6 +21,7 @@ from bot.micro.encoder import (
     NUM_ALLY_SLOTS,
     NUM_ENEMY_SLOTS,
     OBS_DIM,
+    TACTIC_SLICE,
     SELF_SLICE,
     VISION_RADIUS,
     encode_group,
@@ -45,17 +46,19 @@ def zergling(tag: int, x: float, y: float, **kw) -> FakeUnit:
 # --------------------------------------------------------------------------
 
 
-def test_obs_dim_is_83():
-    assert OBS_DIM == 83
+def test_obs_dim_is_112_with_the_original_83_in_front():
+    assert OBS_DIM == 112
+    assert GLOBAL_SLICE.stop == 83
 
 
 def test_slices_tile_the_vector_without_gaps_or_overlap():
-    """The four blocks must exactly partition [0, 83)."""
+    """The five blocks must exactly partition [0, 112)."""
     assert SELF_SLICE.start == 0
     assert SELF_SLICE.stop == ALLY_SLICE.start
     assert ALLY_SLICE.stop == ENEMY_SLICE.start
     assert ENEMY_SLICE.stop == GLOBAL_SLICE.start
-    assert GLOBAL_SLICE.stop == OBS_DIM
+    assert GLOBAL_SLICE.stop == TACTIC_SLICE.start
+    assert TACTIC_SLICE.stop == OBS_DIM
     assert ALLY_SLICE.stop - ALLY_SLICE.start == NUM_ALLY_SLOTS * ALLY_DIMS
     assert ENEMY_SLICE.stop - ENEMY_SLICE.start == NUM_ENEMY_SLOTS * ENEMY_DIMS
 

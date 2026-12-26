@@ -168,6 +168,10 @@ class TrainState:
     history: list = field(default_factory=list)
 
 
+NEW_ACTION_BIAS = -8.0
+"""Logit an action starts with when an older checkpoint has never seen it."""
+
+
 class MAPPO:
     def __init__(self, config: Optional[MAPPOConfig] = None):
         self.cfg = config or MAPPOConfig()
@@ -201,6 +205,8 @@ class MAPPO:
             empty_i = np.zeros(0, dtype=np.int64)
             empty_f = np.zeros(0, dtype=np.float32)
             return empty_i, empty_f, empty_f
+        # A checkpoint from before the observation grew reads the front of it.
+        obs, mask = obs[:, : self.cfg.obs_dim], mask[:, : self.cfg.action_dim]
         t_obs = torch.as_tensor(obs, dtype=torch.float32, device=self.device)
         t_mask = torch.as_tensor(mask, dtype=torch.bool, device=self.device)
         action, log_prob = self.actor.act(t_obs, t_mask, deterministic=deterministic)
@@ -397,6 +403,43 @@ class MAPPO:
         agent = cls(cfg)
         agent.load(path)
         return agent
+
+    @classmethod
+    def widened(cls, path: str | Path, **overrides) -> "MAPPO":
+        """The checkpoint at ``path`` on the current observation and action space.
+
+        Observations and actions are only ever added at the end. The new inputs
+        start with zero weight and a new action starts far below the others, so
+        the result behaves as the old policy did until it is trained.
+        """
+        old = cls.from_checkpoint(path, **overrides)
+        cfg = MAPPOConfig(**{**asdict(old.cfg), "obs_dim": OBS_DIM, "action_dim": ACTION_DIM})
+        new = cls(cfg)
+        n, a = old.cfg.obs_dim, old.cfg.action_dim
+        with torch.no_grad():
+            for mine, theirs in ((new.actor.net, old.actor.net), (new.critic.net, old.critic.net)):
+                for i, (dst, src) in enumerate(zip(mine, theirs)):
+                    if isinstance(src, torch.nn.Linear) and 0 < i < len(theirs) - 1:
+                        dst.load_state_dict(src.state_dict())
+            first, before = new.actor.net[0], old.actor.net[0]
+            first.weight.zero_()
+            first.weight[:, :n] = before.weight
+            first.bias.copy_(before.bias)
+            last, before = new.actor.net[-1], old.actor.net[-1]
+            last.weight.zero_()
+            last.weight[:a] = before.weight
+            last.bias.fill_(NEW_ACTION_BIAS)
+            last.bias[:a] = before.bias
+            # The critic reads the unit's observation and the squad's mean one.
+            first, before = new.critic.net[0], old.critic.net[0]
+            first.weight.zero_()
+            first.weight[:, :n] = before.weight[:, :n]
+            first.weight[:, OBS_DIM : OBS_DIM + n] = before.weight[:, n:]
+            first.bias.copy_(before.bias)
+            new.critic.net[-1].load_state_dict(old.critic.net[-1].state_dict())
+        new.value_norm.load_state_dict(old.value_norm.state_dict())
+        new.state = old.state
+        return new
 
     @staticmethod
     def latest_checkpoint(directory: str | Path, pattern: str = "ckpt_*.pt") -> Optional[Path]:
