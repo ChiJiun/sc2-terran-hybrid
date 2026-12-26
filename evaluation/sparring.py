@@ -26,6 +26,7 @@ from sc2.bot_ai import BotAI
 from sc2.data import Race
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId as U
+from sc2.position import Point2
 
 
 class _Partner(BotAI):
@@ -113,6 +114,94 @@ class CannonRush(_Partner):
         zealots = self.units(U.ZEALOT)
         if len(zealots) >= 4:
             self.attack_with(zealots, reissue=iteration % 40 == 0)
+
+
+class CannonCreep(_Partner):
+    """What a person did to the released version: two Pylons outside the main on
+    different sides, Cannons at both, then Pylons and Cannons inside the main,
+    each covered by the ones before. The first townhall fell at 4:38.
+
+    Sites are (what, along, across, not before): cells from the enemy townhall,
+    along the line to our own start and to its left. They are taken in order; a
+    lost one is not repaired, but the list starts again from its second half.
+    """
+
+    plays = Race.Protoss
+    max_workers = 14
+    builders = 2
+    sites = (
+        (U.PYLON, 12.6, 10.1, 48), (U.PYLON, 2.8, -25.8, 58),
+        (U.PHOTONCANNON, 11.7, 5.1, 75), (U.PHOTONCANNON, 9.8, 5.8, 75),
+        (U.PHOTONCANNON, 2.7, -20.4, 86), (U.PHOTONCANNON, 4.6, -21.1, 95),
+        (U.PYLON, 1.3, -24.1, 100), (U.PYLON, 1.2, -8.0, 115), (U.PYLON, 10.2, 1.4, 119),
+        (U.PHOTONCANNON, -1.3, -5.9, 137), (U.PHOTONCANNON, 5.4, 0.0, 151),
+        (U.PYLON, -2.0, -7.8, 205), (U.PHOTONCANNON, 4.0, -9.1, 255),
+        (U.PHOTONCANNON, -3.0, -2.1, 258), (U.PHOTONCANNON, -0.9, -10.4, 262),
+        (U.PHOTONCANNON, 9.3, -3.7, 268), (U.PYLON, 3.5, -4.6, 270),
+        (U.PHOTONCANNON, -2.2, -5.6, 290),
+    )
+
+    def __init__(self):
+        super().__init__()
+        self.team: list[int] = []
+        self.step_at = 0
+        self.tried = 0.0
+
+    def _spot(self, along: float, across: float) -> Point2:
+        home, us = self.enemy_start_locations[0], self.start_location
+        d = home.distance_to(us)
+        x, y = (us.x - home.x) / d, (us.y - home.y) / d
+        return Point2((home.x + along * x - across * y, home.y + along * y + across * x))
+
+    async def on_step(self, iteration: int) -> None:
+        if not self.townhalls:
+            return
+        self.make_workers(U.PROBE)
+        self.team = [t for t in self.team if self.workers.find_by_tag(t)]
+        if iteration % 8 == 0:
+            await self.distribute_workers()
+        nexus = self.townhalls.first
+        pylons = self.structures(U.PYLON)
+        if not pylons and not self.already_pending(U.PYLON):
+            if self.can_afford(U.PYLON):
+                await self.build(U.PYLON, near=nexus.position.towards(self.game_info.map_center, 6))
+            return
+        if not self.structures(U.FORGE) and not self.already_pending(U.FORGE):
+            if pylons.ready and self.can_afford(U.FORGE):
+                await self.build(U.FORGE, near=pylons.ready.first)
+            return
+        spare = self.workers.filter(lambda w: w.tag not in self.team)
+        if self.time > 20 and len(self.team) < self.builders and len(spare) > 6:
+            self.team.append(spare.closest_to(self.enemy_start_locations[0]).tag)
+        # Two sites are open at a time, one for each Probe on the two sides.
+        for i, tag in enumerate(self.team):
+            probe = self.workers.find_by_tag(tag)
+            if probe is None:
+                continue
+            at = self.step_at + i
+            what, along, across, when = self.sites[at % len(self.sites)]
+            spot = self._spot(along, across)
+            if probe.distance_to(spot) > 9.0:
+                probe.move(spot)
+            elif i == 0 or self.time > self.tried + 1.0:
+                await self._next_site(probe, what, spot, when)
+
+    async def _next_site(self, probe, what: U, spot: Point2, when: float) -> None:
+        if self.time < when or not self.can_afford(what) or self.time < self.tried + 1.0:
+            return
+        if what is U.PHOTONCANNON and not self.structures(U.FORGE).ready:
+            return
+        powered = self.structures(U.PYLON).ready.closer_than(6.5, spot)
+        self.tried = self.time
+        if what is U.PYLON or powered:
+            at = await self.find_placement(what, spot, max_distance=5, placement_step=1)
+            if at is not None:
+                probe.build(what, at)
+        elif self.structures(U.PYLON).not_ready.closer_than(6.5, spot):
+            return  # wait for the power
+        self.step_at += 1
+        if self.step_at >= len(self.sites):
+            self.step_at = 7
 
 
 class ProxyGate(_Partner):
@@ -317,6 +406,7 @@ class MainBunker(ProxyBunker):
 
 PARTNERS = {
     "cannon": CannonRush,
+    "cannon_creep": CannonCreep,
     "proxy_gate": ProxyGate,
     "proxy_barracks": ProxyBarracks,
     "proxy_bunker": ProxyBunker,
