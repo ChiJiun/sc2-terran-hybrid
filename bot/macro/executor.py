@@ -1546,6 +1546,11 @@ class MacroExecutor:
             return await b.find_placement(U.MISSILETURRET, near, max_distance=5, placement_step=1)
         return None
 
+    def _walkable(self, x: int, y: int) -> bool:
+        """Can units walk on this cell now? The game's grid has the buildings."""
+        grid = self.bot.game_info.pathing_grid
+        return 0 <= x < grid.width and 0 <= y < grid.height and grid[(x, y)] == 1
+
     async def _production_site(self, building: UnitTypeId) -> Optional[Point2]:
         """A lattice site with room for an add-on and a lane to walk out by."""
         b = self.bot
@@ -1558,26 +1563,29 @@ class MacroExecutor:
             for s in b.structures
             if s.type_id in (U.BARRACKS, U.FACTORY, U.STARPORT, U.ENGINEERINGBAY, U.ARMORY)
         ] + list(self._recent_sites)
-        candidates = [
-            Point2(p)
-            for p in placement.production_sites(origin)
-            if not self._site_taken(p) and not self._under_fire(Point2(p))
-            and not placement.in_mineral_line(p, hall, resources)
-            and not any(placement.footprints_clash(p, q) for q in existing)
-        ]
-        if candidates:
-            ok = await b.can_place(building, candidates)
-            candidates = [p for p, good in zip(candidates, ok) if good]
-        if candidates:
-            # The add-on spot must be free too, even for buildings that take no
-            # add-on: it keeps the lattice regular and the lanes open.
-            ok = await b.can_place(
-                U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
-            )
-            for pos, good in zip(candidates, ok):
-                if good:
-                    return pos
-        # The lattice is full or the terrain is awkward: let the API search.
+        # The lattice first; when it is full or the terrain is awkward, any
+        # spot near it.
+        for sites in (placement.production_sites(origin), placement.nearby_sites(origin)):
+            candidates = [
+                Point2(p)
+                for p in sites
+                if not self._site_taken(p) and not self._under_fire(Point2(p))
+                and not placement.in_mineral_line(p, hall, resources)
+                and not any(placement.footprints_clash(p, q) for q in existing)
+            ]
+            if candidates:
+                ok = await b.can_place(building, candidates)
+                candidates = [p for p, good in zip(candidates, ok) if good]
+            if candidates:
+                # The add-on spot must be free too, even for buildings that take
+                # no add-on: it keeps the lattice regular and the lanes open.
+                ok = await b.can_place(
+                    U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
+                )
+                for pos, good in zip(candidates, ok):
+                    if good and not placement.makes_pocket((pos.x, pos.y), self._walkable):
+                        return pos
+        # Nothing suitable: let the API search.
         return await b.find_placement(
             building, Point2(origin), max_distance=30, placement_step=4, addon_place=True
         )
