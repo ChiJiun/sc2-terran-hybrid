@@ -73,12 +73,12 @@ Illegal actions are masked. Movement and hold are always legal, so a mask can ne
 ### Reward
 
 ```
-+1.5 · damage dealt      −1.0 · damage taken       (normalised by 45 HP)
-+5.0 · enemy killed      −3.0 · ally died
-+20  · engagement won    −0.01 per step
++1.5 · damage dealt      −0.5 · damage taken       (normalised by 45 HP)
++5.0 · enemy killed      −1.0 · ally died
++20  · engagement won    −20  · lost or timed out    −0.02 per step
 ```
 
-Dealing damage outweighs avoiding it, so the agent trades instead of turtling. A kill is worth more than the damage that produced it, which is what makes focus fire emerge rather than being hardcoded. A timeout with both sides alive scores neither win nor loss, so stalling is not a viable strategy.
+Dealing damage outweighs avoiding it, so the agent trades instead of turtling. A kill is worth more than the damage that produced it, which is what makes focus fire emerge rather than being hardcoded. A timeout with both sides alive costs as much as a defeat: when it was neutral, the agent learned to refuse every fight.
 
 ### Curriculum
 
