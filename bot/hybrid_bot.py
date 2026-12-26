@@ -124,6 +124,7 @@ SPELLS = {
     EffectId.RAVAGERCORROSIVEBILECP: (0.5, True),
     EffectId.NUKEPERSISTENT: (8.0, True),
     EffectId.LURKERMP: (0.5, False),
+    EffectId.BLINDINGCLOUDCP: (2.0, False),
 }
 """Radius of each spell worth running from, and whether it hits flyers."""
 PURIFICATION_NOVA = (1.5, False)
