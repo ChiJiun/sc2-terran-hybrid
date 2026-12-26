@@ -253,6 +253,7 @@ class ProxyBunker(_Partner):
     """One Barracks outside the enemy natural and Bunkers next to the natural
     itself, with four Marines in each."""
 
+    in_main = False
     plays = Race.Terran
     max_workers = 18
     max_bunkers = 2
@@ -275,7 +276,7 @@ class ProxyBunker(_Partner):
             key=lambda p: p.distance_to(home),
         )
         site = home.towards(self.game_info.map_center, 48)
-        spot = natural.towards(self.game_info.map_center, 8)
+        spot = home.towards(natural, 10) if self.in_main else natural.towards(self.game_info.map_center, 8)
         if not self.builders and self.time > 18:
             self.builders = [w.tag for w in self.workers.random_group_of(2)]
         builders = [w for w in self.workers.tags_in(self.builders) if not w.is_constructing_scv]
@@ -308,11 +309,18 @@ class ProxyBunker(_Partner):
                     marine.attack(spot)
 
 
+class MainBunker(ProxyBunker):
+    """The same with the Bunkers in the enemy main, in reach of the townhall."""
+
+    in_main = True
+
+
 PARTNERS = {
     "cannon": CannonRush,
     "proxy_gate": ProxyGate,
     "proxy_barracks": ProxyBarracks,
     "proxy_bunker": ProxyBunker,
+    "main_bunker": MainBunker,
     "twelve_pool": TwelvePool,
     "worker_rush": WorkerRush,
 }
