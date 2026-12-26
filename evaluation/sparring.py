@@ -129,6 +129,7 @@ class CannonCreep(_Partner):
     plays = Race.Protoss
     max_workers = 14
     builders = 2
+    leave_at = (12.0, 20.0)
     sites = (
         (U.PYLON, 12.6, 10.1, 48), (U.PYLON, 2.8, -25.8, 58),
         (U.PHOTONCANNON, 11.7, 5.1, 75), (U.PHOTONCANNON, 9.8, 5.8, 75),
@@ -162,17 +163,14 @@ class CannonCreep(_Partner):
         if iteration % 8 == 0:
             await self.distribute_workers()
         nexus = self.townhalls.first
-        pylons = self.structures(U.PYLON)
-        if not pylons and not self.already_pending(U.PYLON):
-            if self.can_afford(U.PYLON):
-                await self.build(U.PYLON, near=nexus.position.towards(self.game_info.map_center, 6))
-            return
-        if not self.structures(U.FORGE) and not self.already_pending(U.FORGE):
-            if pylons.ready and self.can_afford(U.FORGE):
-                await self.build(U.FORGE, near=pylons.ready.first)
-            return
+        near = self.structures(U.PYLON).closer_than(15, nexus)
+        if not near and not self.already_pending(U.PYLON) and self.can_afford(U.PYLON):
+            await self.build(U.PYLON, near=nexus.position.towards(self.game_info.map_center, 6))
+        elif not self.structures(U.FORGE) and not self.already_pending(U.FORGE):
+            if near.ready and self.can_afford(U.FORGE):
+                await self.build(U.FORGE, near=near.ready.first)
         spare = self.workers.filter(lambda w: w.tag not in self.team)
-        if self.time > 20 and len(self.team) < self.builders and len(spare) > 6:
+        if self.time > self.leave_at[len(self.team) % 2] and len(self.team) < self.builders and len(spare) > 6:
             self.team.append(spare.closest_to(self.enemy_start_locations[0]).tag)
         self.jobs = {t: j for t, j in self.jobs.items() if t in self.team}
         for tag in self.team:
