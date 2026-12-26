@@ -1,0 +1,34 @@
+{
+  "config": {
+    "name": "cheatmoney-terran-standard_86e86c5",
+    "arms": [
+      {
+        "label": "standard",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran"
+    ],
+    "difficulties": [
+      "CheatMoney"
+    ],
+    "games_per_cell": 15,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/86e86c5",
+    "bot_hash": "f640d7bdbd6c411f363bf49872775dbb8e2a3649c8d02605261489239b75305d",
+    "commit": null
+  },
+  "models": {
+    "standard": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+  },
+  "started_at": "2026-12-26T00:59:00+00:00"
+}

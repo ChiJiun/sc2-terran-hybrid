@@ -1,0 +1,36 @@
+{
+  "config": {
+    "name": "cheatmoney-mech_11637ea",
+    "arms": [
+      {
+        "label": "mech",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran",
+      "Protoss",
+      "Zerg"
+    ],
+    "difficulties": [
+      "CheatMoney"
+    ],
+    "games_per_cell": 5,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/11637ea",
+    "bot_hash": "57c291e9dfe242556447a7e3a9b30cf0efa0b7a9eb49a8bb44b8ce3dba439417",
+    "commit": null
+  },
+  "models": {
+    "mech": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+  },
+  "started_at": "2026-12-25T22:54:58+00:00"
+}
