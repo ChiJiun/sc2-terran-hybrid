@@ -14,6 +14,7 @@ difference is the decision function.
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import replace
 from typing import Optional
 
@@ -32,10 +33,12 @@ from bot.macro.build_order import (
     Intent,
     MacroConfig,
     MacroPlanner,
+    MacroState,
     choose_opening,
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
+from bot.macro.strategy import RULES, Strategist, StrategyNet
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -188,12 +191,16 @@ class TerranHybridBot(BotAI):
         self._read_opening = Opening.UNKNOWN
         self._reads: list[str] = []
         self._look_times = [75.0, 100.0, 135.0]
+        self.strategist: Optional[Strategist] = None
+        self._main_distance = 0.0
 
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
         if self._opening_wanted:
             # Not before the game starts: the enemy race is not known earlier.
+            with self.guard("strategy"):
+                self._load_strategist()
             self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
             self.planner = MacroPlanner(replace(OPENINGS[self.opening_name]))
             print(f"OPENING: {self.opening_name} against {self.enemy_race.name}")
@@ -246,11 +253,45 @@ class TerranHybridBot(BotAI):
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
         state = self.executor.snapshot()
         self._state = state
+        if self.strategist is not None:
+            with self.guard("strategy"):
+                orders = self.strategist.orders(
+                    state, self.planner, self.enemy_race.name, self._main_distance)
+                if orders is not None:
+                    self.planner.orders = orders
         intents = self.planner.plan(state)
         self._stance = intents[-1]
         await self.executor.execute(intents, state)
         with self.guard("notes"):
             self._take_notes(state, intents)
+
+    def _load_strategist(self) -> None:
+        """With STRATEGY_MODEL set, a model takes the strategic decisions.
+        STRATEGY_RECORD names a folder to keep them in, which also makes the
+        model try things out, as training needs."""
+        path = os.environ.get("STRATEGY_MODEL")
+        if not path:
+            return
+        strategist = Strategist(
+            StrategyNet.load(path), explore=bool(os.environ.get("STRATEGY_RECORD")))
+        self._main_distance = self.start_location.distance_to(self.enemy_start_locations[0])
+        if self.opening_name == "auto":
+            opening = strategist.open(
+                MacroState(), self.planner, self.enemy_race.name, self._main_distance)
+            if opening != RULES:
+                self.opening_name = opening
+        self.strategist = strategist
+        print(f"STRATEGY: model loaded, opening={self.opening_name}")
+
+    def _save_decisions(self, result) -> None:
+        folder = os.environ.get("STRATEGY_RECORD")
+        if self.strategist is None or not folder or not self.strategist.rows:
+            return
+        won = {"Victory": 1.0, "Defeat": 0.0}.get(getattr(result, "name", ""), 0.5)
+        os.makedirs(folder, exist_ok=True)
+        self.strategist.save_game(
+            os.path.join(folder, f"{time.time_ns()}_{os.getpid()}.npz"),
+            won=won, race=self.enemy_race.name)
 
     def _take_notes(self, state, intents) -> None:
         """What the end-of-game report prints; nothing here steers the game."""
@@ -740,6 +781,8 @@ class TerranHybridBot(BotAI):
         )
 
     async def on_end(self, result) -> None:
+        with self.guard("strategy"):
+            self._save_decisions(result)
         orders = self.dispatcher.orders_issued if self.dispatcher else 0
         skipped = self.dispatcher.orders_skipped if self.dispatcher else 0
         print(

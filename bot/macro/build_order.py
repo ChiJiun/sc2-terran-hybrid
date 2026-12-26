@@ -41,6 +41,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 
 from bot.macro.scouting import THREATENING, Composition, Opening, marauder_share
+from bot.macro.strategy import RULES, Orders
 
 
 class Intent(Enum):
@@ -669,6 +670,9 @@ class MacroPlanner:
         self.rush_active = False
         self._rush_until = -1.0
         self._last_scan = -1e9
+        # What a strategy model asks for; the rules decide the rest.
+        self.orders = Orders()
+        self._army_ordered = RULES
 
     # ------------------------------------------------------------------
 
@@ -775,6 +779,12 @@ class MacroPlanner:
         Both changes are for good: Factories are too dear to go back and forth.
         """
         cfg = self.cfg
+        if cfg.until_seconds == math.inf and self.orders.army != RULES:
+            if self.orders.army != self._army_ordered:
+                self._army_ordered = self.orders.army
+                self.cfg = replace(OPENINGS[self.orders.army])
+            return
+        self._army_ordered = RULES
         if s.game_seconds < cfg.change_from_seconds or cfg.until_seconds < math.inf:
             return
         c = s.enemy_composition
@@ -986,6 +996,10 @@ class MacroPlanner:
             # Without a new base the income ends, so neither a small raid nor
             # an early warning is a reason to wait.
             return not self.is_emergency(s)
+        if self.orders.growth in ("barracks", "army"):
+            return False
+        if self.orders.growth == "expand" and s.barracks >= 1:
+            return not (s.enemy_in_our_base or s.proxies or self.rush_active)
         if s.enemy_in_our_base or s.game_seconds < cfg.expand_from_seconds:
             return False
         if self.rush_active:
@@ -1062,6 +1076,10 @@ class MacroPlanner:
         if self.is_mech:
             # Early trouble is met with Marines whatever the plan is.
             target = min(target, cfg.max_barracks_with_mech + self.rush_active)
+        if self.orders.growth == "barracks" and not self.rush_active:
+            return min(have + (s.barracks_pending == 0), cfg.max_barracks_floating)
+        if self.orders.growth == "army" and not self.rush_active:
+            return min(target, have)
         rich = s.minerals >= cfg.rich_minerals and not self.is_mech
         return min(target, cfg.max_barracks_floating if rich else cfg.max_barracks)
 
@@ -1392,9 +1410,18 @@ class MacroPlanner:
             if self._trading_badly(s) or beaten:
                 self.attacking = False
                 self._failed_peak = self._attack_peak
+                if self.orders.stance == "attack":
+                    # Carried out and beaten: not the same order again.
+                    self.orders = replace(self.orders, stance=RULES)
+                return Intent.RALLY
+            if self.orders.stance == "hold" and s.supply_used < cfg.max_out_supply:
+                self.attacking = False
                 return Intent.RALLY
             return Intent.ATTACK
-        if self.ready_to_attack(s):
+        if self.orders.stance == "hold" and s.supply_used < cfg.max_out_supply:
+            return Intent.RALLY
+        ordered = self.orders.stance == "attack" and s.army_supply > cfg.retreat_army_supply
+        if ordered or self.ready_to_attack(s):
             self.attacking = True
             self._attack_peak = s.army_supply
             self._trade_from = (s.army_value_lost, s.value_killed)
