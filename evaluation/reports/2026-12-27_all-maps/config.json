@@ -1,0 +1,46 @@
+{
+  "config": {
+    "name": "all-maps_bfae9d7",
+    "arms": [
+      {
+        "label": "auto",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_snapshots/bfae9d7/models/policy.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "BlueshiftLE",
+      "CeruleanFallLE",
+      "KairosJunctionLE",
+      "ParaSiteLE",
+      "PortAleksanderLE",
+      "StasisLE",
+      "IncorporealAIE_v4",
+      "LeyLinesAIE_v3",
+      "PersephoneAIE_v4",
+      "PylonAIE_v4",
+      "TorchesAIE_v4"
+    ],
+    "races": [
+      "Terran",
+      "Protoss",
+      "Zerg"
+    ],
+    "difficulties": [
+      "VeryHard"
+    ],
+    "games_per_cell": 1,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/bfae9d7",
+    "bot_hash": "1d27da2af7d0c66191af8d342afd40842a4fdc4baf1eecf931de1cfd9a1d0cac",
+    "commit": null
+  },
+  "models": {
+    "auto": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
+  },
+  "started_at": "2026-12-26T23:09:29+00:00"
+}
