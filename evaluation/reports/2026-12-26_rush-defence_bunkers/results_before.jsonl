@@ -1,0 +1,6 @@
+{"opponent": "proxy_bunker", "map_name": "AutomatonLE", "seed": 1000, "opening": "standard", "micro": "rl", "won": true, "result": "Victory", "error": null, "post_game_error": null, "game_seconds": 662.1, "wall_seconds": 79.9}
+{"opponent": "proxy_bunker", "map_name": "AutomatonLE", "seed": 1001, "opening": "standard", "micro": "rl", "won": true, "result": "Victory", "error": null, "post_game_error": null, "game_seconds": 697.1, "wall_seconds": 71.1}
+{"opponent": "proxy_bunker", "map_name": "AutomatonLE", "seed": 1002, "opening": "standard", "micro": "rl", "won": true, "result": "Victory", "error": null, "post_game_error": null, "game_seconds": 653.2, "wall_seconds": 63.7}
+{"opponent": "main_bunker", "map_name": "AutomatonLE", "seed": 1000, "opening": "standard", "micro": "rl", "won": true, "result": "Victory", "error": null, "post_game_error": null, "game_seconds": 578.4, "wall_seconds": 80.4}
+{"opponent": "main_bunker", "map_name": "AutomatonLE", "seed": 1001, "opening": "standard", "micro": "rl", "won": true, "result": "Victory", "error": null, "post_game_error": null, "game_seconds": 565.4, "wall_seconds": 73.9}
+{"opponent": "main_bunker", "map_name": "AutomatonLE", "seed": 1002, "opening": "standard", "micro": "rl", "won": true, "result": "Victory", "error": null, "post_game_error": null, "game_seconds": 566.6, "wall_seconds": 65.6}

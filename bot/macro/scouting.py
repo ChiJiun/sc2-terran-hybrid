@@ -51,12 +51,17 @@ NOT_AN_ATTACK = frozenset(
         "REFINERY", "REFINERYRICH", "ASSIMILATOR", "ASSIMILATORRICH",
         "EXTRACTOR", "EXTRACTORRICH",
         "CREEPTUMOR", "CREEPTUMORBURROWED", "CREEPTUMORQUEEN",
+        "BARRACKSFLYING", "FACTORYFLYING", "STARPORTFLYING", "AUTOTURRET",
     }
 )
 """Enemy buildings that may stand near our base without being a proxy."""
 
-GUNS = frozenset({"PHOTONCANNON", "SPINECRAWLER", "BUNKER", "PLANETARYFORTRESS", "SHIELDBATTERY"})
+GUNS = frozenset({"PHOTONCANNON", "SPINECRAWLER", "BUNKER", "PLANETARYFORTRESS"})
 """Buildings that make a position next to our base costly to walk into."""
+
+STORMABLE = frozenset({"PHOTONCANNON"})
+"""Finished guns that SCVs can bring down for a fair price. Not a Bunker: with
+three Marines inside it kills SCVs as fast as they arrive."""
 
 
 @dataclass
@@ -369,6 +374,9 @@ class EnemyMemory:
     def _on_our_side(self, b: Sighting) -> bool:
         ours = math.hypot(b.x - self.home[0], b.y - self.home[1])
         return ours < math.hypot(b.x - self.enemy[0], b.y - self.enemy[1])
+
+    def on_our_side(self) -> list[Sighting]:
+        return [b for b in self._buildings.values() if self._on_our_side(b)]
 
     def proxies(self) -> list[Sighting]:
         return [b for b in self._buildings.values() if self.is_proxy(b)]
