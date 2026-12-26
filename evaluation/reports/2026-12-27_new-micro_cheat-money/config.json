@@ -1,0 +1,42 @@
+{
+  "config": {
+    "name": "micro-models_52f9b3e",
+    "arms": [
+      {
+        "label": "now",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      },
+      {
+        "label": "new",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/targeting-imitation_52f9b3e.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran",
+      "Protoss",
+      "Zerg"
+    ],
+    "difficulties": [
+      "CheatMoney"
+    ],
+    "games_per_cell": 5,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/52f9b3e",
+    "bot_hash": "f07b7273c9554127ce620aa079abe248d3ab37d6a9006206ca6e60814490fbc4",
+    "commit": null
+  },
+  "models": {
+    "now": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b",
+    "new": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
+  },
+  "started_at": "2026-12-26T16:34:36+00:00"
+}
