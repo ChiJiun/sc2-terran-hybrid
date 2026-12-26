@@ -18,7 +18,7 @@ That is for Windows. On macOS, and on Linux with StarCraft II installed through 
 
 Step by step, in Chinese: [`scripts/one_click/README.md`](scripts/one_click/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
 
-**Strength:** 31/36 wins against the built-in AI at Harder and VeryHard (the two highest levels that do not cheat) and 29/54 against the three cheating levels, measured on the Linux 4.10 build. It has not been measured against people or other bots.
+**Strength:** 34/36 wins against the built-in AI at Harder and VeryHard (the two highest levels that do not cheat), 15/15 against five kinds of sneak attack played by sparring bots, and 29/54 against the three cheating levels (measured before the rush-defence change). All on the Linux 4.10 build. It has not been measured against people or other bots.
 
 ## Why this split
 
@@ -148,6 +148,7 @@ Three reports in `docs/reports/` hold the details and the raw numbers; `docs/PLA
 - **RL micro against scripted micro in full games** (code at `5340444`, model m3, Harder and VeryHard, three races, two maps, 67 of 144 planned games): RL 26/33, scripted 16/34. The verdict rule fixed before the run (non-overlapping 95% Wilson intervals; the sample size was not fixed, the run was stopped early) calls it inconclusive by 1.1 points; the difference interval [+8.6, +50.6] and the paired comparison on shared seeds (10 pairs RL-only wins, 0 the other way) both favour RL. Details in `evaluation/reports/2026-12-23_rl-m3-vs-scripted_harder-veryhard/summary.md` and `docs/reports/eval-pack.md` §10.
 - **The shipped combination** (n1 with the `a00facd` macro, same grid and seeds as above, 72 of 72 games, no errors): RL 31/36 (86.1%, [71.3%, 93.9%]), scripted 14/36 (38.9%, [24.8%, 55.1%]). The intervals do not overlap, so by the same rule **RL micro is better than scripted micro**. This run reuses the seeds of the one above, so it is not an independent replication; on shared seeds RL won 17 games that scripted did not, and none the other way. Weakest matchup for RL: Terran, 8/12. See `evaluation/reports/2026-12-23_rl-n1-vs-scripted_harder-veryhard/summary.md`.
 - **Against the cheating levels of the built-in AI** (merge `8637c29`, model n1, RL micro only, two maps, three races, three games a cell, 54 of 54 games, no errors): 29/54 (53.7%, [40.6%, 66.3%]). By level: CheatVision (full map vision) 14/18, CheatMoney (extra resources) 12/18, CheatInsane (both, with more resources) 3/18. By race: Zerg 15/18, Protoss 9/18, Terran 5/18. All three CheatInsane wins were against Zerg on one map. Eighteen games a level only show the trend: the first two levels are mostly won, the last is mostly lost. The bot itself uses no cheats — no debug commands and fog of war on; the training scenarios do spawn units with the debug API, and that code is not in `bot/`. See `evaluation/reports/2026-12-24_rl-n1_cheating-ai/summary.md`.
+- **Rush defence and scouting** (code at `b3a207f`, model n1): against sparring bots that each play one sneak attack, three games each, 7/15 before and 15/15 after. Against the built-in AI, 34/36 with the macro build (94.4%, [81.9%, 98.5%]; 31/36 before on the same seeds) and 16/18 with the rush build (16/18 before). The intervals overlap, so this shows no regression against the built-in AI, not an improvement. The sparring bots were written here and the defence was tuned on games against them, so this does not show that it holds against people. See `docs/reports/macro.md` §14.
 - **What that does not show:** compared across the two runs on shared seeds, the new combination is not separable from the old one (RL 30 vs 26 of 33, scripted 14 vs 16 of 34), so the overnight macro and model changes have no demonstrated full-game effect of their own. Every number here is against the built-in AI on two 2018 maps; nothing has been played against other bots or on the ladder map pool.
 
 ### First full training run (2026-08-07, WSL, 3.04M steps, ~3 h)
@@ -307,6 +308,7 @@ bot/
   macro/build_order.py    pure decision logic (offline-testable)
   macro/executor.py       Intent → sc2 orders
   macro/placement.py      building placement geometry (pure)
+  macro/scouting.py       scouting route, memory of enemy buildings, reading the opening (pure)
   tactics/army.py         army movement outside fights: squads, regroup, hunt (pure)
   micro/encoder.py        83-dim observation (shared with training)
   micro/actions.py        13-action space (shared with training)

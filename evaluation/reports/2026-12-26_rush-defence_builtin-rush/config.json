@@ -1,0 +1,36 @@
+{
+  "config": {
+    "name": "vs-builtin-rush_b3a207f",
+    "arms": [
+      {
+        "label": "rl",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE"
+    ],
+    "races": [
+      "Zerg",
+      "Terran",
+      "Protoss"
+    ],
+    "difficulties": [
+      "Harder",
+      "VeryHard"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Rush"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/b3a207f",
+    "bot_hash": "2e89d2a93b10b54d1056c96eb94a6aae5652c611536b53713313666416a7588d",
+    "commit": null
+  },
+  "models": {
+    "rl": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+  },
+  "started_at": "2026-12-25T18:01:38+00:00"
+}

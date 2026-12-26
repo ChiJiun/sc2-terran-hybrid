@@ -20,7 +20,7 @@ Macro（建造順序、經濟、擴張、科技）是規則式的。交戰時的
 
 詳細步驟與常見問題在 [`scripts/one_click/README.md`](scripts/one_click/README.md)。想看它打內建電腦，或讓朋友從另一台電腦連進來，看 [`docs/PLAYING.md`](docs/PLAYING.md)。
 
-**實力**：對內建電腦 Harder 與 VeryHard（不作弊的最高兩級）贏 31/36 場，對三個作弊級贏 29/54 場（Linux 4.10 版量測）。沒有量過對真人或其他 bot 的勝率。
+**實力**：對內建電腦 Harder 與 VeryHard（不作弊的最高兩級）贏 34/36 場，對五種偷襲的陪練 bot 贏 15/15 場；對三個作弊級贏 29/54 場（這項是防偷襲改動之前量的）。都是在 Linux 4.10 版量測。沒有量過對真人或其他 bot 的勝率。
 
 ## 為什麼這樣分工
 
@@ -152,6 +152,7 @@ Macro（建造順序、經濟、擴張、科技）是規則式的。交戰時的
 - **整場對局裡，RL micro 對手寫 micro**（程式 `5340444`、模型 m3、Harder 與 VeryHard、三個種族、兩張地圖，預定 144 場跑了 67 場）：RL 26/33，手寫 16/34。依事先訂好的判定規則（兩個 95% Wilson 區間不重疊；場數沒有事先固定，這次是提前停止的），差 1.1 個百分點，判為無法下結論；差值的區間 [+8.6, +50.6] 和相同種子的配對比較（只有 RL 贏的有 10 對，反過來 0 對）都偏向 RL。細節在 `evaluation/reports/2026-12-23_rl-m3-vs-scripted_harder-veryhard/summary.md` 和 `docs/reports/eval-pack.md` 第 10 節。
 - **出貨的組合**（n1 加上 `a00facd` 的 macro，格子和種子與上面相同，72 場全部跑完、沒有錯誤）：RL 31/36（86.1%，[71.3%, 93.9%]），手寫 14/36（38.9%，[24.8%, 55.1%]）。兩個區間不重疊，所以依同一條規則，**RL micro 比手寫 micro 好**。這一輪沿用了上一輪的種子，所以不是獨立的重現；相同種子下，RL 贏而手寫沒贏的有 17 場，反過來 0 場。RL 最弱的對手是人族，8/12。見 `evaluation/reports/2026-12-23_rl-n1-vs-scripted_harder-veryhard/summary.md`。
 - **對內建電腦的作弊級難度**（合併 `8637c29`、模型 n1、只跑 RL micro、兩張地圖、三個種族、每格 3 場，54 場全部跑完、沒有錯誤）：29/54（53.7%，[40.6%, 66.3%]）。依難度：CheatVision（全圖視野）14/18、CheatMoney（額外資源）12/18、CheatInsane（兩者都有，資源更多）3/18。依種族：蟲族 15/18、神族 9/18、人族 5/18。CheatInsane 贏的 3 場都是在同一張地圖上對蟲族。每個難度 18 場只能看趨勢：前兩級大多能贏，最後一級大多會輸。bot 本身沒有用任何作弊功能：沒有 debug 指令，戰爭迷霧是開著的；訓練情境確實用 debug API 生成單位，但那段程式不在 `bot/` 裡。見 `evaluation/reports/2026-12-24_rl-n1_cheating-ai/summary.md`。
+- **防偷襲與偵查**（程式 `b3a207f`、模型 n1）：對五種偷襲的陪練 bot，各 3 場，改動前 7/15、改動後 15/15。對內建電腦，發展型 34/36（94.4%，[81.9%, 98.5%]），改動前在相同種子下是 31/36；快攻型 16/18，改動前也是 16/18。區間重疊，所以只能說對內建電腦沒有看到退步。陪練 bot 是自己寫的，防守規則也是看著它們的對局調的，不代表擋得住真人的偷襲。見 `docs/reports/macro.md` 第 14 節。
 - **這些數字沒有證明的事：** 把兩輪在相同種子上互相比較，新的組合和舊的分不出差別（RL 是 33 場裡 30 對 26，手寫是 34 場裡 14 對 16），所以那一晚對 macro 和模型的修改，沒有被證明對整場對局有獨立的效果。這裡所有的數字都是在兩張 2018 年的地圖上對內建電腦量的；沒有對其他 bot 打過，也沒有在天梯的地圖池上打過。
 
 ### 第一次完整訓練（2026-08-07，WSL，304 萬步，約 3 小時）
@@ -311,6 +312,7 @@ bot/
   macro/build_order.py    純決策邏輯（可離線測試）
   macro/executor.py       把意圖轉成 sc2 指令
   macro/placement.py      建築擺放的幾何（純函式）
+  macro/scouting.py       偵查路線、記住看過的敵方建築、判讀對手開局（純函式）
   tactics/army.py         交戰以外的部隊移動：分隊、集結、搜索（純函式）
   micro/encoder.py        83 維觀測（與訓練共用）
   micro/actions.py        13 個動作（與訓練共用）
@@ -331,6 +333,7 @@ train/                    不會出貨，需要 torch
   export.py               ONNX 匯出
   train_micro.py          訓練進入點（--resume-from 可從舊的 checkpoint 分支出新的訓練）
 evaluation/arena.py       對局、Wilson 區間、A/B 判定；`python -m evaluation.arena run|report`
+evaluation/sparring.py    跟會偷襲的陪練 bot 對打：光砲、前置傳送門、前置兵營、12 池、工兵快攻
 evaluation/batch.py       批次排程、續跑、重試、來源檢查
 docs/PLAYING.md           怎麼開對局、自己跟 bot 打、看 replay
 docs/reports/             micro-train、macro、eval-pack 三份報告（2026-12）

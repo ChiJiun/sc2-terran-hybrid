@@ -1,0 +1,524 @@
+{
+  "name": "cheatmoney-before_24b7912",
+  "generated_at": "2026-12-25T22:37:39+00:00",
+  "config": {
+    "name": "cheatmoney-before_24b7912",
+    "arms": [
+      {
+        "label": "before",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran",
+      "Protoss",
+      "Zerg"
+    ],
+    "difficulties": [
+      "CheatMoney"
+    ],
+    "games_per_cell": 5,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "planned_games": 30,
+  "finished_games": 30,
+  "errored_games": 0,
+  "arms": [
+    {
+      "label": "before",
+      "played": 30,
+      "wins": 16,
+      "ties": 3,
+      "errors": 0,
+      "win_rate": 0.5333333333333333,
+      "ci_low": 0.3614201328152505,
+      "ci_high": 0.6976787277587178,
+      "median_game_seconds": 967.8571428571429,
+      "results": [
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1016.6071428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Protoss__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Protoss|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 959.4642857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Protoss__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Protoss|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1303.0357142857144,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Protoss__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Protoss|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1267.5,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Protoss__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Protoss|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 889.6428571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Protoss__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Protoss|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 843.3928571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Terran__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Terran|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 712.3214285714287,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Terran__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Terran|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1226.0714285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Terran__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Terran|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Terran__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Terran|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Terran__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Terran|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 751.6071428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Zerg__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Zerg|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 731.6071428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Zerg__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Zerg|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 663.0357142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Zerg__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Zerg|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 783.9285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Zerg__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Zerg|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 799.6428571428572,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/before__AutomatonLE__Zerg__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "before|AutomatonLE|Zerg|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1511.9642857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Protoss__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Protoss|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 842.5,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Protoss__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Protoss|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 819.6428571428572,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Protoss__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Protoss|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1127.142857142857,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Protoss__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Protoss|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 976.2500000000001,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Protoss__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Protoss|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1781.7857142857144,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Terran__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Terran|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1080.0,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Terran__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Terran|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1178.9285714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Terran__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Terran|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 980.0000000000001,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Terran__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Terran|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 978.7500000000001,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Terran__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Terran|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 688.75,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Zerg__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Zerg|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1799.8214285714287,
+          "error": null,
+          "result": "Tie",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Zerg__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Zerg|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 697.3214285714287,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Zerg__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Zerg|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 831.9642857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Zerg__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Zerg|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Zerg/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 897.8571428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/before__KairosJunctionLE__Zerg__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "before|KairosJunctionLE|Zerg|CheatMoney|004"
+          }
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "cell": "AutomatonLE vs Protoss/CheatMoney",
+      "label": "before",
+      "played": 5,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.6,
+      "ci_low": 0.23071993220883708,
+      "ci_high": 0.8823817688407467,
+      "median_game_seconds": 1016.6071428571429
+    },
+    {
+      "cell": "AutomatonLE vs Terran/CheatMoney",
+      "label": "before",
+      "played": 5,
+      "wins": 2,
+      "ties": 2,
+      "errors": 0,
+      "win_rate": 0.4,
+      "ci_low": 0.1176182311592533,
+      "ci_high": 0.769280067791163,
+      "median_game_seconds": 1226.0714285714287
+    },
+    {
+      "cell": "AutomatonLE vs Zerg/CheatMoney",
+      "label": "before",
+      "played": 5,
+      "wins": 5,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.5655085052479191,
+      "ci_high": 1.0,
+      "median_game_seconds": 751.6071428571429
+    },
+    {
+      "cell": "KairosJunctionLE vs Protoss/CheatMoney",
+      "label": "before",
+      "played": 5,
+      "wins": 2,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.4,
+      "ci_low": 0.1176182311592533,
+      "ci_high": 0.769280067791163,
+      "median_game_seconds": 976.2500000000001
+    },
+    {
+      "cell": "KairosJunctionLE vs Terran/CheatMoney",
+      "label": "before",
+      "played": 5,
+      "wins": 0,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.43449149475208104,
+      "median_game_seconds": 1080.0
+    },
+    {
+      "cell": "KairosJunctionLE vs Zerg/CheatMoney",
+      "label": "before",
+      "played": 5,
+      "wins": 4,
+      "ties": 1,
+      "errors": 0,
+      "win_rate": 0.8,
+      "ci_low": 0.3755282641185388,
+      "ci_high": 0.9637768390302125,
+      "median_game_seconds": 831.9642857142858
+    }
+  ],
+  "comparisons": [],
+  "errors": [],
+  "meta": {
+    "code": {
+      "code_dir": "/home/user/sc2/eval_snapshots/24b7912",
+      "bot_hash": "d886406c8786ed428b4bc10e826da55342419eaca3e950caff443e88958ed0e9",
+      "commit": null
+    },
+    "models": {
+      "before": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+    },
+    "started_at": "2026-12-25T21:14:50+00:00"
+  }
+}

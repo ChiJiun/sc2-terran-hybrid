@@ -1,0 +1,36 @@
+{
+  "config": {
+    "name": "cheatmoney-before_24b7912",
+    "arms": [
+      {
+        "label": "before",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran",
+      "Protoss",
+      "Zerg"
+    ],
+    "difficulties": [
+      "CheatMoney"
+    ],
+    "games_per_cell": 5,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/24b7912",
+    "bot_hash": "d886406c8786ed428b4bc10e826da55342419eaca3e950caff443e88958ed0e9",
+    "commit": null
+  },
+  "models": {
+    "before": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+  },
+  "started_at": "2026-12-25T21:14:50+00:00"
+}
