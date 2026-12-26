@@ -934,3 +934,20 @@ def test_the_settings_are_carried_over_when_a_person_plays(monkeypatch):
     run.main(["--join", "10.0.0.5"])
     run.main(["--local"])
     assert calls == ["settings", "local", "settings", "join", "local"]
+
+
+def test_a_replay_is_added_to_the_list_of_the_account_last_used(tmp_path):
+    replay = tmp_path / "out" / "game.SC2Replay"
+    _write(replay, "replay")
+    docs = tmp_path / "docs"
+    assert run.list_replay_in_game(replay, None) == []
+    assert run.list_replay_in_game(replay, docs) == []
+    _write(docs / "Accounts/1/Variables.txt", "a=1\n", age=500)
+    _write(docs / "Accounts/2/Variables.txt", "a=1\n")
+    (docs / "Accounts/1/3-S2-1-11").mkdir()
+    (docs / "Accounts/2/3-S2-1-22").mkdir()
+    (docs / "Accounts/2/Hotkeys").mkdir()
+    copy = docs / "Accounts/2/3-S2-1-22/Replays/Multiplayer/game.SC2Replay"
+    assert run.list_replay_in_game(replay, docs) == [copy]
+    assert copy.read_text() == "replay"
+    assert run.list_replay_in_game(tmp_path / "missing.SC2Replay", docs) == []

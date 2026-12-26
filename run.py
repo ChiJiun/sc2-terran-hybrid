@@ -230,6 +230,28 @@ def player_settings(folder: Path) -> dict[str, str]:
     return settings
 
 
+def list_replay_in_game(replay: Path, folder: Path | None) -> list[Path]:
+    """Copy a replay to where the signed-in game looks for its replay list.
+
+    A game started through the API is not signed in and keeps its own replays
+    outside ``Accounts``, where the list does not show them.
+    """
+    account = _newest(folder.glob("Accounts/*/Variables.txt")) if folder else None
+    if account is None or not replay.is_file():
+        return []
+    copies = []
+    for character in account.parent.glob("*-S2-*"):
+        target = character / "Replays" / "Multiplayer" / replay.name
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _copy_newer(replay, target)
+        except OSError as exc:
+            _tell(f"Could not add the replay to the game's list: {exc}")
+        else:
+            copies.append(target)
+    return copies
+
+
 def carry_player_settings() -> None:
     """Start the human's game, the full-screen one, with the player's settings."""
     from sc2.sc2process import SC2Process
@@ -390,12 +412,18 @@ def _run_local(
             Computer(Race[opponent_race], Difficulty[difficulty], ai_build=AIBuild.Macro),
         ]
 
-    result = run_game(
-        _resolve_map(map_name),
-        players,
-        realtime=realtime,
-        save_replay_as=replay,
-    )
+    try:
+        result = run_game(
+            _resolve_map(map_name),
+            players,
+            realtime=realtime,
+            save_replay_as=replay,
+        )
+    finally:
+        # Also when the two games close at different moments, which is an error
+        # after the replay has been written.
+        if replay and versus_human and list_replay_in_game(Path(replay), player_settings_dir()):
+            _tell("The replay is also in the game's own list, under your account.")
     print(f"Result: {result}")
     if replay:
         print(f"Replay: {replay}")
