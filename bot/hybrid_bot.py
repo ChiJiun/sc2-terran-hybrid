@@ -40,6 +40,7 @@ from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
 from bot.micro.scripted import ScriptedMicro
 from bot.tactics.army import (
+    Guns,
     Hunt,
     Regroup,
     Role,
@@ -155,6 +156,7 @@ class TerranHybridBot(BotAI):
         self.squads = Squads()
         self.regroup = Regroup()
         self.hunt = Hunt()
+        self.guns = Guns()
         self.sweep = Sweep()
         self.siege = SiegeControl()
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
@@ -285,6 +287,8 @@ class TerranHybridBot(BotAI):
         in_fight, seen = engaged_masks(xy[eligible], enemy_xy)
         fighting[eligible] = in_fight
 
+        self._note_guns()
+
         in_battle = [u for u, f in zip(units, fighting) if f]
         fighters = [u for u in in_battle if u.type_id not in VEHICLES]
         vehicles = [u for u in in_battle if u.type_id in VEHICLES]
@@ -348,6 +352,16 @@ class TerranHybridBot(BotAI):
             busy.add(unit.tag)
             self._marching.pop(unit.tag, None)
         return busy
+
+    def _note_guns(self) -> None:
+        tanks = [e for e in self.enemy_units.of_type(TANKS) if not e.is_snapshot]
+        dug_in = [e for e in tanks if e.type_id == UnitTypeId.SIEGETANKSIEGED]
+        self.guns.update(
+            [(e.tag, e.position.x, e.position.y) for e in dug_in],
+            [e.tag for e in tanks if e.type_id == UnitTypeId.SIEGETANK],
+            lambda x, y: self.is_visible(Point2((x, y))),
+            float(self.time),
+        )
 
     def _storm(self, units, guns, can_stim: bool) -> None:
         """Infantry against dug-in Siege Tanks runs in under them.
@@ -602,7 +616,8 @@ class TerranHybridBot(BotAI):
         structures = [(s.position.x, s.position.y) for s in self.enemy_structures]
         return Point2(
             self.hunt.target(
-                army_centre, structures, (start.x, start.y), self._expansions, float(self.time)
+                army_centre, structures, (start.x, start.y), self._expansions, float(self.time),
+                self.guns.spots,
             )
         )
 

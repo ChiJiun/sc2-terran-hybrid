@@ -12,6 +12,7 @@ import numpy as np
 from bot.tactics.army import (
     ENEMY_RADIUS,
     FIGHT_RADIUS,
+    Guns,
     Hunt,
     Sweep,
     Regroup,
@@ -215,6 +216,32 @@ def test_a_found_building_interrupts_the_tour_and_restarts_it():
     h.target((148.0, 148.0), [], ENEMY_START, EXPANSIONS)
     assert h.target((145.0, 140.0), [(60.0, 60.0)], ENEMY_START, EXPANSIONS) == (60.0, 60.0)
     assert h.target((60.0, 60.0), [], ENEMY_START, EXPANSIONS) == ENEMY_START
+
+
+def test_a_building_behind_siege_tanks_is_left_for_later():
+    near, far = (20.0, 0.0), (0.0, 45.0)
+    guns = [(22.0, 3.0), (24.0, 0.0)]
+    hunt = Hunt()
+    assert hunt.target((0.0, 0.0), [near, far], ENEMY_START, EXPANSIONS) == near
+    assert hunt.target((0.0, 0.0), [near, far], ENEMY_START, EXPANSIONS, guns=guns) == far
+    # It is still attacked when nothing else is in reach.
+    assert hunt.target((0.0, 0.0), [near], ENEMY_START, EXPANSIONS, guns=guns) == near
+    assert hunt.target((0.0, 0.0), [near, (0.0, 95.0)], ENEMY_START, EXPANSIONS, guns=guns) == near
+
+
+def test_dug_in_tanks_are_remembered_until_they_are_known_to_be_gone():
+    dark, lit = (lambda x, y: False), (lambda x, y: True)
+    guns = Guns()
+    guns.update([(1, 5.0, 5.0), (2, 9.0, 9.0)], [], lit, 10.0)
+    guns.update([], [], dark, 20.0)
+    assert guns.spots == [(5.0, 5.0), (9.0, 9.0)]
+    guns.update([], [2], dark, 21.0)  # seen driving elsewhere
+    assert guns.spots == [(5.0, 5.0)]
+    guns.update([], [], lit, 22.0)  # we look, and it is not there
+    assert guns.spots == []
+    guns.update([(3, 1.0, 1.0)], [], lit, 30.0)
+    guns.update([], [], dark, 200.0)
+    assert guns.spots == []
 
 
 def test_hunt_is_deterministic_on_ties():

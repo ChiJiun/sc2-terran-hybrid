@@ -198,10 +198,40 @@ class Squads:
         return [Role.MAIN if m else other for m in in_main], centre
 
 
+GUN_COVER = 14.0
+"""A building this close to a dug-in Siege Tank is defended by it."""
+
+GUN_DETOUR = 15.0
+"""How much further the army walks to attack where one Siege Tank less waits."""
+
+
+class Guns:
+    """Remembers where enemy Siege Tanks dug in. They shoot from further than
+    our units see, so the only ones worth knowing are mostly out of sight."""
+
+    def __init__(self, forget_after: float = 90.0):
+        self.forget_after = forget_after
+        self._seen: dict[int, tuple[float, float, float]] = {}
+
+    def update(self, dug_in, moving: Sequence[int], visible, now: float) -> None:
+        """``dug_in``: ``(tag, x, y)`` of those in sight; ``moving``: tags of
+        Tanks in sight that are not dug in; ``visible(x, y)``: is it in sight?"""
+        for tag, x, y in dug_in:
+            self._seen[tag] = (x, y, now)
+        for tag, (x, y, seen) in list(self._seen.items()):
+            if tag in moving or now - seen > self.forget_after or (seen < now and visible(x, y)):
+                del self._seen[tag]
+
+    @property
+    def spots(self) -> list[tuple[float, float]]:
+        return [(x, y) for x, y, _ in self._seen.values()]
+
+
 class Hunt:
     """Where to attack.
 
-    The nearest known enemy building while any is known. Once none is -- the
+    The nearest known enemy building while any is known, one behind dug-in
+    Siege Tanks (``guns``) counting as further away. Once none is -- the
     main is razed but the game has not ended -- tour the enemy start and then
     every expansion, nearest to the enemy first, until something turns up.
     ``first`` starts the tour that many stops in.
@@ -237,11 +267,16 @@ class Hunt:
         enemy_start: tuple[float, float],
         expansions: Sequence[tuple[float, float]],
         now: float = 0.0,
+        guns: Sequence[tuple[float, float]] = (),
     ) -> tuple[float, float]:
         if structures:
             self._index = 0
             self._nearest = math.inf
-            return min(structures, key=lambda p: (_dist(p, army), p))
+
+            def cost(p: tuple[float, float]) -> float:
+                return _dist(p, army) + GUN_DETOUR * sum(_dist(p, g) < GUN_COVER for g in guns)
+
+            return min(structures, key=lambda p: (cost(p), p))
         if not self._order:
             rest = sorted(
                 (p for p in expansions if _dist(p, enemy_start) > 3.0),
