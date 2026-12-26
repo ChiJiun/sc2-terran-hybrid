@@ -21,6 +21,7 @@ import numpy as np
 from sc2.bot_ai import BotAI
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
+from sc2.ids.effect_id import EffectId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
 from sc2.protocol import ConnectionAlreadyClosedError, ProtocolError
@@ -51,6 +52,7 @@ from bot.tactics.army import (
     engaged_masks,
     support_point,
 )
+from bot.tactics.dodge import escape
 from bot.tactics.siege import Dig, SiegeControl
 
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
@@ -58,6 +60,9 @@ COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 
 TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
+DODGERS = tuple(
+    {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER} - {UnitTypeId.SIEGETANKSIEGED}
+)
 SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
 STORM_STIM_HEALTH = 25.0
 """Below this a unit storming Siege Tanks does not pay the health for Stimpack."""
@@ -113,6 +118,15 @@ BUNKER_REACH = 30.0
 
 MEDIVAC_ARRIVED = 3.0
 MEDIVAC_RETREAT_HEALTH = 0.35
+SPELLS = {
+    EffectId.PSISTORMPERSISTENT: (1.5, True),
+    EffectId.RAVAGERCORROSIVEBILECP: (0.5, True),
+    EffectId.NUKEPERSISTENT: (8.0, True),
+    EffectId.LURKERMP: (0.5, False),
+}
+"""Radius of each spell worth running from, and whether it hits flyers."""
+PURIFICATION_NOVA = (1.5, False)
+"""The same for the ball a Disruptor sends out, which is a unit."""
 VIKING_REACH = 16.0
 """Vikings leave the army for a target this close, their range being nine."""
 
@@ -253,6 +267,32 @@ class TerranHybridBot(BotAI):
     # ------------------------------------------------------------------
 
     def _run_micro(self, state) -> None:
+        self._fight(state)
+        # Last, so that it replaces whatever else a unit was told to do.
+        self._dodge()
+
+    def _dodge(self) -> None:
+        """Everything that fights or heals leaves the area of a spell."""
+        dangers = [
+            (p.x, p.y, radius, flyers)
+            for effect in self.state.effects if effect.id in SPELLS
+            for radius, flyers in (SPELLS[effect.id],)
+            for p in effect.positions
+        ]
+        dangers += [
+            (e.position.x, e.position.y, *PURIFICATION_NOVA)
+            for e in self.enemy_units.of_type(UnitTypeId.DISRUPTORPHASED)
+        ]
+        if not dangers:
+            return
+        for unit in self.units.of_type(DODGERS):
+            near = [d[:3] for d in dangers if d[3] or not unit.is_flying]
+            spot = escape((unit.position.x, unit.position.y), unit.radius, near)
+            if spot is not None:
+                unit.move(Point2(spot))
+                self._marching.pop(unit.tag, None)
+
+    def _fight(self, state) -> None:
         """Micro for the units in a fight, marching orders for everyone else.
 
         Only Marines and Marauders within reach of an enemy go through the

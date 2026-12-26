@@ -101,6 +101,7 @@ def test_the_offline_modules_really_do_import_without_sc2():
     import bot.micro.rl_policy  # noqa: F401
     import bot.micro.scripted  # noqa: F401
     import bot.tactics.army  # noqa: F401
+    import bot.tactics.dodge  # noqa: F401
 
 
 def test_the_encoder_and_action_space_are_shared_not_duplicated():
