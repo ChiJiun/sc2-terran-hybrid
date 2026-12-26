@@ -6,7 +6,13 @@ from dataclasses import replace
 
 import numpy as np
 
-from bot.macro.build_order import OPENINGS, Intent, MacroPlanner, MacroState
+from bot.macro.build_order import (
+    OPENINGS,
+    Intent,
+    MacroPlanner,
+    MacroState,
+    choose_opening,
+)
 from bot.macro.scouting import Composition
 from bot.tactics.siege import Dig, SiegeControl
 
@@ -136,3 +142,15 @@ def test_money_that_piles_up_buys_more_factories():
     assert p.factory_target(replace(s, factories_pending=1)) == 6
     assert p.factory_target(replace(s, minerals=300)) == 6
     assert p.factory_target(replace(s, factories=10)) == 10
+
+
+def test_auto_plays_mech_against_terran_and_the_standard_game_otherwise():
+    assert choose_opening("auto", "Terran") == "mech"
+    for race in ("Protoss", "Zerg", "Random"):
+        assert choose_opening("auto", race) == "standard"
+
+
+def test_a_named_way_to_play_is_kept_whatever_the_enemy_is():
+    assert choose_opening("standard", "Terran") == "standard"
+    assert choose_opening("tanks", "Zerg") == "tanks"
+    assert choose_opening("no-such-plan", "Terran") == "standard"

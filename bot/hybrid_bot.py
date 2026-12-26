@@ -23,7 +23,13 @@ from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
 
-from bot.macro.build_order import OPENINGS, Intent, MacroConfig, MacroPlanner
+from bot.macro.build_order import (
+    OPENINGS,
+    Intent,
+    MacroConfig,
+    MacroPlanner,
+    choose_opening,
+)
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import Opening
 from bot.micro.actions import ACTION_DIM, group_masks
@@ -124,10 +130,9 @@ class TerranHybridBot(BotAI):
         opening: Optional[str] = None,
     ):
         super().__init__()
-        self.opening_name = (opening or os.environ.get("OPENING") or "standard").lower()
-        if macro_config is None:
-            macro_config = replace(OPENINGS.get(self.opening_name, OPENINGS["standard"]))
-        self.planner = MacroPlanner(macro_config)
+        self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
+        self._opening_wanted = macro_config is None
+        self.planner = MacroPlanner(macro_config or replace(OPENINGS["standard"]))
         self.scripted_micro = ScriptedMicro()
         self.micro_mode = (micro_mode or os.environ.get("MICRO_MODE", "rl")).lower()
         self.model_path = model_path or os.environ.get("MICRO_MODEL_PATH")
@@ -155,6 +160,11 @@ class TerranHybridBot(BotAI):
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
+        if self._opening_wanted:
+            # Not before the game starts: the enemy race is not known earlier.
+            self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
+            self.planner = MacroPlanner(replace(OPENINGS[self.opening_name]))
+            print(f"OPENING: {self.opening_name} against {self.enemy_race.name}")
         self.executor = MacroExecutor(self)
         self.dispatcher = MicroDispatcher(self)
         # The expansion list is computed on first use and takes over 100 ms;

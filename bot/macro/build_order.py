@@ -534,6 +534,18 @@ OPENINGS: dict[str, MacroConfig] = {
 """Ways to play. The ones with ``until_seconds`` are openings that turn into the
 standard game; the others last the whole game."""
 
+AGAINST: dict[str, str] = {"Terran": "mech"}
+"""What ``auto`` plays against each race, where measurements told two ways to
+play apart (docs/reports/macro.md); the standard game against the others."""
+
+
+def choose_opening(name: str, enemy_race: str) -> str:
+    """The way to play for a requested ``name``: ``auto`` goes by the enemy
+    race, as the game names it, and an unknown name is the standard game."""
+    if name == "auto":
+        return AGAINST.get(enemy_race, "standard")
+    return name if name in OPENINGS else "standard"
+
 
 class _Budget:
     """Spendable resources for one planning pass.
