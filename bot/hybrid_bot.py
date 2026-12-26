@@ -22,7 +22,9 @@ from sc2.bot_ai import BotAI
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
+from sc2.protocol import ConnectionAlreadyClosedError, ProtocolError
 
+from bot.common.guard import StepGuard
 from bot.macro.build_order import (
     OPENINGS,
     Intent,
@@ -117,6 +119,12 @@ Must be a multiple of four so both chores land on macro steps.
 """
 
 
+def _game_is_gone(exc: Exception) -> bool:
+    return isinstance(exc, ConnectionAlreadyClosedError) or (
+        isinstance(exc, ProtocolError) and exc.is_game_over_error
+    )
+
+
 class TerranHybridBot(BotAI):
     NAME = "TerranHybrid"
     RACE = "Terran"
@@ -132,6 +140,7 @@ class TerranHybridBot(BotAI):
         super().__init__()
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
         self._opening_wanted = macro_config is None
+        self.guard = StepGuard(fatal=_game_is_gone)
         self.planner = MacroPlanner(macro_config or replace(OPENINGS["standard"]))
         self.scripted_micro = ScriptedMicro()
         self.micro_mode = (micro_mode or os.environ.get("MICRO_MODE", "rl")).lower()
@@ -197,29 +206,39 @@ class TerranHybridBot(BotAI):
         if iteration % MICRO_EVERY_N_STEPS == 1 and self._state is not None:
             # Micro step. It works from the macro state of the step before:
             # the stance and the upgrade flags do not change that fast.
-            self._run_micro(self._state)
+            with self.guard("micro"):
+                self._run_micro(self._state)
             return
 
+        with self.guard("macro"):
+            await self._run_macro()
+        with self.guard("chores"):
+            if iteration % CHORES_EVERY_N_STEPS == 0:
+                await self.distribute_workers()
+            elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
+                self.executor.upkeep()
+
+    async def _run_macro(self) -> None:
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
         state = self.executor.snapshot()
+        self._state = state
         intents = self.planner.plan(state)
+        self._stance = intents[-1]
+        await self.executor.execute(intents, state)
+        with self.guard("notes"):
+            self._take_notes(state, intents)
+
+    def _take_notes(self, state, intents) -> None:
+        """What the end-of-game report prints; nothing here steers the game."""
         if state.enemy_opening is not self._read_opening:
             self._read_opening = state.enemy_opening
             self._reads.append(f"{state.enemy_opening.name}@{state.game_seconds:.0f}")
-        self._stance = intents[-1]
-        self._state = state
         if self._look_times and state.game_seconds >= self._look_times[0]:
             self._look_times.pop(0)
             self._reads.append(self.executor.look_summary())
         if state.game_seconds >= 60.0 * len(self._timeline):
             self._timeline.append(self._timeline_entry(state, intents))
         self._scans += intents.count(Intent.SCAN)
-
-        await self.executor.execute(intents, state)
-        if iteration % CHORES_EVERY_N_STEPS == 0:
-            await self.distribute_workers()
-        elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
-            self.executor.upkeep()
 
     # ------------------------------------------------------------------
     # micro
@@ -621,3 +640,5 @@ class TerranHybridBot(BotAI):
             f" opening={self.opening_name} enemy={','.join(self._reads) or 'UNKNOWN'} "
             + " ".join(self._timeline)
         )
+        if self.guard.failures:
+            print(f"GUARD: {self.guard.summary()}")
