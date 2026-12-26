@@ -61,7 +61,8 @@ COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
 DODGERS = tuple(
-    {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER} - {UnitTypeId.SIEGETANKSIEGED}
+    {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER, UnitTypeId.SCV}
+    - {UnitTypeId.SIEGETANKSIEGED}
 )
 SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
 STORM_STIM_HEALTH = 25.0
@@ -272,7 +273,7 @@ class TerranHybridBot(BotAI):
         self._dodge()
 
     def _dodge(self) -> None:
-        """Everything that fights or heals leaves the area of a spell."""
+        """Everything that can walk out of a spell does. SCVs go back to work."""
         dangers = [
             (p.x, p.y, radius, flyers)
             for effect in self.state.effects if effect.id in SPELLS
@@ -288,9 +289,15 @@ class TerranHybridBot(BotAI):
         for unit in self.units.of_type(DODGERS):
             near = [d[:3] for d in dangers if d[3] or not unit.is_flying]
             spot = escape((unit.position.x, unit.position.y), unit.radius, near)
-            if spot is not None:
-                unit.move(Point2(spot))
-                self._marching.pop(unit.tag, None)
+            if spot is None:
+                continue
+            mining = unit.is_gathering or unit.is_returning
+            unit.move(Point2(spot))
+            self._marching.pop(unit.tag, None)
+            if mining and unit.is_carrying_resource:
+                unit.return_resource(queue=True)
+            elif mining and self.mineral_field:
+                unit.gather(self.mineral_field.closest_to(unit), queue=True)
 
     def _fight(self, state) -> None:
         """Micro for the units in a fight, marching orders for everyone else.
