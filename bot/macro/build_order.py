@@ -210,6 +210,8 @@ class MacroState:
 
     proxies: int = 0
     """Enemy buildings standing near one of our bases..."""
+    proxies_uncovered: int = 0
+    """...of those, how many no finished gun protects."""
     proxy_guns: int = 0
     """...how many of them are finished and shoot..."""
     proxy_guns_on_base: int = 0
@@ -447,12 +449,14 @@ class MacroConfig:
     """SCVs sent against buildings going up next to us: six kill a Photon
     Cannon in 13 seconds, less than half of what it takes to build."""
 
-    storm_guns_max: int = 1
+    storm_guns_max: int = 2
     militia_per_storm_gun: int = 8
+    storm_least_per_gun: int = 6
     storm_keep_mining: int = 2
     """A finished gun that reaches our mineral line kills the SCVs that go on
-    mining there. Up to this many are stormed by this many SCVs each; against
-    more, and against Bunkers, SCVs stay away and the army has to do it."""
+    mining there. Up to this many are stormed by this many SCVs each, two only
+    with the least it takes; against more, and against Bunkers, SCVs stay away
+    and the army has to do it."""
 
     army_per_proxy_gun: float = 8.0
     """Infantry needed per finished gun before attacking it."""
@@ -855,12 +859,17 @@ class MacroPlanner:
             s.proxies and s.game_seconds < cfg.proxy_until_seconds
             and s.army_supply < cfg.army_per_proxy_gun * max(1, s.proxy_guns)
         ):
-            if 0 < s.proxy_guns <= cfg.storm_guns_max and s.proxy_guns_on_base:
+            if (s.proxies_uncovered or not s.proxy_guns) and not s.enemy_in_our_base:
+                # What is still going up comes first, whatever stands elsewhere:
+                # the next gun covers this one, and then neither can be reached.
+                going_up = s.proxies_uncovered or s.proxies
+                return min(going_up * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
+            guns = s.proxy_guns_on_base
+            if 0 < guns <= cfg.storm_guns_max:
                 # Mining under a gun is over anyway, so hardly anyone stays.
                 attackers = max(0, s.workers - cfg.storm_keep_mining)
-                return min(s.proxy_guns * cfg.militia_per_storm_gun, attackers)
-            if not s.proxy_guns and not s.enemy_in_our_base:
-                return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
+                if guns == 1 or attackers >= cfg.storm_least_per_gun * guns:
+                    return min(guns * cfg.militia_per_storm_gun, attackers)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:
             return 0
         if s.proxy_bunkers:
@@ -1303,8 +1312,9 @@ class MacroPlanner:
         if s.proxies and not self.attacking and s.game_seconds < cfg.proxy_until_seconds:
             # Guns next to our base are taken out in one go or not at all:
             # Marines walking into them one by one is how a Cannon rush wins.
+            # Those no gun covers are shot at as soon as there is anyone to.
             strong = s.army_supply >= s.proxy_guns * cfg.army_per_proxy_gun
-            return Intent.DEFEND if strong else Intent.RALLY
+            return Intent.DEFEND if strong or s.proxies_uncovered else Intent.RALLY
         if self.attacking:
             self._attack_peak = max(self._attack_peak, s.army_supply)
             floor = max(cfg.retreat_army_supply, cfg.retreat_fraction * self._attack_peak)

@@ -35,7 +35,7 @@ from bot.macro.build_order import (
     choose_opening,
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
-from bot.macro.scouting import VIKING_PREY, Opening
+from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -708,7 +708,9 @@ class TerranHybridBot(BotAI):
         enemy = self.enemy_start_locations[0]
         halls = self.townhalls.ready or self.townhalls
         front = min(halls, key=lambda t: (t.position.distance_to(enemy), t.tag))
-        return front.position.towards(self.game_info.map_center, 8)
+        wanted = front.position.towards(self.game_info.map_center, 8)
+        guns = self.executor.guns if self.executor is not None else []
+        return Point2(clear_spot(tuple(wanted), tuple(front.position), guns)) if guns else wanted
 
     async def on_unit_destroyed(self, unit_tag: int) -> None:
         self._marching.pop(unit_tag, None)

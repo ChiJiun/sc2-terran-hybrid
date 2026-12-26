@@ -24,11 +24,14 @@ from bot.macro.scouting import (
     Route,
     Sighting,
     armed,
+    clear_spot,
     composition,
     first_target,
     marauder_share,
     read_opening,
     ring,
+    uncovered,
+    under_fire,
 )
 
 HOME, ENEMY = (30.0, 30.0), (150.0, 150.0)
@@ -211,8 +214,31 @@ def test_a_single_gun_on_our_mineral_line_is_stormed_but_not_more():
     assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
     assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 7
     assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 3
-    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 0
+    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 14
+    assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=13)) == 0
     assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
+
+
+def test_what_no_gun_covers_is_torn_down_however_many_guns_stand_elsewhere():
+    """A person put Cannons on two sides of the main. With two of them up the
+    SCVs stood by while the next ones were built beside the townhall."""
+    p = MacroPlanner()
+    up = dict(proxies=5, proxy_guns=2, workers=19)
+    assert p.militia_wanted(early(**up)) == 0
+    assert p.militia_wanted(early(**up, proxies_uncovered=1)) == 6
+    assert p.militia_wanted(early(**up, proxies_uncovered=2)) == 10
+    assert p.stance(early(**up)) == Intent.RALLY
+    assert p.stance(early(**up, proxies_uncovered=1)) == Intent.DEFEND
+    outside, inside = at("PHOTONCANNON", 13), at("PYLON", 0, 8)
+    assert uncovered([outside, inside], [outside]) == [inside]
+    assert uncovered([outside, at("PYLON", 9, 3)], [outside]) == []
+
+
+def test_the_army_does_not_wait_under_a_gun():
+    gun = at("PHOTONCANNON", 9, 9)
+    assert clear_spot((7.0, 3.0), (0.0, 0.0), []) == (7.0, 3.0)
+    x, y = clear_spot((7.0, 3.0), (0.0, 0.0), [gun])
+    assert not under_fire(x, y, [gun], 1.5) and math.hypot(x, y) < 9.0
 
 
 def test_a_finished_bunker_is_left_to_the_army():

@@ -308,6 +308,39 @@ def armed(proxies: Sequence[Sighting], lost: Sequence[Sighting] = ()) -> list[Si
     ]
 
 
+GUN_REACH = 8.5
+"""How near a gun an SCV can work without being shot: range seven, plus the
+bodies of both."""
+
+
+def under_fire(x: float, y: float, guns: Sequence[Sighting], margin: float = 0.0) -> bool:
+    return any(math.hypot(g.x - x, g.y - y) <= GUN_REACH + margin for g in guns)
+
+
+def uncovered(proxies: Sequence[Sighting], guns: Sequence[Sighting]) -> list[Sighting]:
+    """The buildings next to us that can be torn down without being shot at.
+    One gun that is up does not make those going up elsewhere any harder."""
+    return [p for p in proxies if not under_fire(p.x, p.y, guns)]
+
+
+def clear_spot(
+    wanted: tuple[float, float], centre: tuple[float, float], guns: Sequence[Sighting],
+    margin: float = 1.5,
+) -> tuple[float, float]:
+    """``wanted``, or when a gun reaches it the nearest place around ``centre``
+    that none does. Units waiting under a gun die one by one."""
+    if not under_fire(*wanted, guns, margin):
+        return wanted
+    ring = [
+        (centre[0] + r * math.cos(a * math.pi / 12), centre[1] + r * math.sin(a * math.pi / 12))
+        for r in (5.0, 8.0) for a in range(24)
+    ]
+    clear = [p for p in ring if not under_fire(*p, guns, margin)]
+    if clear:
+        return min(clear, key=lambda p: math.dist(p, wanted))
+    return max(ring, key=lambda p: min(math.hypot(g.x - p[0], g.y - p[1]) for g in guns))
+
+
 def first_target(
     proxies: Sequence[Sighting], home: tuple[float, float], current: Sighting | None = None,
     lost: Sequence[Sighting] = (),

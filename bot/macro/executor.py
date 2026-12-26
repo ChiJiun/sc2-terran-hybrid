@@ -36,6 +36,8 @@ from bot.macro.scouting import (
     first_target,
     read_opening,
     ring,
+    uncovered,
+    under_fire,
 )
 
 U = UnitTypeId
@@ -152,6 +154,9 @@ class MacroExecutor:
     def __init__(self, bot: BotAI):
         self.bot = bot
         self.threat_position: Optional[Point2] = None
+        self.guns: list[Sighting] = []
+        """Finished enemy guns next to our bases."""
+        self._uncovered = 0
         """Centre of the enemy units currently near one of our bases."""
 
         self.threat_melee = 0.0
@@ -455,6 +460,7 @@ class MacroExecutor:
             enemy_composition=self._composition(),
             enemy_army_unseen_seconds=float(b.time) - self._army_seen_at,
             proxies=proxies,
+            proxies_uncovered=self._uncovered,
             proxy_guns=guns,
             proxy_guns_on_base=guns_on_base,
             proxy_bunkers=self._proxy_bunkers,
@@ -500,6 +506,8 @@ class MacroExecutor:
         self.proxy_target = None
         self.proxy_enemy_builders = []
         self._proxy_bunkers = 0
+        self.guns = []
+        self._uncovered = 0
         if self.memory is None:
             return 0, 0, 0
         now = float(b.time)
@@ -523,14 +531,16 @@ class MacroExecutor:
         proxies = self.memory.proxies()
         if not proxies:
             return 0, 0, 0
+        guns = self.guns = armed(proxies, self.memory.lost_pylons)
+        going_up = uncovered(proxies, guns)
+        self._uncovered = len(going_up)
         first = self._tearing_down = first_target(
-            proxies, self.memory.home, self._tearing_down, self.memory.lost_pylons
+            going_up or proxies, self.memory.home, self._tearing_down, self.memory.lost_pylons
         )
         spot = Point2((first.x, first.y))
         self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
         if self.threat_position is None:
             self.threat_position = spot
-        guns = armed(proxies, self.memory.lost_pylons)
         self._proxy_bunkers = sum(g.name == "BUNKER" for g in guns)
         self._find_proxy_builders([Point2((p.x, p.y)) for p in proxies])
         on_base = sum(
@@ -1311,7 +1321,7 @@ class MacroExecutor:
             return
         builders = [w for w in b.workers if w.is_constructing_scv]
         for s in b.structures.not_ready:
-            if s.type_id in _ADDONS:
+            if s.type_id in _ADDONS or self._under_fire(s.position):
                 continue
             if any(w.position.distance_to(s.position) < s.radius + 2.5 for w in builders):
                 continue
@@ -1323,6 +1333,10 @@ class MacroExecutor:
     # placement
     # ------------------------------------------------------------------
 
+    def _under_fire(self, p: Point2) -> bool:
+        """Would an SCV building here be shot at by a gun next to our base?"""
+        return under_fire(p.x, p.y, self.guns, margin=1.5)
+
     def _site_taken(self, key: tuple[float, float]) -> bool:
         now = self.bot.time
         self._recent_sites = {
@@ -1332,7 +1346,7 @@ class MacroExecutor:
 
     async def _build_at(self, building: UnitTypeId, site: Optional[Point2]) -> None:
         b = self.bot
-        if site is None or not b.can_afford(building):
+        if site is None or not b.can_afford(building) or self._under_fire(site):
             return
         worker = b.select_build_worker(site)
         if worker is None:
@@ -1369,7 +1383,10 @@ class MacroExecutor:
         if ramp is not None:
             try:
                 for pos in ramp.corner_depots:
-                    if not b.structures.closer_than(1.0, pos) and not self._site_taken((pos.x, pos.y)):
+                    if (
+                        not b.structures.closer_than(1.0, pos)
+                        and not self._site_taken((pos.x, pos.y)) and not self._under_fire(pos)
+                    ):
                         return pos
             except Exception:
                 pass
@@ -1379,7 +1396,7 @@ class MacroExecutor:
         candidates = [
             Point2(p)
             for p in placement.depot_sites((hall_pos.x, hall_pos.y), resources, origin)
-            if not self._site_taken(p)
+            if not self._site_taken(p) and not self._under_fire(Point2(p))
         ]
         if candidates:
             ok = await b.can_place(U.SUPPLYDEPOT, candidates)
@@ -1439,7 +1456,7 @@ class MacroExecutor:
         candidates = [
             Point2(p)
             for p in placement.production_sites(origin)
-            if not self._site_taken(p)
+            if not self._site_taken(p) and not self._under_fire(Point2(p))
             and not placement.in_mineral_line(p, hall, resources)
             and not any(placement.footprints_clash(p, q) for q in existing)
         ]
