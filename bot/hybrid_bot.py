@@ -20,6 +20,7 @@ from typing import Optional
 import numpy as np
 from sc2.bot_ai import BotAI
 from sc2.ids.ability_id import AbilityId
+from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
 from sc2.protocol import ConnectionAlreadyClosedError, ProtocolError
@@ -35,7 +36,7 @@ from bot.macro.build_order import (
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import Opening
 from bot.micro.actions import ACTION_DIM, group_masks
-from bot.micro.dispatcher import MicroDispatcher
+from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
 from bot.micro.scripted import ScriptedMicro
 from bot.tactics.army import (
@@ -57,6 +58,7 @@ COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
 SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
+STORM_STIM_HEALTH = 25.0
 TANK_POST_RADIUS = 9.0
 """A Tank this close to the rally point digs in there while the army waits."""
 
@@ -290,7 +292,10 @@ class TerranHybridBot(BotAI):
             enemies = [e for e, m in zip(threats, seen) if m]
             if self._engagement_start is None:
                 self._engagement_start = float(self.time)
-            if fighters:
+            guns = [e for e in enemies if e.type_id == UnitTypeId.SIEGETANKSIEGED]
+            if fighters and guns and stance is Intent.ATTACK:
+                self._storm(fighters, guns, state.stimpack_done)
+            elif fighters:
                 actions = self._decide(
                     fighters, enemies, state, support=army_supply(vehicles) if vehicles else 0.0
                 )
@@ -343,6 +348,26 @@ class TerranHybridBot(BotAI):
             busy.add(unit.tag)
             self._marching.pop(unit.tag, None)
         return busy
+
+    def _storm(self, units, guns, can_stim: bool) -> None:
+        """Infantry against dug-in Siege Tanks runs in under them.
+
+        The policy keeps its distance, as it learned to against infantry. Under
+        Tanks that outrange it by eight that is the worst place to be: a Tank
+        cannot shoot what stands next to it, and hits its own side trying."""
+        mode = os.environ.get("STORM", "1")
+        for unit in units:
+            gun = min(guns, key=lambda g: unit.distance_to(g))
+            if (
+                can_stim and unit.health > STORM_STIM_HEALTH
+                and not unit.has_buff(BuffId.STIMPACK) and not unit.has_buff(BuffId.STIMPACKMARAUDER)
+            ):
+                unit(STIM_ABILITIES[unit.type_id.name])
+                unit.attack(gun if mode == "1" else gun.position, queue=True)
+            elif mode == "1":
+                unit.attack(gun)
+            else:
+                unit.attack(gun.position)
 
     def _fight_with_vehicles(self, vehicles, dug_in: set[int], enemies) -> None:
         """Factory units in a fight attack-move at the nearest enemy; the game
