@@ -92,6 +92,7 @@ def test_the_offline_modules_really_do_import_without_sc2():
     """Belt and braces: actually import them, in a process with no sc2 present."""
     assert "sc2" not in sys.modules, "test environment unexpectedly has sc2 loaded"
     import bot.common.unit_types  # noqa: F401
+    import bot.macro.bases  # noqa: F401
     import bot.macro.build_order  # noqa: F401
     import bot.macro.placement  # noqa: F401
     import bot.macro.scouting  # noqa: F401

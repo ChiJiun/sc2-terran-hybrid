@@ -21,6 +21,7 @@ from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 
 from bot.macro import placement
+from bot.macro.bases import Site, rank_sites
 from bot.macro.build_order import Intent, MacroState
 from bot.macro.scouting import (
     Composition,
@@ -193,6 +194,7 @@ class MacroExecutor:
         self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
         self._addon_blocked: set[int] = set()
+        self._base_tries: dict[tuple[float, float], list[float]] = {}
         # Per-step scratch, rebuilt by ``snapshot``.
         self._claimed: set[int] = set()
         self._rax_free: dict[int, int] = {}
@@ -854,7 +856,7 @@ class MacroExecutor:
 
         elif intent is Intent.EXPAND:
             if b.can_afford(U.COMMANDCENTER):
-                await b.expand_now()
+                await self._expand()
 
         elif intent is Intent.BUILD_TECHLAB:
             self._build_addon(U.BARRACKS, U.BARRACKSTECHLAB, self._rax_kind, self._rax_free)
@@ -962,6 +964,87 @@ class MacroExecutor:
             sum(m.mineral_contents for m in fields.closer_than(10.0, th)) < _MINED_OUT_BELOW
             for th in townhalls
         )
+
+    async def _expand(self) -> None:
+        b = self.bot
+        if b.townhalls.amount < 2:
+            await b.expand_now()
+            return
+        now = float(b.time)
+        for site in await self._base_sites():
+            spot = Point2((site.x, site.y))
+            if not await b.can_place_single(U.COMMANDCENTER, spot):
+                continue
+            worker = b.select_build_worker(spot)
+            if worker is None:
+                return
+            worker.build(U.COMMANDCENTER, spot)
+            self._base_tries.setdefault((site.x, site.y), []).append(now)
+            return
+
+    async def _base_sites(self) -> list[Site]:
+        """Spots for another base, best first."""
+        b = self.bot
+        free = [
+            p for p in b.expansion_locations_list
+            if not any(th.distance_to(p) < b.EXPANSION_GAP_THRESHOLD for th in b.townhalls)
+        ]
+        if not free:
+            return []
+        paths = await b.client.query_pathings([[b.game_info.player_start_location, p] for p in free])
+        return rank_sites(
+            [
+                Site(p.x, p.y, d, b.mineral_field.closer_than(10.0, p).amount)
+                for p, d in zip(free, paths) if d
+            ],
+            self._enemy_spots(), self._base_tries, float(b.time),
+        )
+
+    def _enemy_spots(self) -> list[tuple[float, float]]:
+        b = self.bot
+        return [
+            (u.position.x, u.position.y)
+            for u in (*b.enemy_structures, *b.enemy_units)
+            if u.is_structure or u.can_attack_ground
+        ]
+
+    async def mine(self) -> None:
+        """Give SCVs that ``distribute_workers`` leaves standing something to do.
+
+        It only knows patches next to a finished base. Once those are gone the
+        SCVs mine at the spot of the next base and carry the minerals home, and
+        come back when a base has room again.
+        """
+        b = self.bot
+        halls = b.townhalls.ready
+        if not halls or not b.mineral_field:
+            return
+        busy = set(self._walkers) | set(self._militia) | set(self._proxy_builders)
+        home = {
+            m.tag: th for th in halls for m in b.mineral_field.closer_than(10.0, th)
+        }
+        far = {m.tag for m in b.mineral_field} - set(home)
+        away = [
+            w for w in b.workers
+            if w.tag not in busy and w.is_gathering and w.order_target in far
+        ]
+        for th in halls:
+            patches = [m for m in b.mineral_field if home.get(m.tag) is th]
+            for _ in range(-th.surplus_harvesters if patches else 0):
+                if not away:
+                    break
+                worker = min(away, key=lambda w: (w.distance_to(th), w.tag))
+                away.remove(worker)
+                worker.gather(max(patches, key=lambda m: m.mineral_contents))
+        idle = [w for w in b.workers.idle if w.tag not in busy]
+        if home or not idle:
+            return
+        sites = await self._base_sites()
+        if not sites:
+            return
+        patches = b.mineral_field.closer_than(10.0, Point2((sites[0].x, sites[0].y)))
+        for i, worker in enumerate(idle):
+            worker.gather(patches[i % patches.amount])
 
     def _call_mule(self) -> None:
         b = self.bot

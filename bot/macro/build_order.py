@@ -878,6 +878,10 @@ class MacroPlanner:
         total = s.bases + s.bases_pending
         if total - s.bases_mined_out >= cfg.max_bases or s.bases_pending > 0:
             return False
+        if s.bases_mined_out > 0:
+            # Without a new base the income ends, so neither a small raid nor
+            # an early warning is a reason to wait.
+            return not self.is_emergency(s)
         if s.enemy_in_our_base or s.game_seconds < cfg.expand_from_seconds:
             return False
         if self.rush_active and s.army_supply < cfg.rush_safe_army_supply:

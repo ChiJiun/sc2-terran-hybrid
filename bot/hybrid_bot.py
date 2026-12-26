@@ -215,6 +215,7 @@ class TerranHybridBot(BotAI):
         with self.guard("chores"):
             if iteration % CHORES_EVERY_N_STEPS == 0:
                 await self.distribute_workers()
+                await self.executor.mine()
             elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
                 self.executor.upkeep()
 
