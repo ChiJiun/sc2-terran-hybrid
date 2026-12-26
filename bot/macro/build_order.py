@@ -370,6 +370,9 @@ class MacroConfig:
     max_refineries_per_base: int = 2
     gas_float: int = 300
     """Stop adding Refineries while this much gas sits unspent."""
+    gas_short_minerals: int = 600
+    gas_short_vespene: int = 200
+    """This many minerals over and less gas than that: open another geyser."""
 
     emergency_threat_supply: float = 4.0
     emergency_threat_ratio: float = 0.6
@@ -955,6 +958,8 @@ class MacroPlanner:
         if s.vespene >= cfg.gas_float:
             return False
         if s.refineries < 1:
+            return True
+        if s.minerals >= cfg.gas_short_minerals and s.vespene < cfg.gas_short_vespene:
             return True
         if cfg.max_tanks and s.factories + s.factories_pending >= 1:
             # Tanks are paid for in gas, but SCVs on gas early are Marines not

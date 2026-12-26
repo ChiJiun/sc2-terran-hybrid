@@ -354,6 +354,14 @@ def test_no_more_refineries_while_gas_is_floating(planner: MacroPlanner):
     assert not planner.needs_refinery(state(bases=2, barracks=3, refineries=1, vespene=350))
 
 
+def test_minerals_piling_up_without_gas_open_another_geyser(planner: MacroPlanner):
+    """Four geysers on five bases: 6000 minerals banked and nothing to pair them with."""
+    late = dict(bases=5, barracks=10, refineries=4, engineering_bays=2)
+    assert planner.needs_refinery(state(minerals=900, vespene=50, **late))
+    assert not planner.needs_refinery(state(minerals=300, vespene=50, **late))
+    assert not planner.needs_refinery(state(minerals=900, vespene=250, **late))
+
+
 def test_refineries_are_capped_per_base(planner: MacroPlanner):
     assert not planner.needs_refinery(
         state(bases=1, barracks=3, refineries=2, engineering_bays=1)
