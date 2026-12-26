@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -87,6 +88,37 @@ def ensure_sc2_path() -> None:
         os.environ["SC2PATH"] = found
 
 
+def installed_locale(install: Path) -> str | None:
+    """The language the game is installed in, such as ``zhTW``; None if unclear."""
+    try:
+        text = (install / ".build.info").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = set(re.findall(r"\b([a-z]{2}[A-Z]{2}) text\b", text))
+    return found.pop() if len(found) == 1 else None
+
+
+def use_installed_locale() -> None:
+    """Start the game in the language it is installed in.
+
+    Started through the API it takes English, and where only another language is
+    installed it first downloads some 600 MB of it, at a few KB/s, behind a
+    window that python-sc2 closes again after three minutes.
+    """
+    from sc2.sc2process import SC2Process
+
+    locale = installed_locale(Path(os.environ.get("SC2PATH", "")))
+    if locale is None:
+        return
+    launch = SC2Process._launch
+
+    def launch_in_that_language(self):
+        self._arguments.update({"-localeiddata": locale, "-localeidassets": locale})
+        return launch(self)
+
+    SC2Process._launch = launch_in_that_language
+
+
 PLAYER_SETTINGS = frozenset(
     """
     hotkeyprofile ignorehotkeyconflicts enablefunctionkeys quickcastmode controlgroupmode
@@ -155,7 +187,10 @@ def _copy_newer(source: Path, target: Path) -> None:
     target.parent.mkdir(exist_ok=True)
     part = target.with_name(target.name + ".part")
     try:
-        shutil.copy2(source, part)
+        # Not the permissions: a read-only copy could not be replaced later.
+        shutil.copyfile(source, part)
+        times = source.stat()
+        os.utime(part, ns=(times.st_atime_ns, times.st_mtime_ns))
         os.replace(part, target)
     finally:
         part.unlink(missing_ok=True)
@@ -173,7 +208,7 @@ def player_settings(folder: Path) -> dict[str, str]:
     settings = {
         name: value
         for key, (name, value) in found.items()
-        if key in PLAYER_SETTINGS and value.isprintable() and value
+        if key in PLAYER_SETTINGS and value and not any(ord(c) < 32 or ord(c) == 127 for c in value)
     }
 
     source = account.parent if account else folder / "Accounts"
@@ -185,7 +220,10 @@ def player_settings(folder: Path) -> dict[str, str]:
             _tell(f"Could not copy the hotkeys {profile.name}: {exc}")
 
     shared = folder / "Variables.txt"
-    chosen = shared.is_file() and "hotkeyprofile" in _read_variables(shared)
+    try:
+        chosen = shared.is_file() and "hotkeyprofile" in _read_variables(shared)
+    except OSError:
+        chosen = True  # cannot tell, so leave the hotkeys as the game has them
     if account is None and profiles and not chosen:
         # Nothing says which one is in use: the one edited last.
         settings["hotkeyprofile"] = _newest(profiles).stem
@@ -325,6 +363,7 @@ def _run_local(
     retail client afterwards.
     """
     ensure_sc2_path()
+    use_installed_locale()
     lift_ws_message_limit()
 
     from sc2.data import AIBuild, Difficulty, Race
@@ -792,6 +831,7 @@ def _run_net_host(
     needs the model.
     """
     ensure_sc2_path()
+    use_installed_locale()
     lift_ws_message_limit()
 
     from sc2 import maps
@@ -859,6 +899,7 @@ def _run_net_join(
     onnxruntime -- only python-sc2, this file, and the map the host is using.
     """
     ensure_sc2_path()
+    use_installed_locale()
     lift_ws_message_limit()
 
     from sc2.data import Race
