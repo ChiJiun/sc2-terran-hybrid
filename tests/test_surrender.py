@@ -60,6 +60,10 @@ class _Client:
     async def leave(self):
         self.left = True
 
+    async def _execute(self, **request):
+        """The winner's side has closed this game too."""
+        raise ConnectionResetError("Cannot write to closing transport")
+
 
 @pytest.fixture
 def leave(monkeypatch):
@@ -93,6 +97,17 @@ def test_the_winners_replay_is_kept(leave, tmp_path):
     replay.write_bytes(b"the whole game")
     asyncio.run(client.save_replay(str(replay)))
     assert replay.read_bytes() == b"the whole game"
+
+
+def test_a_game_closed_by_the_winner_ends_like_one_that_is_over(leave):
+    """The errors python-sc2 expects at that point, and no others."""
+    from sc2.protocol import ConnectionAlreadyClosedError
+
+    client = leave(_Client())
+    with pytest.raises(ConnectionAlreadyClosedError):
+        asyncio.run(client._execute(observation=1))
+    with pytest.raises(ConnectionResetError):
+        asyncio.run(client._execute(quit=1))
 
 
 def test_no_replay_is_no_reason_to_stay(leave, tmp_path):

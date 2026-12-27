@@ -297,8 +297,18 @@ class TerranHybridBot(BotAI):
 
         client.save_replay = save_replay
         await client.leave()
+        ask = client._execute
+
+        async def execute(**request):
+            if "quit" not in request:
+                raise ConnectionAlreadyClosedError("We have given up.")
+            return await ask(**request)
+
         # python-sc2 closes both games as soon as one player is done, and the
-        # winner's still has its result to show and its replay to save.
+        # winner's still has its result to show and its replay to save. So wait
+        # for that, and then ask nothing more of a game that is gone by now:
+        # the error would hide the result.
+        client._execute = execute
         await asyncio.sleep(LEAVE_SECONDS)
 
     async def _run_macro(self) -> None:
