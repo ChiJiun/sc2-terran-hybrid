@@ -61,6 +61,7 @@ from bot.tactics.army import (
     unopposed,
 )
 from bot.tactics.dodge import escape
+from bot.tactics.raven import Foe, choose_spell
 from bot.tactics.siege import Dig, SiegeControl
 
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
@@ -69,9 +70,13 @@ COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
 DODGERS = tuple(
-    {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER, UnitTypeId.SCV}
+    {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER, UnitTypeId.RAVEN, UnitTypeId.SCV}
     - {UnitTypeId.SIEGETANKSIEGED}
 )
+RAVEN_SPELLS = {
+    "matrix": AbilityId.EFFECT_INTERFERENCEMATRIX,
+    "missile": AbilityId.EFFECT_ANTIARMORMISSILE,
+}
 SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
 STORM_STIM_HEALTH = 25.0
 """Below this a unit storming Siege Tanks does not pay the health for Stimpack."""
@@ -379,6 +384,8 @@ class TerranHybridBot(BotAI):
                 self._lead_medivacs(as_xy([]), np.zeros(0, dtype=bool))
             if state.vikings:
                 self._lead_vikings(as_xy([]), np.zeros(0, dtype=bool))
+            if state.ravens:
+                self._lead_ravens(as_xy([]), np.zeros(0, dtype=bool))
             return
 
         units = list(army)
@@ -437,6 +444,8 @@ class TerranHybridBot(BotAI):
             self._lead_medivacs(xy, fighting)
         if state.vikings:
             self._lead_vikings(xy, fighting)
+        if state.ravens:
+            self._lead_ravens(xy, fighting)
 
     def _dig_tanks(self, units, xy, threats, enemy_xy, at_home, rally: Point2) -> set[int]:
         """Siege and unsiege. Returns the Tanks that take no other order now:
@@ -541,6 +550,29 @@ class TerranHybridBot(BotAI):
                 self._marching.pop(viking.tag, None)
             else:
                 self._march(viking, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+
+    def _lead_ravens(self, xy: np.ndarray, fighting: np.ndarray) -> None:
+        """Ravens stay over the army, where they see what is hidden, and cast."""
+        home = self._rally_point()
+        dest = Point2(support_point(xy, fighting, (home.x, home.y)))
+        foes = [
+            Foe(e.tag, e.name.upper(), e.position.x, e.position.y, army_supply([e]))
+            for e in self.enemy_units if e.is_visible and not e.is_structure and not e.is_hallucination
+        ]
+        taken = set()
+        for raven in self.units.of_type(UnitTypeId.RAVEN):
+            if raven.orders and raven.orders[0].ability.exact_id in RAVEN_SPELLS.values():
+                continue
+            if raven.health_percentage < MEDIVAC_RETREAT_HEALTH:
+                self._march(raven, home, attack=False)
+                continue
+            spell = choose_spell(tuple(raven.position), raven.energy, foes, taken)
+            if spell is None:
+                self._march(raven, dest, attack=False, arrived=MEDIVAC_ARRIVED)
+                continue
+            raven(RAVEN_SPELLS[spell.name], self.enemy_units.by_tag(spell.target))
+            self._marching.pop(raven.tag, None)
+            taken.add(spell.target)
 
     def _fill_bunkers(self, units: list) -> None:
         """Send the nearest Marines into any Bunker with room.

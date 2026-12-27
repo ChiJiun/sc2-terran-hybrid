@@ -77,6 +77,8 @@ class Intent(Enum):
     TRAIN_MARAUDER = auto()
     TRAIN_MEDIVAC = auto()
     TRAIN_VIKING = auto()
+    BUILD_STARPORT_TECHLAB = auto()
+    TRAIN_RAVEN = auto()
     BUILD_FACTORY_TECHLAB = auto()
     BUILD_FACTORY_REACTOR = auto()
     TRAIN_TANK = auto()
@@ -149,6 +151,10 @@ class MacroState:
     starports: int = 0
     starports_pending: int = 0
     starports_idle: int = 0
+    starport_techlabs: int = 0
+    starports_bare_idle: int = 0
+    starports_techlab_idle: int = 0
+    ravens: int = 0
     vikings: int = 0
     army_value_lost: float = 0.0
     """Minerals and gas of all army units lost so far, and of all we killed."""
@@ -244,6 +250,7 @@ DEFAULT_PRICES: dict[str, tuple[int, int]] = {
     "STARPORT": (150, 100),
     "MEDIVAC": (100, 100),
     "VIKINGFIGHTER": (150, 75),
+    "RAVEN": (100, 200),
     "ENGINEERINGBAY": (125, 0),
     "ARMORY": (150, 100),
     "BUNKER": (100, 0),
@@ -286,6 +293,8 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.BUILD_STARPORT: "STARPORT",
     Intent.TRAIN_MEDIVAC: "MEDIVAC",
     Intent.TRAIN_VIKING: "VIKINGFIGHTER",
+    Intent.BUILD_STARPORT_TECHLAB: "TECHLAB",
+    Intent.TRAIN_RAVEN: "RAVEN",
     Intent.BUILD_ENGINEERING_BAY: "ENGINEERINGBAY",
     Intent.BUILD_ARMORY: "ARMORY",
     Intent.BUILD_BUNKER: "BUNKER",
@@ -502,6 +511,8 @@ class MacroConfig:
     """Built on sight of the tech alone. Waiting for the first Colossus means
     meeting three of them without a Viking."""
     max_starports: int = 4
+    max_ravens: int = 0
+    """Ravens to have with the army: they see what is cloaked or burrowed."""
     repairs: bool = False
     """SCVs repair vehicles and buildings near our bases."""
     repair_crew: int = 0
@@ -1317,11 +1328,19 @@ class MacroPlanner:
         return max(seen, unasked, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
     def _plan_starports(self, s: MacroState, want) -> None:
-        vikings = max(0, min(s.starports_idle, self.viking_target(s) - s.vikings))
+        idle = s.starports_idle
+        # Medivacs up to the minimum, and any Vikings, come before a Raven.
+        spare = s.medivacs >= min(self.cfg.min_medivacs, self.medivac_target(s))
+        if s.ravens < self.cfg.max_ravens and spare and self.viking_target(s) <= s.vikings:
+            if s.starports_techlab_idle and want(Intent.TRAIN_RAVEN):
+                idle -= 1
+            elif not s.starport_techlabs and s.starports_bare_idle and want(Intent.BUILD_STARPORT_TECHLAB):
+                idle -= 1
+        vikings = max(0, min(idle, self.viking_target(s) - s.vikings))
         for _ in range(vikings):
             want(Intent.TRAIN_VIKING)
         missing = self.medivac_target(s) - s.medivacs
-        for _ in range(max(0, min(s.starports_idle - vikings, missing))):
+        for _ in range(max(0, min(idle - vikings, missing))):
             want(Intent.TRAIN_MEDIVAC)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:

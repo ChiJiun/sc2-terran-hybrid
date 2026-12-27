@@ -251,6 +251,8 @@ class MacroExecutor:
         self._rax_kind: dict[int, str] = {}
         self._factory_free: dict[int, int] = {}
         self._factory_kind: dict[int, str] = {}
+        self._port_free: dict[int, int] = {}
+        self._port_kind: dict[int, str] = {}
         self._build_orders: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
@@ -313,7 +315,8 @@ class MacroExecutor:
         barracks_ready = []
         factories_ready = []
         techlabs_idle = engineering_bays_idle = starports_idle = armories_idle = 0
-        medivacs = vikings = 0
+        medivacs = vikings = ravens = 0
+        ports_ready = []
         research_orders: set = set()
         for s in b.structures:
             if not s.is_ready:
@@ -327,13 +330,16 @@ class MacroExecutor:
             elif kind_id == U.FACTORY:
                 factories_ready.append(s)
             elif kind_id == U.STARPORT:
+                ports_ready.append(s)
                 if s.is_idle:
                     starports_idle += 1
                 else:
                     for o in s.orders:
                         if o.ability.exact_id == AbilityId.STARPORTTRAIN_VIKINGFIGHTER:
                             vikings += 1
-                        else:
+                        elif o.ability.exact_id == AbilityId.STARPORTTRAIN_RAVEN:
+                            ravens += 1
+                        elif o.ability.exact_id == AbilityId.STARPORTTRAIN_MEDIVAC:
                             medivacs += 1
             elif kind_id in _RESEARCH_BUILDINGS:
                 if s.is_idle:
@@ -371,6 +377,8 @@ class MacroExecutor:
                     marauders += p.type_id == U.MARAUDER
             elif kind_id in (U.VIKINGFIGHTER, U.VIKINGASSAULT):
                 vikings += 1
+            elif kind_id == U.RAVEN:
+                ravens += 1
             elif kind_id in VEHICLES:
                 vehicles[_VEHICLE_KIND[kind_id]] += 1
                 vehicle_supply += VEHICLES[kind_id]
@@ -407,6 +415,20 @@ class MacroExecutor:
             slots += free
 
         factory_mix = self._read_factories(factories_ready, addon_ready, vehicles)
+        self._port_free, self._port_kind = {}, {}
+        port_techlabs = 0
+        for port in ports_ready:
+            lab = port.has_techlab
+            port_techlabs += lab
+            unfinished = port.add_on_tag and port.add_on_tag not in addon_ready
+            self._port_kind[port.tag] = (
+                "building_addon" if unfinished else "techlab" if lab else "reactor" if port.has_reactor else "bare"
+            )
+            self._port_free[port.tag] = int(port.is_idle and not unfinished)
+        port_slots = Counter(
+            kind for tag, kind in self._port_kind.items()
+            if self._port_free[tag] and not (kind == "bare" and tag in self._addon_blocked)
+        )
         townhalls_ready = b.townhalls.ready
         weapons_level = sum(1 for u in _WEAPONS if u in b.state.upgrades)
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
@@ -461,6 +483,10 @@ class MacroExecutor:
             starports=ready[U.STARPORT],
             starports_pending=self._pending(U.STARPORT),
             starports_idle=starports_idle,
+            starport_techlabs=port_techlabs,
+            starports_bare_idle=port_slots["bare"],
+            starports_techlab_idle=port_slots["techlab"],
+            ravens=ravens,
             can_drop=b.raider.can_start(),
             medivacs=medivacs,
             vikings=vikings,
@@ -1000,11 +1026,16 @@ class MacroExecutor:
             unit = U.HELLIONTANK if state.armories else U.HELLION
             self._train_from_factory(unit, ("reactor", "bare"))
 
+        elif intent is Intent.BUILD_STARPORT_TECHLAB:
+            self._build_addon(U.STARPORT, U.STARPORTTECHLAB, self._port_kind, self._port_free)
+        elif intent is Intent.TRAIN_RAVEN:
+            self._train_from(U.STARPORT, U.RAVEN, ("techlab",), self._port_kind, self._port_free)
         elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING):
             unit = U.VIKINGFIGHTER if intent is Intent.TRAIN_VIKING else U.MEDIVAC
             for port in b.structures(U.STARPORT).ready.idle:
-                if port.tag not in self._claimed and b.can_afford(unit):
+                if port.tag not in self._claimed and self._port_free.get(port.tag) and b.can_afford(unit):
                     port.train(unit)
+                    self._port_free[port.tag] = 0
                     self._claimed.add(port.tag)
                     return
 
