@@ -511,6 +511,10 @@ class MacroConfig:
     """Built on sight of the tech alone. Waiting for the first Colossus means
     meeting three of them without a Viking."""
     max_starports: int = 4
+    whole_convoys: bool = False
+    """Reinforcements built after a group has left wait for the next group."""
+    tank_pace: bool = False
+    """An attacking army does not run ahead of its Siege Tanks."""
     max_ravens: int = 0
     """Ravens to have with the army: they see what is cloaked or burrowed."""
     repairs: bool = False
@@ -690,8 +694,10 @@ class MacroPlanner:
     always the army stance.
     """
 
-    def __init__(self, config: MacroConfig | None = None):
-        self.cfg = config or MacroConfig()
+    def __init__(self, config: MacroConfig | None = None, changes: str = ""):
+        self.changes = changes
+        """Settings that hold whatever is played, see ``with_changes``."""
+        self.cfg = with_changes(config or MacroConfig(), changes)
         self._last_recon = 0.0
         self._looks = 0
         self._look_from: float | None = None
@@ -715,7 +721,7 @@ class MacroPlanner:
 
     def plan(self, s: MacroState) -> list[Intent]:
         if s.game_seconds >= self.cfg.until_seconds:
-            self.cfg = MacroConfig()
+            self.cfg = with_changes(MacroConfig(), self.changes)
         self.change_army(s)
         intents: list[Intent] = []
         budget = _Budget(s.minerals, s.vespene, s.prices)
@@ -819,7 +825,7 @@ class MacroPlanner:
         if cfg.until_seconds == math.inf and self.orders.army != RULES:
             if self.orders.army != self._army_ordered:
                 self._army_ordered = self.orders.army
-                self.cfg = replace(OPENINGS[self.orders.army])
+                self.cfg = with_changes(replace(OPENINGS[self.orders.army]), self.changes)
             return
         self._army_ordered = RULES
         if s.game_seconds < cfg.change_from_seconds or cfg.until_seconds < math.inf:
@@ -829,7 +835,7 @@ class MacroPlanner:
         if self.is_mech:
             if air_force:
                 # Tanks cannot shoot up. Marines can, and the Thors stay.
-                self.cfg = replace(OPENINGS["standard"])
+                self.cfg = with_changes(replace(OPENINGS["standard"]), self.changes)
         elif not cfg.max_tanks and not air_force:
             if s.minerals >= cfg.bank_minerals and s.vespene >= cfg.bank_vespene:
                 # More money than the Barracks can spend: better units, not more.

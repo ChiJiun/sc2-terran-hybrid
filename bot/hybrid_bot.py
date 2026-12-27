@@ -35,7 +35,6 @@ from bot.macro.build_order import (
     MacroPlanner,
     MacroState,
     choose_opening,
-    with_changes,
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
@@ -58,6 +57,7 @@ from bot.tactics.army import (
     centre_and_spread,
     engaged_masks,
     search_spots,
+    ahead_of_tanks,
     support_point,
     unopposed,
 )
@@ -69,6 +69,7 @@ COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 """What the micro policy controls: the only units it was trained on."""
 
 TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
+TANKS_TO_WAIT_FOR = 3
 ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
 DODGERS = tuple(
     {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER, UnitTypeId.RAVEN, UnitTypeId.SCV}
@@ -180,6 +181,8 @@ class TerranHybridBot(BotAI):
         super().__init__()
         self.surrender = Surrender() if surrenders else None
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
+        self.changes = ""
+        """Settings changed whatever is played, see ``with_changes``."""
         self._opening_wanted = macro_config is None
         self.guard = StepGuard(fatal=_game_is_gone)
         self.planner = MacroPlanner(macro_config or replace(OPENINGS["standard"]))
@@ -222,8 +225,8 @@ class TerranHybridBot(BotAI):
             with self.guard("strategy"):
                 self._load_strategist()
             self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
-            changes = os.environ.get("MACRO_CHANGES", "")
-            self.planner = MacroPlanner(with_changes(replace(OPENINGS[self.opening_name]), changes))
+            changes = self.changes or os.environ.get("MACRO_CHANGES", "")
+            self.planner = MacroPlanner(replace(OPENINGS[self.opening_name]), changes)
             print(f"OPENING: {self.opening_name} against {self.enemy_race.name} {changes}")
         self.executor = MacroExecutor(self)
         self.dispatcher = MicroDispatcher(self)
@@ -633,6 +636,7 @@ class TerranHybridBot(BotAI):
         self, units, xy, fighting, at_home, rally: Point2, state, dug_in=frozenset()
     ) -> None:
         stance = self._stance
+        self.squads.whole_convoys = self.planner.cfg.whole_convoys
         roles, _ = self.squads.update(
             [u.tag for u in units], xy, attacking=stance is Intent.ATTACK
         )
@@ -679,6 +683,14 @@ class TerranHybridBot(BotAI):
         else:
             main_goal = self._attack_target(centre)
 
+        escort_goal = main_goal
+        if self.planner.cfg.tank_pace and not main_fighting.any():
+            tanks = np.fromiter((u.type_id in TANKS for u in units), dtype=bool, count=len(units))
+            if (tanks & main).sum() >= TANKS_TO_WAIT_FOR:
+                spot = Point2(ahead_of_tanks(xy[tanks & main], tuple(main_goal)))
+                if self.in_pathing_grid(spot):
+                    escort_goal = spot
+
         for i, unit in enumerate(units):
             if fighting[i]:
                 continue
@@ -686,7 +698,8 @@ class TerranHybridBot(BotAI):
             if unit.tag in sweeping:
                 self._march(unit, Point2(sweeping[unit.tag]), attack=True)
             elif role is Role.MAIN:
-                self._march(unit, main_goal, attack=True)
+                goal = main_goal if unit.type_id in TANKS else escort_goal
+                self._march(unit, goal, attack=True)
             elif threat is not None:
                 # A raid too small to recall the army for: reinforcements
                 # that have not left yet deal with it.

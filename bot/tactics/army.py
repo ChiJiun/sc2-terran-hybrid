@@ -100,6 +100,24 @@ def support_point(
     return (cx, cy)
 
 
+TANK_LEAD = 5.0
+"""How far ahead of the Tanks the rest of the army walks."""
+
+
+def ahead_of_tanks(
+    tanks: np.ndarray, goal: tuple[float, float], lead: float = TANK_LEAD
+) -> tuple[float, float]:
+    """Where the rest of the army goes while the Tanks are on their way to
+    ``goal``: a little in front of them, so that both arrive together."""
+    if not len(tanks):
+        return goal
+    x, y = (float(v) for v in np.median(tanks, axis=0))
+    way = _dist((x, y), goal)
+    if way <= lead:
+        return goal
+    return x + (goal[0] - x) * lead / way, y + (goal[1] - y) * lead / way
+
+
 class Regroup:
     """Should the main body stop and gather before moving on?
 
@@ -155,9 +173,14 @@ class Squads:
         self.batch = batch
         self.main: set[int] = set()
         self.convoy_moving = False
+        self.whole_convoys = False
+        """Who is built after a convoy has left waits for the next one, instead
+        of walking after it alone."""
+        self.convoy: set[int] = set()
 
     def reset(self) -> None:
         self.main.clear()
+        self.convoy.clear()
         self.convoy_moving = False
 
     def update(
@@ -189,6 +212,16 @@ class Squads:
             outside = ~in_main
 
         self.main = {t for t, m in zip(tags, in_main) if m}
+        if self.whole_convoys:
+            out = {t for t, o in zip(tags, outside) if o}
+            self.convoy &= out
+            if len(out) - len(self.convoy) >= max(self.batch, n // 6):
+                self.convoy = out
+            self.convoy_moving = bool(self.convoy)
+            return [
+                Role.MAIN if m else Role.CONVOY if t in self.convoy else Role.HOLD
+                for t, m in zip(tags, in_main)
+            ], centre
         waiting = int(outside.sum())
         if waiting == 0:
             self.convoy_moving = False
