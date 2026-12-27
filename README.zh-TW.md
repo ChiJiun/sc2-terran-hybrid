@@ -342,6 +342,7 @@ evaluation/arena.py       對局、Wilson 區間、A/B 判定；`python -m evalu
 evaluation/sparring.py    跟會偷襲的陪練 bot 對打：光砲、前置傳送門、前置兵營、12 池、工兵快攻
 evaluation/batch.py       批次排程、續跑、重試、來源檢查
 docs/PLAYING.md           怎麼開對局、自己跟 bot 打、看 replay
+docs/ROADMAP.md           最終目標、各版本的規劃、怎麼判斷進步
 docs/reports/             micro-train、macro、eval-pack 三份報告（2026-12）
 scripts/package.py        天梯 zip 的打包與檢查
 scripts/one_click/           給朋友的一鍵安裝與開打程式；build.py 產生 dist/sc2-terran-ai.zip

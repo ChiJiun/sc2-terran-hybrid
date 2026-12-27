@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from bot.macro.build_order import (
     OPENINGS,
@@ -238,3 +239,14 @@ def test_settings_can_be_changed_by_name_to_compare_ways_to_play():
     cfg = with_changes(MacroConfig(), "repairs=1, repair_crew=3")
     assert cfg.repairs is True and cfg.repair_crew == 3
     assert with_changes(MacroConfig(), "") == MacroConfig()
+
+
+def test_research_orders_are_the_ones_the_game_accepts():
+    """The game's data names a campaign ability for vehicle armour, and the
+    order was ignored in every game."""
+    pytest.importorskip("sc2")
+    from bot.macro import executor as e
+
+    for upgrade in (*e._WEAPONS, *e._ARMOR, *e._VEHICLE_WEAPONS, *e._VEHICLE_ARMOR):
+        assert "SWARM" not in e.RESEARCH_ABILITY[upgrade].name
+    assert e.RESEARCH_ABILITY[e._VEHICLE_ARMOR[0]].value == 864
