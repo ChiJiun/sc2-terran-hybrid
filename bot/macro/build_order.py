@@ -734,6 +734,7 @@ class MacroPlanner:
         # So does the rush alert: it outlives the sighting that raised it.
         self.rush_active = False
         self._rush_until = -1.0
+        self._guess_until = -1.0
         self._last_scan = -1e9
         # What a strategy model asks for; the rules decide the rest.
         self.orders = Orders()
@@ -908,6 +909,9 @@ class MacroPlanner:
         Raised by enemy army units at our base, or by a large army seen
         anywhere, before an economic opening could have produced them. It then
         holds for a while: the first wave dying is not the end of a rush.
+
+        An empty main read as "building next to us" is only a guess, and it is
+        dropped once their second base is found: the money went there.
         """
         cfg = self.cfg
         now = s.game_seconds
@@ -915,11 +919,16 @@ class MacroPlanner:
             at_home = s.enemy_in_our_base and s.base_threat_supply >= cfg.rush_threat_supply
             scouted = now < cfg.rush_scout_seconds and s.enemy_army_supply_known >= cfg.rush_army_supply
             read = now < cfg.rush_read_until_seconds and s.enemy_opening in THREATENING
-            if at_home or scouted or read:
+            guess = read and s.enemy_opening is Opening.PROXY
+            if at_home or scouted or (read and not guess):
                 self._rush_until = now + cfg.rush_hold_seconds
+            if guess:
+                self._guess_until = now + cfg.rush_hold_seconds
+        if s.enemy_opening is Opening.ECONOMIC:
+            self._guess_until = -1.0
         if s.proxies and now < cfg.proxy_until_seconds:
             self._rush_until = now + cfg.rush_hold_seconds
-        return now <= self._rush_until
+        return now <= max(self._rush_until, self._guess_until)
 
     def bunkers_wanted(self, s: MacroState) -> int:
         """1 when a Bunker should be started now, else 0."""
