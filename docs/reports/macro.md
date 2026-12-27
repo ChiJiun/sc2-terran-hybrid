@@ -701,7 +701,7 @@ fb3a8ba 的另外 12 場是 8 敗 4 平。總勝率沒有變化，最弱的是�
 
 ## 18. 12/27 補充：換上新控兵模型後的整體檢查
 
-WSL 4.10，預設打法 `auto`（對人族用機械化）。新舊模型的整場比較在 `micro-train.md` 第九節。
+WSL 4.10。18.1 用預設打法 `auto`（對人族用機械化，對神族、蟲族用 `standard`），18.2 的 24 場用 `standard`。新舊模型的整場比較在 `micro-train.md` 第九節。
 
 ### 18.1 十二張地圖
 
@@ -730,6 +730,6 @@ WSL 4.10，預設打法 `auto`（對人族用機械化）。新舊模型的整�
 
 ### 18.2 防偷襲
 
-程式 `7c3e154`。八種偷襲的陪練 bot 各 3 場，都在 AutomatonLE，贏 24/24 場。陪練 bot 是自己寫的，防守規則也是看著它們調的，不代表擋得住真人的偷襲。
+程式 `7c3e154`。八種偷襲的陪練 bot 各 3 場，都在 AutomatonLE，用 `standard` 開局，贏 24/24 場。其中三種是人族偷襲（`proxy_barracks`、`proxy_bunker`、`main_bunker`），實際出貨時對人族用的是機械化，所以這 9 場沒有測到出貨的開局；獨立審查用 `--opening auto` 在 `ff7e32b` 重打這三種各 3 場，贏 9/9 場，沒有錯誤（`results_auto-vs-terran.jsonl`）。陪練 bot 是自己寫的，防守規則也是看著它們調的，不代表擋得住真人的偷襲。
 
 原始結果在 `evaluation/reports/2026-12-27_all-maps`、`evaluation/reports/2026-12-27_all-maps_before-pocket-fix` 與 `evaluation/reports/2026-12-27_sneak-attacks`。
