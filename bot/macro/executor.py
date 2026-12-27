@@ -89,7 +89,7 @@ _REPAIR_ENEMY_NEAR = 11.0
 _CREW_FROM_WORKERS = 45
 _CREW_FROM_SUPPLY = 9.0
 """SCVs go along with the vehicles once there are these many of both."""
-_CREW_REACH = 9.0
+_CREW_REACH = 14.0
 _CREW_RECRUIT_SECONDS = 15.0
 _DEPOTS = {U.SUPPLYDEPOT, U.SUPPLYDEPOTLOWERED, U.SUPPLYDEPOTDROP}
 _ADDONS = {
@@ -1461,7 +1461,7 @@ class MacroExecutor:
         b = self.bot
         workers = {w.tag: w for w in b.workers}
         self._crew &= set(workers)
-        if b.minerals < 50:
+        if b.minerals < 25:
             return
         halls = b.townhalls.ready
         armed = [e for e in b.enemy_units if not e.is_structure and e.type_id not in _ENEMY_WORKERS]
