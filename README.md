@@ -4,7 +4,7 @@ English | [繁體中文](README.zh-TW.md)
 
 A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scripted macro, learned micro**.
 
-Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a MAPPO policy trained in the real game engine and deployed as a ~390 KB ONNX graph that runs on CPU.
+Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a neural network trained in the real game engine and deployed as a ~390 KB ONNX graph that runs on CPU. The shipped one learned by imitating a hand-written teacher; MAPPO reinforcement learning on top of it brought no measurable gain.
 
 ## Play against it
 
@@ -18,7 +18,7 @@ That is for Windows. On macOS, and on Linux with StarCraft II installed through 
 
 Step by step, in Chinese: [`scripts/one_click/README.md`](scripts/one_click/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
 
-**Strength:** 36/36 wins against the built-in AI at VeryHard (the highest level that does not cheat), one game per race on twelve maps; 24/24 against eight kinds of sneak attack played by sparring bots; and 25/30 against CheatMoney, which gets extra resources. All on the Linux 4.10 build. It has not been measured against people or other bots.
+**Strength:** 36/36 wins against the built-in AI at VeryHard (the highest level that does not cheat), `Macro` build only, one game per race on twelve maps; 24/24 against eight kinds of sneak attack played by sparring bots (with the `standard` opening; against the three Terran ones the mech opening that ships also won 9/9); and 25/30 against CheatMoney, which gets extra resources. All on the Linux 4.10 build. It has not been measured against people or other bots.
 
 ## Why this split
 
@@ -29,7 +29,7 @@ Two hard constraints shaped every design decision:
 | Constraint | Consequence |
 |---|---|
 | AI Arena zip ≤ 50 MB | No torch in the bot. Policy is a 2×256 MLP (~90K params) exported to ONNX. |
-| Ladder is CPU-only with a per-step time budget | No convolutional encoder. Observation is a hand-built 112-dim egocentric vector. Measured 0.17 ms for 20 units. |
+| Ladder is CPU-only with a per-step time budget | No convolutional encoder. Observation is a hand-built 112-dim egocentric vector. Measured 0.17 ms for 20 units, with the earlier 83-dim model. |
 
 ## Architecture
 
@@ -206,7 +206,7 @@ $ python -m pytest -q
 | Actor / critic | ✅ 15 | masking, size budget, export parity |
 | MAPPO | ✅ 21 | learning, **resume is bit-identical to uninterrupted** |
 | Rollout buffer / GAE | ✅ 17 | closed-form arithmetic, per-unit death handling |
-| ONNX export | ✅ 13 | PyTorch parity, dynamic batch, **0.17 ms / 20 units** |
+| ONNX export | ✅ 13 | PyTorch parity, dynamic batch, **0.17 ms / 20 units** (83-dim model) |
 | Scripted micro | ✅ 31 | stutter-step, focus fire, conditional Stim |
 | Macro decisions | ✅ 42 | build order, supply, expansion, stance hysteresis |
 | Reward shaping | ✅ 22 | signs, no double-counting, timeout handling |

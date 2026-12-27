@@ -47,6 +47,7 @@ from bot.raider import Raider
 from bot.tactics.army import (
     Guns,
     Hunt,
+    Lookout,
     Regroup,
     Role,
     Squads,
@@ -54,7 +55,9 @@ from bot.tactics.army import (
     as_xy,
     centre_and_spread,
     engaged_masks,
+    search_spots,
     support_point,
+    unopposed,
 )
 from bot.tactics.dodge import escape
 from bot.tactics.siege import Dig, SiegeControl
@@ -93,6 +96,9 @@ other building is razed by a plain attack-move, without micro."""
 
 HOME_RADIUS = 30.0
 """A unit within this distance of one of our townhalls is "at home"."""
+
+ENEMY_MAIN_RADIUS = 15.0
+"""An army whose middle is this close to the enemy start stands in their main."""
 
 MARCH_REISSUE_SECONDS = 5.0
 """A marching unit keeps its order this long before it is sent again."""
@@ -178,9 +184,11 @@ class TerranHybridBot(BotAI):
         self._state = None
         self.squads = Squads()
         self.regroup = Regroup()
-        self.hunt = Hunt()
+        self.lookout = Lookout()
+        self.hunt = Hunt(lookout=self.lookout)
         self.guns = Guns()
-        self.sweep = Sweep()
+        self.sweep = Sweep(lookout=self.lookout)
+        self._broke_in = False
         self.siege = SiegeControl()
         self.raider = Raider(self)
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
@@ -418,7 +426,8 @@ class TerranHybridBot(BotAI):
         if dug_in:
             keep = np.fromiter((u.tag not in dug_in for u in units), dtype=bool, count=len(units))
             fighting = fighting | ~keep  # a dug-in Tank takes no marching orders
-        self._march_army(units, xy, fighting, at_home, rally, dug_in)
+        self._look_out()
+        self._march_army(units, xy, fighting, at_home, rally, state, dug_in)
         if state.medivacs:
             self._lead_medivacs(xy, fighting)
         if state.vikings:
@@ -560,7 +569,9 @@ class TerranHybridBot(BotAI):
                 sent += 1
             marines = marines[sent:]
 
-    def _march_army(self, units, xy, fighting, at_home, rally: Point2, dug_in=frozenset()) -> None:
+    def _march_army(
+        self, units, xy, fighting, at_home, rally: Point2, state, dug_in=frozenset()
+    ) -> None:
         stance = self._stance
         roles, _ = self.squads.update(
             [u.tag for u in units], xy, attacking=stance is Intent.ATTACK
@@ -586,6 +597,8 @@ class TerranHybridBot(BotAI):
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
+        if centre_point.distance_to(self.enemy_start_locations[0]) < ENEMY_MAIN_RADIUS:
+            self._broke_in = True
         main_fighting = fighting & main
         if dug_in:
             # A Tank that is only packing up is not a battle to close on.
@@ -598,6 +611,9 @@ class TerranHybridBot(BotAI):
             self.regroup.reset()
             battle, _ = centre_and_spread(xy[main_fighting])
             main_goal = Point2(battle)
+        elif unopposed(state.army_supply, state.enemy_army_supply_known, self._broke_in):
+            self.regroup.reset()
+            main_goal = self._attack_target(centre)
         elif self.regroup.update(spread, float(self.time)):
             main_goal = centre_point
         else:
@@ -622,7 +638,9 @@ class TerranHybridBot(BotAI):
 
     def _sweep(self, units, xy, main) -> dict[int, tuple[float, float]]:
         """Units to send looking for the last enemy buildings, and where to."""
-        if self.enemy_structures or not self.hunt.searching or self._expansions is None:
+        start = self.enemy_start_locations[0]
+        looked = self.lookout.seen((start.x, start.y)) > 0.0
+        if self.enemy_structures or not looked or self._expansions is None:
             self.sweep.reset()
             return {}
         quick = {
@@ -630,9 +648,20 @@ class TerranHybridBot(BotAI):
             for i, u in enumerate(units)
             if (main[i] or u.tag in self.sweep) and u.type_id in SWEEPERS
         }
-        start = self.enemy_start_locations[0]
         return self.sweep.targets(
-            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time)
+            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time),
+            taken=() if self.hunt.goal is None else (self.hunt.goal,),
+        )
+
+    def _look_out(self) -> None:
+        """Note which places a base could stand are in sight right now."""
+        if self._expansions is None:
+            return
+        start = self.enemy_start_locations[0]
+        self.lookout.update(
+            search_spots((start.x, start.y), self._expansions),
+            lambda x, y: self.is_visible(Point2((x, y))),
+            float(self.time),
         )
 
     def _march(
