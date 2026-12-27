@@ -15,6 +15,7 @@ from typing import Optional
 
 import numpy as np
 from sc2.bot_ai import BotAI
+from sc2.dicts.unit_research_abilities import RESEARCH_INFO
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId
@@ -57,6 +58,13 @@ _ARMOR = (
     UpgradeId.TERRANINFANTRYARMORSLEVEL2,
     UpgradeId.TERRANINFANTRYARMORSLEVEL3,
 )
+RESEARCH_ABILITY = {
+    upgrade: how["ability"]
+    for building in (U.BARRACKSTECHLAB, U.ENGINEERINGBAY, U.ARMORY)
+    for upgrade, how in RESEARCH_INFO[building].items()
+}
+"""The game's own data, which ``Unit.research`` goes by, names an ability from
+the campaign for vehicle armour. The game ignores that order without a word."""
 _VEHICLE_WEAPONS = (
     UpgradeId.TERRANVEHICLEWEAPONSLEVEL1,
     UpgradeId.TERRANVEHICLEWEAPONSLEVEL2,
@@ -234,7 +242,6 @@ class MacroExecutor:
         self._build_orders: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
-        self._research_ability: dict = {}
 
     async def prepare(self) -> None:
         """Work out where the bases are. Once, before the first step."""
@@ -636,12 +643,7 @@ class MacroExecutor:
         orders collected by the current ``snapshot``."""
         if upgrade in self.bot.state.upgrades:
             return False
-        ability = self._research_ability.get(upgrade)
-        if ability is None:
-            data = self.bot.game_data.upgrades[upgrade.value].research_ability
-            ability = data.exact_id if data is not None else AbilityId.NULL_NULL
-            self._research_ability[upgrade] = ability
-        return ability in self._research_orders
+        return RESEARCH_ABILITY.get(upgrade) in self._research_orders
 
     def army_supply(self) -> float:
         b = self.bot
@@ -1034,7 +1036,7 @@ class MacroExecutor:
             return
         for lab in b.structures(building).ready.idle:
             if lab.tag not in self._claimed:
-                lab.research(upgrade)
+                lab(RESEARCH_ABILITY[upgrade], subtract_cost=True)
                 self._claimed.add(lab.tag)
                 return
 
@@ -1541,7 +1543,18 @@ class MacroExecutor:
             near = ramp.top_center.towards(front.position, 4.0)
         else:
             near = front.position.towards(b.game_info.map_center, 7.0)
-        return await b.find_placement(U.BUNKER, near, max_distance=6, placement_step=1)
+        candidates = [
+            Point2(p) for p in placement.nearby_sites((near.x, near.y), radius=6, step=1)
+            if not self._site_taken(p)
+        ]
+        ok = await b.can_place(U.BUNKER, candidates)
+        for pos, good in zip(candidates, ok):
+            if good and not placement.makes_pocket(
+                (pos.x, pos.y), self._open_cell, placement.TANK_BODY, addon=False
+            ):
+                return pos
+        # A Bunker that shuts our own Siege Tanks in is worse than none.
+        return None
 
     async def _turret_site(self) -> Optional[Point2]:
         """In the mineral line of the first base that has no Turret: that is
@@ -1574,8 +1587,12 @@ class MacroExecutor:
             if s.type_id in (U.BARRACKS, U.FACTORY, U.STARPORT, U.ENGINEERINGBAY, U.ARMORY)
         ] + list(self._recent_sites)
         # The lattice first; when it is full or the terrain is awkward, any
-        # spot near it.
-        for sites in (placement.production_sites(origin), placement.nearby_sites(origin)):
+        # spot near it. Only when neither leaves a way out for Siege Tanks do
+        # we settle for one that Marines fit through.
+        lattice, nearby = placement.production_sites(origin), placement.nearby_sites(origin)
+        for sites, body in (
+            (lattice, placement.TANK_BODY), (nearby, placement.TANK_BODY), (lattice, 1), (nearby, 1)
+        ):
             candidates = [
                 Point2(p)
                 for p in sites
@@ -1593,7 +1610,7 @@ class MacroExecutor:
                     U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
                 )
                 for pos, good in zip(candidates, ok):
-                    if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell):
+                    if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell, body):
                         return pos
         # Nothing suitable: let the API search.
         return await b.find_placement(

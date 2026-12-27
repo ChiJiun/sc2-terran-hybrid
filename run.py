@@ -401,7 +401,7 @@ def _run_local(
         replay = str(Path(replay).resolve())
         Path(replay).parent.mkdir(parents=True, exist_ok=True)
 
-    bot = Bot(Race.Terran, TerranHybridBot())
+    bot = Bot(Race.Terran, TerranHybridBot(surrenders=versus_human))
     if versus_human:
         # Human first so the window follows your player slot. Full screen because
         # a window's top and bottom edges end up off the screen or behind the
@@ -877,7 +877,7 @@ def _run_net_host(
         raise SystemExit("Could not work out this computer's address; pass it with --host-ip.")
     replay = _absolute_replay(replay)
     _resolve_map(map_name)  # fail on a missing map before the game is started
-    bot = Bot(Race.Terran, TerranHybridBot())
+    bot = Bot(Race.Terran, TerranHybridBot(surrenders=True))
 
     async def play():
         async with SC2Process() as server:

@@ -1,0 +1,38 @@
+{
+  "config": {
+    "name": "cheat-benchmark_ff7e32b",
+    "arms": [
+      {
+        "label": "auto",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_snapshots/ff7e32b/models/policy.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran",
+      "Protoss",
+      "Zerg"
+    ],
+    "difficulties": [
+      "CheatVision",
+      "CheatMoney",
+      "CheatInsane"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "RandomBuild"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/ff7e32b",
+    "bot_hash": "8deb6951fd1b2e371f626ee4f48c76552d83001635f4a1db24ae7895562f5cc8",
+    "commit": null
+  },
+  "models": {
+    "auto": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
+  },
+  "started_at": "2026-12-27T09:43:00+00:00"
+}

@@ -13,8 +13,12 @@ difference is the decision function.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import tempfile
+import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -36,6 +40,7 @@ from bot.macro.build_order import (
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
+from bot.macro.surrender import Surrender
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -43,6 +48,7 @@ from bot.micro.scripted import ScriptedMicro
 from bot.tactics.army import (
     Guns,
     Hunt,
+    Lookout,
     Regroup,
     Role,
     Squads,
@@ -50,7 +56,9 @@ from bot.tactics.army import (
     as_xy,
     centre_and_spread,
     engaged_masks,
+    search_spots,
     support_point,
+    unopposed,
 )
 from bot.tactics.dodge import escape
 from bot.tactics.siege import Dig, SiegeControl
@@ -89,6 +97,12 @@ other building is razed by a plain attack-move, without micro."""
 
 HOME_RADIUS = 30.0
 """A unit within this distance of one of our townhalls is "at home"."""
+
+ENEMY_MAIN_RADIUS = 15.0
+"""An army whose middle is this close to the enemy start stands in their main."""
+
+LEAVE_SECONDS = 5.0
+"""Time the winner's game gets to finish after we have given up."""
 
 MARCH_REISSUE_SECONDS = 5.0
 """A marching unit keeps its order this long before it is sent again."""
@@ -158,8 +172,10 @@ class TerranHybridBot(BotAI):
         macro_config: Optional[MacroConfig] = None,
         model_path: Optional[str] = None,
         opening: Optional[str] = None,
+        surrenders: bool = False,
     ):
         super().__init__()
+        self.surrender = Surrender() if surrenders else None
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
         self._opening_wanted = macro_config is None
         self.guard = StepGuard(fatal=_game_is_gone)
@@ -174,9 +190,11 @@ class TerranHybridBot(BotAI):
         self._state = None
         self.squads = Squads()
         self.regroup = Regroup()
-        self.hunt = Hunt()
+        self.lookout = Lookout()
+        self.hunt = Hunt(lookout=self.lookout)
         self.guns = Guns()
-        self.sweep = Sweep()
+        self.sweep = Sweep(lookout=self.lookout)
+        self._broke_in = False
         self.siege = SiegeControl()
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
@@ -225,6 +243,8 @@ class TerranHybridBot(BotAI):
     async def on_step(self, iteration: int) -> None:
         if self.executor is None or self.dispatcher is None:
             return
+        if self.surrender is not None and self._state is not None and await self._give_up():
+            return
 
         if iteration % MICRO_EVERY_N_STEPS == 1 and self._state is not None:
             # Micro step. It works from the macro state of the step before:
@@ -241,6 +261,55 @@ class TerranHybridBot(BotAI):
                 await self.executor.mine()
             elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
                 self.executor.upkeep()
+
+    async def _give_up(self) -> bool:
+        """Leave a lost game with a ``gg``. True once we have left."""
+        state = self._state
+        word = self.surrender.update(
+            float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known)
+        if word == "gg":
+            print(f"SURRENDER: at {self.time_formatted}")
+            await self.chat_send("gg")
+        elif word == "leave":
+            await self._leave_game()
+        return word == "leave"
+
+    async def _leave_game(self) -> None:
+        """Leave, and still have a replay. python-sc2 asks for it once the game
+        is over, which the game refuses to a player who has left."""
+        client = self.client
+        replay = None
+        with tempfile.TemporaryDirectory() as folder:
+            kept = Path(folder) / "game.SC2Replay"
+            try:
+                await client.save_replay(str(kept))
+                replay = kept.read_bytes()
+            except (ProtocolError, OSError) as exc:
+                print(f"SURRENDER: no replay ({exc})")
+        left_at = time.time() - 1.0  # file times are coarser than the clock
+
+        async def save_replay(path: str) -> None:
+            target = Path(path)
+            if target.exists() and target.stat().st_mtime >= left_at:
+                return  # the winner's own game has saved the whole of it here
+            if replay is not None:
+                target.write_bytes(replay)
+
+        client.save_replay = save_replay
+        await client.leave()
+        ask = client._execute
+
+        async def execute(**request):
+            if "quit" not in request:
+                raise ConnectionAlreadyClosedError("We have given up.")
+            return await ask(**request)
+
+        # python-sc2 closes both games as soon as one player is done, and the
+        # winner's still has its result to show and its replay to save. So wait
+        # for that, and then ask nothing more of a game that is gone by now:
+        # the error would hide the result.
+        client._execute = execute
+        await asyncio.sleep(LEAVE_SECONDS)
 
     async def _run_macro(self) -> None:
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
@@ -369,7 +438,8 @@ class TerranHybridBot(BotAI):
         if dug_in:
             keep = np.fromiter((u.tag not in dug_in for u in units), dtype=bool, count=len(units))
             fighting = fighting | ~keep  # a dug-in Tank takes no marching orders
-        self._march_army(units, xy, fighting, at_home, rally, dug_in)
+        self._look_out()
+        self._march_army(units, xy, fighting, at_home, rally, state, dug_in)
         if state.medivacs:
             self._lead_medivacs(xy, fighting)
         if state.vikings:
@@ -511,7 +581,9 @@ class TerranHybridBot(BotAI):
                 sent += 1
             marines = marines[sent:]
 
-    def _march_army(self, units, xy, fighting, at_home, rally: Point2, dug_in=frozenset()) -> None:
+    def _march_army(
+        self, units, xy, fighting, at_home, rally: Point2, state, dug_in=frozenset()
+    ) -> None:
         stance = self._stance
         roles, _ = self.squads.update(
             [u.tag for u in units], xy, attacking=stance is Intent.ATTACK
@@ -537,6 +609,8 @@ class TerranHybridBot(BotAI):
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
+        if centre_point.distance_to(self.enemy_start_locations[0]) < ENEMY_MAIN_RADIUS:
+            self._broke_in = True
         main_fighting = fighting & main
         if dug_in:
             # A Tank that is only packing up is not a battle to close on.
@@ -549,6 +623,9 @@ class TerranHybridBot(BotAI):
             self.regroup.reset()
             battle, _ = centre_and_spread(xy[main_fighting])
             main_goal = Point2(battle)
+        elif unopposed(state.army_supply, state.enemy_army_supply_known, self._broke_in):
+            self.regroup.reset()
+            main_goal = self._attack_target(centre)
         elif self.regroup.update(spread, float(self.time)):
             main_goal = centre_point
         else:
@@ -573,7 +650,9 @@ class TerranHybridBot(BotAI):
 
     def _sweep(self, units, xy, main) -> dict[int, tuple[float, float]]:
         """Units to send looking for the last enemy buildings, and where to."""
-        if self.enemy_structures or not self.hunt.searching or self._expansions is None:
+        start = self.enemy_start_locations[0]
+        looked = self.lookout.seen((start.x, start.y)) > 0.0
+        if self.enemy_structures or not looked or self._expansions is None:
             self.sweep.reset()
             return {}
         quick = {
@@ -581,9 +660,20 @@ class TerranHybridBot(BotAI):
             for i, u in enumerate(units)
             if (main[i] or u.tag in self.sweep) and u.type_id in SWEEPERS
         }
-        start = self.enemy_start_locations[0]
         return self.sweep.targets(
-            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time)
+            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time),
+            taken=() if self.hunt.goal is None else (self.hunt.goal,),
+        )
+
+    def _look_out(self) -> None:
+        """Note which places a base could stand are in sight right now."""
+        if self._expansions is None:
+            return
+        start = self.enemy_start_locations[0]
+        self.lookout.update(
+            search_spots((start.x, start.y), self._expansions),
+            lambda x, y: self.is_visible(Point2((x, y))),
+            float(self.time),
         )
 
     def _march(

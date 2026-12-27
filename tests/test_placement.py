@@ -101,6 +101,28 @@ def test_a_corner_that_was_closed_before_is_no_place_for_a_building_either():
     assert placement.makes_pocket((12.5, 15.5), ground)
 
 
+def test_a_lane_only_marines_fit_through_shuts_in_a_siege_tank():
+    def yard(width):
+        """A yard between cliffs, closed below: the way out is up, past the building."""
+        side = "#" * 10 + "." * width + "#" * (30 - width)
+        return _ground(*(["." * 40] * 20 + [side] * 14 + ["#" * 40] * 6))
+
+    # With its add-on the building is 5 wide, so it leaves two cells on each
+    # side of a yard of nine, and one on each side of a yard of seven.
+    assert not placement.makes_pocket((13.5, 14.5), yard(9), placement.TANK_BODY)
+    assert not placement.makes_pocket((12.5, 14.5), yard(7)), "Marines get past"
+    assert placement.makes_pocket((12.5, 14.5), yard(7), placement.TANK_BODY), "a Tank does not"
+
+
+def test_a_bunker_does_not_plug_the_gap_tanks_leave_through():
+    # Two yards joined by a gap five wide.
+    ground = _ground(*(["." * 40] * 18 + ["#" * 18 + "." * 5 + "#" * 17] * 3 + ["." * 40] * 19))
+    tank = placement.TANK_BODY
+    assert placement.makes_pocket((20.5, 20.5), ground, tank, addon=False), "one cell left each side"
+    assert not placement.makes_pocket((20.5, 20.5), ground, addon=False), "Marines get past"
+    assert not placement.makes_pocket((20.5, 27.5), ground, tank, addon=False), "clear of the gap"
+
+
 def test_nearby_sites_start_at_the_origin_and_sit_on_the_3x3_grid():
     sites = placement.nearby_sites((40.2, 50.9), radius=8)
     assert sites[0] == (40.5, 50.5) and len(sites) == len(set(sites))

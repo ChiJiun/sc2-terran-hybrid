@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from bot.macro.build_order import (
     OPENINGS,
@@ -215,3 +216,14 @@ def test_a_big_bank_buys_more_barracks_than_the_usual_limit():
     busy = dict(bases=4, barracks=p.cfg.max_barracks, barracks_slots_free=0)
     assert p.barracks_target(state(**{**busy, "minerals": 900})) == p.cfg.max_barracks
     assert p.barracks_target(state(**{**busy, "minerals": 2500})) == p.cfg.max_barracks + 1
+
+
+def test_research_orders_are_the_ones_the_game_accepts():
+    """The game's data names a campaign ability for vehicle armour, and the
+    order was ignored in every game."""
+    pytest.importorskip("sc2")
+    from bot.macro import executor as e
+
+    for upgrade in (*e._WEAPONS, *e._ARMOR, *e._VEHICLE_WEAPONS, *e._VEHICLE_ARMOR):
+        assert "SWARM" not in e.RESEARCH_ABILITY[upgrade].name
+    assert e.RESEARCH_ABILITY[e._VEHICLE_ARMOR[0]].value == 864

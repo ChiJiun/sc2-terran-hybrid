@@ -14,6 +14,7 @@ from bot.tactics.army import (
     FIGHT_RADIUS,
     Guns,
     Hunt,
+    Lookout,
     Sweep,
     Regroup,
     Role,
@@ -21,6 +22,7 @@ from bot.tactics.army import (
     as_xy,
     centre_and_spread,
     engaged_masks,
+    unopposed,
 )
 
 # --------------------------------------------------------------------------
@@ -211,11 +213,32 @@ def test_tours_the_expansions_after_the_start_is_empty():
     assert h.target((30.0, 30.0), [], ENEMY_START, EXPANSIONS) == ENEMY_START
 
 
-def test_a_found_building_interrupts_the_tour_and_restarts_it():
+def test_the_search_goes_on_where_it_was_after_razing_a_building_on_the_way():
+    """It used to start over at the enemy main, razed long ago, every time."""
     h = Hunt()
-    h.target((148.0, 148.0), [], ENEMY_START, EXPANSIONS)
-    assert h.target((145.0, 140.0), [(60.0, 60.0)], ENEMY_START, EXPANSIONS) == (60.0, 60.0)
-    assert h.target((60.0, 60.0), [], ENEMY_START, EXPANSIONS) == ENEMY_START
+    h.target((148.0, 148.0), [], ENEMY_START, EXPANSIONS, now=10.0)
+    assert h.target((145.0, 140.0), [(60.0, 60.0)], ENEMY_START, EXPANSIONS, now=11.0) == (60.0, 60.0)
+    assert h.target((60.0, 60.0), [], ENEMY_START, EXPANSIONS, now=40.0) == (30.0, 30.0)
+
+
+def test_a_place_anyone_has_looked_at_needs_no_visit():
+    lookout = Lookout(recent=150.0)
+    h = Hunt(lookout=lookout)
+    lookout.update([ENEMY_START, (140.0, 130.0)], lambda x, y: True, 100.0)
+    assert h.target((120.0, 120.0), [], ENEMY_START, EXPANSIONS, now=101.0) == (100.0, 100.0)
+    # Something else sees it while the army is still on its way.
+    lookout.update([(100.0, 100.0)], lambda x, y: True, 105.0)
+    assert h.target((115.0, 115.0), [], ENEMY_START, EXPANSIONS, now=105.0) == (30.0, 30.0)
+    # Long enough ago, it may have been built on again.
+    lookout.update([(100.0, 100.0), (30.0, 30.0)], lambda x, y: True, 300.0)
+    assert h.target((120.0, 120.0), [], ENEMY_START, EXPANSIONS, now=301.0) == (140.0, 130.0)
+
+
+def test_an_army_with_only_buildings_left_to_shoot_does_not_stop_to_gather():
+    assert unopposed(95.0, 3.0, broke_in=True)
+    assert not unopposed(95.0, 20.0, broke_in=True), "there is an army out there"
+    assert not unopposed(30.0, 0.0, broke_in=True), "a small army stays together"
+    assert not unopposed(62.0, 3.0, broke_in=False), "their army has just not been met yet"
 
 
 def test_a_building_behind_siege_tanks_is_left_for_later():
