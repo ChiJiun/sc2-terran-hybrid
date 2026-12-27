@@ -115,9 +115,12 @@ fi
 "$py" -c 'import sys, run; run.ensure_sc2_path(); from sc2.paths import Paths; sys.exit(not Paths.EXECUTABLE.exists())' >/dev/null 2>&1 </dev/null ||
     fail '找不到星海爭霸 II。請確認已安裝、更新到最新版，並且開過一次。'
 
-map=$maps/AutomatonLE.SC2Map
-if [ ! -f "$map" ]; then
-    say '下載地圖（約 8 MB，暴雪官方地圖包）'
+# The names the game itself uses. All from the one map pack.
+map_files=(AutomatonLE BlueshiftLE CeruleanFallLE KairosJunctionLE ParaSiteLE PortAleksanderLE StasisLE)
+map_names=(自動化 藍移 天藍降臨 凱羅斯交會點 空降地點 亞歷克桑德港 靜滯)
+# The second one is for folders set up when there was only one map.
+if [ ! -f "$maps/AutomatonLE.SC2Map" ] || [ ! -f "$maps/KairosJunctionLE.SC2Map" ]; then
+    say '下載地圖（7 張，約 8 MB，暴雪官方地圖包）'
     echo '使用這個地圖包必須同意暴雪的 AI and Machine Learning License：'
     echo 'https://github.com/Blizzard/s2client-proto#map-packs'
     printf '同意請輸入 Y 再按 Enter：'
@@ -126,15 +129,18 @@ if [ ! -f "$map" ]; then
     case $answer in y | Y | ｙ | Ｙ | yes | YES | Yes) ;; *) fail '沒有同意授權，無法下載地圖。' ;; esac
     download "$MAP_URL" "$temp/maps.zip"
     mkdir -p "$maps"
-    "$py" - "$temp/maps.zip" "$map" <<'PY' || fail '地圖解壓縮失敗，請重新執行一次。'
+    "$py" - "$temp/maps.zip" "$maps" "${map_files[@]}" <<'PY' || fail '地圖解壓縮失敗，請重新執行一次。'
 import os, sys, zipfile
 pack = zipfile.ZipFile(sys.argv[1])
-name = [n for n in pack.namelist() if n.endswith("/AutomatonLE.SC2Map")][0]
-data = pack.read(name, pwd=b"iagreetotheeula")  # checks the CRC
-with open(sys.argv[2] + ".part", "wb") as part:
-    part.write(data)
-os.replace(sys.argv[2] + ".part", sys.argv[2])  # a half-written map never counts
+for item in pack.namelist():
+    name = item.rsplit("/", 1)[-1]
+    if name.endswith(".SC2Map") and name[:-7] in sys.argv[3:]:
+        target = os.path.join(sys.argv[2], name)
+        with open(target + ".part", "wb") as part:
+            part.write(pack.read(item, pwd=b"iagreetotheeula"))  # checks the CRC
+        os.replace(target + ".part", target)  # a half-written map never counts
 PY
+    [ -f "$maps/AutomatonLE.SC2Map" ] || fail '地圖包裡沒有需要的地圖，請重新執行一次。'
 fi
 rm -rf "$temp"
 if [ $setup_only = 1 ]; then say '安裝完成。'; exit 0; fi
@@ -148,12 +154,35 @@ while [ -z "$race" ]; do
     case $pick in 1 | １) race=Zerg ;; 2 | ２) race=Protoss ;; 3 | ３) race=Terran ;; esac
 done
 
+say '你要玩哪張地圖？'
+have=()
+for i in "${!map_files[@]}"; do
+    [ -f "$maps/${map_files[$i]}.SC2Map" ] || continue
+    have+=("$i")
+    echo "  ${#have[@]} = ${map_names[$i]}（${map_files[$i]%LE}）"
+done
+echo '  0 = 隨機'
+map=
+while [ -z "$map" ]; do
+    printf '輸入 0 到 %s，直接按 Enter 是 1：' "${#have[@]}"
+    read -r pick || fail '讀不到鍵盤輸入。'
+    case $pick in
+    '') pick=1 ;;
+    0 | ０) pick=$((RANDOM % ${#have[@]} + 1)) ;;
+    １) pick=1 ;; ２) pick=2 ;; ３) pick=3 ;; ４) pick=4 ;; ５) pick=5 ;; ６) pick=6 ;; ７) pick=7 ;;
+    [1-9]) ;;
+    *) continue ;;
+    esac
+    [ "$pick" -le ${#have[@]} ] && index=${have[$((pick - 1))]} && map=${map_files[$index]}
+done
+say "地圖：${map_names[$index]}"
+
 say '開始載入，可能要一兩分鐘。'
 echo '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
 echo '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
 echo '這個視窗也要開著，關掉對局就會中斷。'
-replay=$root/replays/$(date +%Y-%m-%d_%H%M%S)_$race-vs-AI.SC2Replay
-"$py" run.py --human --map AutomatonLE --race "$race" --micro rl --replay "$replay"; status=$?
+replay=$root/replays/$(date +%Y-%m-%d_%H%M%S)_$race-vs-AI_$map.SC2Replay
+"$py" run.py --human --map "$map" --race "$race" --micro rl --replay "$replay"; status=$?
 # The replay is written once the game is decided, so a failure after that is
 # only the two games closing at different moments.
 if [ -f "$replay" ]; then

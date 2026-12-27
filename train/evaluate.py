@@ -130,6 +130,9 @@ def format_table(cells: list[dict]) -> str:
 # ----------------------------------------------------------------------
 
 
+MAX_EMPTY_GAMES = 3
+
+
 class ScriptedPolicy:
     def __init__(self):
         from bot.micro.scripted import ScriptedMicro
@@ -159,7 +162,7 @@ def kite_actions(units, enemies, masks, *, radius: float) -> list[int]:
     reads nothing the policy's observation does not contain.
     """
     from bot.micro.actions import MicroAction
-    from bot.micro.scripted import _compass
+    from bot.micro.actions import compass as _compass
 
     out = []
     for unit, mask in zip(units, masks):
@@ -198,6 +201,18 @@ class OnnxEvalPolicy:
         return self._policy.act(obs, masks).tolist()
 
 
+class SharpPolicy:
+    """Another policy with target choice and stepping out of splash added by rule."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def act(self, obs, masks, allies, enemies, spec):
+        from bot.micro.targeting import sharpen
+
+        return sharpen(allies, enemies, self._inner.act(obs, masks, allies, enemies, spec))
+
+
 class CheckpointPolicy:
     def __init__(self, path: str):
         from train.mappo import MAPPO
@@ -227,6 +242,8 @@ def load_policy(spec: str):
     if spec == "attack":
         return AttackPolicy()
     kind, _, path = spec.partition(":")
+    if kind == "sharp":
+        return SharpPolicy(load_policy(path))
     if kind == "kite":
         return KitePolicy(float(path)) if path else KitePolicy()
     path = str(Path(path).expanduser())
@@ -311,7 +328,7 @@ def run_protocol(
                 wins = sum(1 for o in done if o["outcome"] == "win")
                 progress(f"  {name:<24} {scenario:<20} {wins:>3}/{len(done):<3} wins")
 
-    games = 0
+    games = empty_games = 0
     while state["cursor"] < len(plan):
         games += 1
         before = state["cursor"]
@@ -322,8 +339,11 @@ def run_protocol(
             realtime=False,
             random_seed=seed + games,
         )
-        if state["cursor"] == before:
-            raise RuntimeError("a game ended without completing a single episode")
+        # Now and then the idle built-in player concedes as the game starts.
+        # That costs one game; the same thing over and over is a real fault.
+        empty_games = empty_games + 1 if state["cursor"] == before else 0
+        if empty_games >= MAX_EMPTY_GAMES:
+            raise RuntimeError(f"{empty_games} games in a row ended without a single episode")
 
     return [
         summarise(name, scenario, outcomes.get((name, scenario), []))

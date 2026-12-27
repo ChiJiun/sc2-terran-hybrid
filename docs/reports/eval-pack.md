@@ -242,8 +242,9 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
   - 驗證：把修正後的 zip 解壓到空目錄，用 burnysc2 7.2.1 的環境，由一支模擬 match runner 的腳本開兩個星海、建立雙人對局，再以 `--GamePort --StartPort --LadderServer --OpponentId` 各啟動一個行程。`run.py` 加入對局、載入模型、打完並獲勝，結束碼 0。對手是一支不動的蟲族 bot。
   - 仍沒有驗證：真正的 AI Arena docker 映像與它的 proxy。
 - **burnysc2 版本**：上面那場是在 7.2.1 下打完的，表示目前的 bot 在 7.2.1 下至少能完整打完一場對 VeryEasy；其他情境沒有測。
-- **每步時間**：沒有量測整個 bot（含 macro）的單步耗時，無法確認符合 40 ms 的 frame time。
-- **地圖**：AI Arena 2026 Season 2 的 7 張 AIE 地圖本機都沒有，bot 從來沒在這些地圖上打過。
+- **每步時間**（2026-12-26 補測）：用 v1.2.0 的天梯 zip 在 TorchesAIE_v4 打一場對 VeryHard 神族（18 分 13 秒，輸），共 6,123 步：平均 1.4 ms、p95 3.8 ms、p99 12.5 ms、最長 36.3 ms，沒有超過 40 ms。只量了一場，而且是在開發用的電腦上，天梯的機器可能比較慢。
+- **地圖**（2026-12-26 補測）：在 7 張裡的 5 張（LeyLines、Torches、Persephone、Incorporeal、Pylon）對 VeryHard（Macro）打了 30 場，贏 25 場（83%，95% 區間 66%–93%），沒有錯誤也沒有和局：對神族 10/10、蟲族 8/10、人族 7/10。每張圖只有 6 場，不能比較地圖之間的強弱。Magannatha、Ultralove 還沒有測。
+  - v1.2.0 的天梯 zip 也在 PersephoneAIE_v4 上用上面的模擬 match runner 完整打過一場：載入模型、獲勝、結束碼 0，對手同樣是不動的蟲族 bot。
 - **上傳**：沒有上傳，依指示由使用者自己上傳。
 
 ## 6. 觀看 replay（工作項目 5）
@@ -283,8 +284,8 @@ python scripts/package.py --model ~/sc2/eval_models/rl_even_1085550.onnx \
   - 用單元測試和本機 websocket 驗證過，沒有用真實星海打一場超過 4 MiB 的對局驗證。
   - 已完成的基準 A/B 用的是修正前的快照，但所有 replay 都小於 1.2 MB，不受影響。
 - **天梯模式**（2026-12-24 更正）：當時的 `run.py` 無法以天梯參數啟動，見上面「沒驗證到的部分」的更正；修正後已用模擬的雙人對局實際連線一場。
-- **單步耗時**：沒有量測整個 bot 的單步耗時，無法確認是否符合 40 ms 的 frame time。
-- **AIE 地圖**：地圖池的 7 張 AIE 地圖本機都沒有，bot 沒在這些地圖上打過。
+- **單步耗時**：2026-12-26 已補測一場，見第 5 節「沒驗證到的部分」。
+- **AIE 地圖**：2026-12-26 已在其中 5 張補測，見第 5 節「沒驗證到的部分」。
 - **零售版觀看 replay**：沒有實際用零售版打開 replay，步驟見第 6 節。
 - **burnysc2 版本**：天梯是 7.2.1，開發與 A/B 用的是 7.3.0。在 7.2.1 下只打過一場對 VeryEasy。
 - **上傳**：沒有上傳到 aiarena.net，依指示不上傳。

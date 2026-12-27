@@ -8,7 +8,7 @@ mismatch between training and deployment observations is the single most common
 way a hybrid bot silently regresses, so we remove the possibility by
 construction rather than by discipline.
 
-Layout (83 dims)
+Layout (112 dims)
 ----------------
 ======  =====================================================  ====
 slice   contents                                               dims
@@ -17,7 +17,19 @@ slice   contents                                               dims
 5:40    5 nearest allies x (dx, dy, hp, bucket one-hot[4])       35
 40:80   5 nearest enemies x (dx, dy, hp, one-hot[4], aiming)     40
 80:83   global: own supply ratio, enemy supply ratio, time        3
+83:112  tactics: what kind of units these are, see below         29
 ======  =====================================================  ====
+
+The tactics block was added later and sits at the end, so that a policy trained
+on the first 83 numbers still reads them unchanged (``OnnxPolicy`` cuts the
+vector to what the model expects). The buckets above cannot tell a Colossus from
+a Stalker; this block can::
+
+    own reach (1)
+    5 nearest enemies x (its reach, splash, worth shooting, in my reach)  (20)
+    nearest splash attacker: dx, dy, within the alert distance            (3)
+    best target: dx, dy, exists                                          (3)
+    nearest ally at close scale: dx, dy                                  (2)
 
 All positions are expressed relative to the observing unit and divided by
 ``VISION_RADIUS``, then clipped to [-1, 1]. Absent neighbour slots are all-zero;
@@ -40,6 +52,7 @@ from bot.common.unit_types import (
     classify,
     unit_type_name,
 )
+from bot.micro.targeting import SPLASH_ALERT, best_target, in_reach, kind_of, own_reach, worth
 
 # --- layout constants -----------------------------------------------------
 NUM_ALLY_SLOTS = 5
@@ -49,19 +62,23 @@ SELF_DIMS = 5
 ALLY_DIMS = 3 + NUM_BUCKETS  # dx, dy, hp + one-hot
 ENEMY_DIMS = 4 + NUM_BUCKETS  # dx, dy, hp, aiming_at_me + one-hot
 GLOBAL_DIMS = 3
+TACTIC_ENEMY_DIMS = 4
+TACTIC_DIMS = 1 + NUM_ENEMY_SLOTS * TACTIC_ENEMY_DIMS + 3 + 3 + 2
 
 OBS_DIM = (
     SELF_DIMS
     + NUM_ALLY_SLOTS * ALLY_DIMS
     + NUM_ENEMY_SLOTS * ENEMY_DIMS
     + GLOBAL_DIMS
+    + TACTIC_DIMS
 )
-assert OBS_DIM == 83, f"observation layout drifted: {OBS_DIM} != 83"
+assert OBS_DIM == 112, f"observation layout drifted: {OBS_DIM} != 112"
 
 SELF_SLICE = slice(0, SELF_DIMS)
 ALLY_SLICE = slice(SELF_DIMS, SELF_DIMS + NUM_ALLY_SLOTS * ALLY_DIMS)
 ENEMY_SLICE = slice(ALLY_SLICE.stop, ALLY_SLICE.stop + NUM_ENEMY_SLOTS * ENEMY_DIMS)
-GLOBAL_SLICE = slice(ENEMY_SLICE.stop, OBS_DIM)
+GLOBAL_SLICE = slice(ENEMY_SLICE.stop, ENEMY_SLICE.stop + GLOBAL_DIMS)
+TACTIC_SLICE = slice(GLOBAL_SLICE.stop, OBS_DIM)
 
 # --- normalisation constants ---------------------------------------------
 VISION_RADIUS = 12.0
@@ -69,6 +86,12 @@ VISION_RADIUS = 12.0
 
 MAX_WEAPON_COOLDOWN = 25.0
 """Game frames. Longest relevant Terran reload, used to squash cooldown to [0,1]."""
+
+MAX_REACH = 13.0
+WORTH_SCALE = 20.0
+"""Value per shot of a Marine on a fresh Baneling is about 15."""
+CLOSE_RADIUS = 3.0
+"""Scale for the nearest ally, whose distance matters in tenths."""
 
 MAX_ENGAGEMENT_SECONDS = 60.0
 """Episodes are short by design; this only has to bound the time feature."""
@@ -225,7 +248,8 @@ def encode_unit(
 
     # --- ally block ---
     base = ALLY_SLICE.start
-    for i, ally in enumerate(nearest(origin, allies, NUM_ALLY_SLOTS, exclude_tag=unit.tag)):
+    near_allies = nearest(origin, allies, NUM_ALLY_SLOTS, exclude_tag=unit.tag)
+    for i, ally in enumerate(near_allies):
         o = base + i * ALLY_DIMS
         dx, dy = _rel(_pos(ally), origin)
         out[o] = dx
@@ -237,7 +261,8 @@ def encode_unit(
     # --- enemy block ---
     base = ENEMY_SLICE.start
     targets = enemy_targets or {}
-    for i, foe in enumerate(nearest(origin, enemies, NUM_ENEMY_SLOTS)):
+    near_enemies = nearest(origin, enemies, NUM_ENEMY_SLOTS)
+    for i, foe in enumerate(near_enemies):
         o = base + i * ENEMY_DIMS
         dx, dy = _rel(_pos(foe), origin)
         out[o] = dx
@@ -255,6 +280,36 @@ def encode_unit(
     out[GLOBAL_SLICE.start + 2] = _clip(
         float(engagement_seconds) / MAX_ENGAGEMENT_SECONDS, 0.0, 1.0
     )
+
+    # --- tactics block ---
+    base = TACTIC_SLICE.start
+    out[base] = own_reach(unit) / MAX_REACH
+    base += 1
+    for i, foe in enumerate(near_enemies):
+        o = base + i * TACTIC_ENEMY_DIMS
+        kind = kind_of(foe)
+        out[o] = _clip(kind.reach / MAX_REACH, 0.0, 1.0)
+        out[o + 1] = 1.0 if kind.splash else 0.0
+        out[o + 2] = _clip(worth(unit, foe) / WORTH_SCALE, 0.0, 1.0)
+        out[o + 3] = 1.0 if in_reach(unit, foe) else 0.0
+    base += NUM_ENEMY_SLOTS * TACTIC_ENEMY_DIMS
+    # Looked for among all enemies: what splashes usually stands behind the
+    # units that fill the five slots.
+    splash = nearest(origin, (e for e in enemies if kind_of(e).splash), 1)
+    if splash:
+        spot = _pos(splash[0])
+        out[base], out[base + 1] = _rel(spot, origin)
+        out[base + 2] = 1.0 if _sq_dist(spot, origin) < SPLASH_ALERT * SPLASH_ALERT else 0.0
+    base += 3
+    target = best_target(unit, enemies)
+    if target is not None:
+        out[base], out[base + 1] = _rel(_pos(target), origin)
+        out[base + 2] = 1.0
+    base += 3
+    if near_allies:
+        spot = _pos(near_allies[0])
+        out[base] = _clip((spot.x - origin.x) / CLOSE_RADIUS, -1.0, 1.0)
+        out[base + 1] = _clip((spot.y - origin.y) / CLOSE_RADIUS, -1.0, 1.0)
     return out
 
 

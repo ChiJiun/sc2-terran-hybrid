@@ -830,18 +830,77 @@ def test_a_value_that_cannot_be_an_argument_is_left_out(tmp_path):
     assert run.player_settings(tmp_path) == {"sound": "true"}
 
 
+def test_a_name_with_a_wide_space_is_kept(tmp_path):
+    _write(tmp_path / "Accounts/1/Variables.txt", "hotkeyprofile=\u6211\u7684\u3000\u9375\u4f4d\n")
+    assert run.player_settings(tmp_path) == {"hotkeyprofile": "\u6211\u7684\u3000\u9375\u4f4d"}
+
+
+def test_a_read_only_hotkey_file_can_still_be_updated(tmp_path):
+    source = _write(tmp_path / "Accounts/1/Hotkeys/Mine.SC2Hotkeys", "first", age=500)
+    source.chmod(0o444)
+    run.player_settings(tmp_path)
+    source.chmod(0o644)
+    _write(source, "second")
+    run.player_settings(tmp_path)
+    assert (tmp_path / "Hotkeys/Mine.SC2Hotkeys").read_text() == "second"
+    assert [p.name for p in (tmp_path / "Hotkeys").iterdir()] == ["Mine.SC2Hotkeys"]
+
+
+def test_an_unreadable_shared_file_costs_only_the_guess_from_it(monkeypatch, tmp_path):
+    _write(tmp_path / "Accounts/1/Hotkeys/Mine.SC2Hotkeys", "keys")
+    _write(tmp_path / "Variables.txt", "x=1\n")
+
+    def locked(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(run, "_read_variables", locked)
+    assert run.player_settings(tmp_path) == {}
+    assert (tmp_path / "Hotkeys/Mine.SC2Hotkeys").exists()
+
+
+BUILD_INFO = "Active!DEC:1|Tags!STRING:0|Version!STRING:0\n1|{}|5.0.17.98745\n"
+
+
+@pytest.mark.parametrize("tags, locale", [
+    ("Windows KR? acct-TWN? zhTW speech?:Windows KR? acct-TWN? zhTW text?", "zhTW"),
+    ("Windows US? enUS speech?:Windows US? enUS text?", "enUS"),
+    ("Windows deDE text?:Windows frFR text?", None),
+    ("", None),
+])
+def test_the_installed_language_is_read_from_the_build_info(tmp_path, tags, locale):
+    assert run.installed_locale(tmp_path) is None
+    _write(tmp_path / ".build.info", BUILD_INFO.format(tags))
+    assert run.installed_locale(tmp_path) == locale
+
+
+def test_every_game_is_started_in_the_installed_language(monkeypatch, tmp_path):
+    process = pytest.importorskip("sc2.sc2process").SC2Process
+    started = []
+    monkeypatch.setattr(process, "_launch", lambda self: started.append(dict(self._arguments)))
+    monkeypatch.setenv("SC2PATH", str(tmp_path))
+    run.use_installed_locale()
+    process(port=1, fullscreen=False)._launch()
+    _write(tmp_path / ".build.info", BUILD_INFO.format("zhTW text?"))
+    run.use_installed_locale()
+    process(port=1, fullscreen=False)._launch()
+    assert started == [
+        {"-displayMode": "0"},
+        {"-displayMode": "0", "-localeiddata": "zhTW", "-localeidassets": "zhTW"},
+    ]
+
+
 def test_a_failed_copy_costs_only_that_file(monkeypatch, tmp_path, capsys):
     _write(tmp_path / "Accounts/1/Variables.txt", "sound=true\n")
     _write(tmp_path / "Accounts/1/Hotkeys/Bad.SC2Hotkeys", "keys")
     _write(tmp_path / "Accounts/1/Hotkeys/Good.SC2Hotkeys", "keys")
-    copy = run.shutil.copy2
+    copy = run.shutil.copyfile
 
     def full_disk(source, target):
         copy(source, target)
         if source.name.startswith("Bad"):
             raise OSError("disk full")
 
-    monkeypatch.setattr(run.shutil, "copy2", full_disk)
+    monkeypatch.setattr(run.shutil, "copyfile", full_disk)
     assert run.player_settings(tmp_path) == {"sound": "true"}
     assert [p.name for p in (tmp_path / "Hotkeys").iterdir()] == ["Good.SC2Hotkeys"]
     assert "Bad.SC2Hotkeys" in capsys.readouterr().out
@@ -875,3 +934,27 @@ def test_the_settings_are_carried_over_when_a_person_plays(monkeypatch):
     run.main(["--join", "10.0.0.5"])
     run.main(["--local"])
     assert calls == ["settings", "local", "settings", "join", "local"]
+
+
+def test_a_replay_is_added_to_the_list_of_the_account_last_used(tmp_path):
+    replay = tmp_path / "out" / "game.SC2Replay"
+    _write(replay, "replay")
+    docs = tmp_path / "docs"
+    assert run.list_replay_in_game(replay, None) == []
+    assert run.list_replay_in_game(replay, docs) == []
+    _write(docs / "Accounts/1/Variables.txt", "a=1\n", age=500)
+    _write(docs / "Accounts/2/Variables.txt", "a=1\n")
+    (docs / "Accounts/1/3-S2-1-11").mkdir()
+    (docs / "Accounts/2/3-S2-1-22").mkdir()
+    (docs / "Accounts/2/Hotkeys").mkdir()
+    copy = docs / "Accounts/2/3-S2-1-22/Replays/Multiplayer/game.SC2Replay"
+    assert run.list_replay_in_game(replay, docs) == [copy]
+    assert copy.read_text() == "replay"
+    assert run.list_replay_in_game(tmp_path / "missing.SC2Replay", docs) == []
+
+
+def test_a_replay_is_listed_for_an_account_without_settings(tmp_path):
+    replay = _write(tmp_path / "game.SC2Replay", "replay")
+    (tmp_path / "docs/Accounts/1/3-S2-1-11").mkdir(parents=True)
+    copies = run.list_replay_in_game(replay, tmp_path / "docs")
+    assert copies == [tmp_path / "docs/Accounts/1/3-S2-1-11/Replays/Multiplayer/game.SC2Replay"]

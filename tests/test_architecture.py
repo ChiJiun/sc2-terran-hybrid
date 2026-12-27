@@ -92,6 +92,7 @@ def test_the_offline_modules_really_do_import_without_sc2():
     """Belt and braces: actually import them, in a process with no sc2 present."""
     assert "sc2" not in sys.modules, "test environment unexpectedly has sc2 loaded"
     import bot.common.unit_types  # noqa: F401
+    import bot.macro.bases  # noqa: F401
     import bot.macro.build_order  # noqa: F401
     import bot.macro.placement  # noqa: F401
     import bot.macro.scouting  # noqa: F401
@@ -100,6 +101,7 @@ def test_the_offline_modules_really_do_import_without_sc2():
     import bot.micro.rl_policy  # noqa: F401
     import bot.micro.scripted  # noqa: F401
     import bot.tactics.army  # noqa: F401
+    import bot.tactics.dodge  # noqa: F401
 
 
 def test_the_encoder_and_action_space_are_shared_not_duplicated():
@@ -242,3 +244,21 @@ def test_the_bot_reports_the_supply_of_the_fight_not_of_the_whole_army():
     kwargs = {k.arg: ast.unparse(k.value) for k in call.keywords}
     assert kwargs["own_supply"].startswith("army_supply(")
     assert kwargs["enemy_supply"].startswith("army_supply(")
+
+
+def test_no_method_is_defined_twice():
+    """The second definition silently replaces the first. That once switched
+    the scouting worker off, and nothing but the game log showed it."""
+    twice = []
+    for package in ("bot", "evaluation", "train"):
+        for path in sorted((PROJECT_ROOT / package).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for scope in ast.walk(tree):
+                if not isinstance(scope, (ast.Module, ast.ClassDef)):
+                    continue
+                names = [
+                    n.name for n in scope.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.decorator_list
+                ]
+                twice += [f"{path.name}: {n}" for n in set(names) if names.count(n) > 1]
+    assert not twice, twice

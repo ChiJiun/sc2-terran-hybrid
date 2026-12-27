@@ -16,8 +16,9 @@ arrays of shape ``(n, 2)``.
 
 from __future__ import annotations
 
+import math
 from enum import IntEnum
-from typing import Optional, Sequence
+from typing import Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -197,21 +198,67 @@ class Squads:
         return [Role.MAIN if m else other for m in in_main], centre
 
 
+GUN_COVER = 14.0
+"""A building this close to a dug-in Siege Tank is defended by it."""
+
+GUN_DETOUR = 15.0
+"""How much further the army walks to attack where one Siege Tank less waits."""
+
+
+class Guns:
+    """Remembers where enemy Siege Tanks dug in. They shoot from further than
+    our units see, so the only ones worth knowing are mostly out of sight."""
+
+    def __init__(self, forget_after: float = 90.0):
+        self.forget_after = forget_after
+        self._seen: dict[int, tuple[float, float, float]] = {}
+
+    def update(self, dug_in, moving: Sequence[int], visible, now: float) -> None:
+        """``dug_in``: ``(tag, x, y)`` of those in sight; ``moving``: tags of
+        Tanks in sight that are not dug in; ``visible(x, y)``: is it in sight?"""
+        for tag, x, y in dug_in:
+            self._seen[tag] = (x, y, now)
+        for tag, (x, y, seen) in list(self._seen.items()):
+            if tag in moving or now - seen > self.forget_after or (seen < now and visible(x, y)):
+                del self._seen[tag]
+
+    @property
+    def spots(self) -> list[tuple[float, float]]:
+        return [(x, y) for x, y, _ in self._seen.values()]
+
+
 class Hunt:
     """Where to attack.
 
-    The nearest known enemy building while any is known. Once none is -- the
+    The nearest known enemy building while any is known, one behind dug-in
+    Siege Tanks (``guns``) counting as further away. Once none is -- the
     main is razed but the game has not ended -- tour the enemy start and then
     every expansion, nearest to the enemy first, until something turns up.
+    ``first`` starts the tour that many stops in.
+
+    A stop also counts as visited after ``patience`` seconds without getting
+    nearer: the middle of an army of forty never comes within ``arrive_radius``
+    of a point it does not fit around, and it used to stand there until the
+    game was called a draw.
     """
 
-    def __init__(self, arrive_radius: float = 7.0):
+    def __init__(self, arrive_radius: float = 7.0, patience: float = 10.0, first: int = 0):
         self.arrive_radius = arrive_radius
+        self.patience = patience
         self._order: list[tuple[float, float]] = []
-        self._index = 0
+        self._index = first
+        self._nearest = math.inf
+        self._nearer_at = 0.0
+        self._asked_at = 0.0
 
-    def reset(self) -> None:
-        self._index = 0
+    @property
+    def searching(self) -> bool:
+        """The enemy start has been visited and nothing is known elsewhere."""
+        return self._index > 0
+
+    def _next_stop(self) -> None:
+        self._index += 1
+        self._nearest = math.inf
 
     def target(
         self,
@@ -219,21 +266,72 @@ class Hunt:
         structures: Sequence[tuple[float, float]],
         enemy_start: tuple[float, float],
         expansions: Sequence[tuple[float, float]],
+        now: float = 0.0,
+        guns: Sequence[tuple[float, float]] = (),
     ) -> tuple[float, float]:
         if structures:
             self._index = 0
-            return min(structures, key=lambda p: (_dist(p, army), p))
+            self._nearest = math.inf
+
+            def cost(p: tuple[float, float]) -> float:
+                return _dist(p, army) + GUN_DETOUR * sum(_dist(p, g) < GUN_COVER for g in guns)
+
+            return min(structures, key=lambda p: (cost(p), p))
         if not self._order:
             rest = sorted(
                 (p for p in expansions if _dist(p, enemy_start) > 3.0),
                 key=lambda p: (_dist(p, enemy_start), p),
             )
             self._order = [enemy_start, *rest]
-        current = self._order[self._index % len(self._order)]
-        if _dist(current, army) < self.arrive_radius:
-            self._index += 1
-            current = self._order[self._index % len(self._order)]
-        return current
+        distance = _dist(self._order[self._index % len(self._order)], army)
+        if now - self._asked_at > 2.0:
+            self._nearest = math.inf  # it was fighting, not walking there
+        self._asked_at = now
+        if distance < self._nearest - 1.0:
+            self._nearest, self._nearer_at = distance, now
+        if distance < self.arrive_radius or now - self._nearer_at > self.patience:
+            self._next_stop()
+        return self._order[self._index % len(self._order)]
+
+
+class Sweep:
+    """Sends a few units each to a different part of the map, to find the last
+    enemy buildings while the army tours it at the pace of its slowest unit."""
+
+    def __init__(self, size: int = 6):
+        self.size = size
+        self._tours: dict[int, tuple[int, Hunt]] = {}
+
+    def __contains__(self, tag: int) -> bool:
+        return tag in self._tours
+
+    def reset(self) -> None:
+        self._tours.clear()
+
+    def targets(
+        self,
+        positions: Mapping[int, tuple[float, float]],
+        spare: int,
+        enemy_start: tuple[float, float],
+        expansions: Sequence[tuple[float, float]],
+        now: float,
+    ) -> dict[int, tuple[float, float]]:
+        """Where each sweeping unit goes. ``positions`` are the units that may
+        be sent, by tag; at most ``spare`` of them are."""
+        self._tours = {t: v for t, v in self._tours.items() if t in positions}
+        size = min(self.size, spare)
+        taken = {slot for slot, _ in self._tours.values()}
+        free = [slot for slot in range(size) if slot not in taken]
+        for tag in sorted(t for t in positions if t not in self._tours):
+            if not free or len(self._tours) >= size:
+                break
+            slot = free.pop(0)
+            first = slot * max(1, len(expansions)) // size
+            self._tours[tag] = (slot, Hunt(arrive_radius=5.0, first=first))
+        return {
+            tag: tour.target(positions[tag], (), enemy_start, expansions, now)
+            for tag, (_, tour) in self._tours.items()
+        }
 
 
 def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:

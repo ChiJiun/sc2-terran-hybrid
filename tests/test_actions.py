@@ -19,8 +19,9 @@ from bot.micro.actions import (
 )
 
 
-def test_action_dim_is_13():
-    assert ACTION_DIM == 13
+def test_action_dim_is_14_and_the_first_13_kept_their_numbers():
+    assert ACTION_DIM == 14
+    assert MicroAction.HOLD == 12 and MicroAction.ATTACK_BEST == 13
 
 
 def test_move_actions_are_the_first_eight_and_contiguous():
@@ -86,6 +87,7 @@ def test_attacks_are_illegal_with_no_visible_enemy():
     mask = legal_mask(has_enemies=False, can_stim=False, is_stimmed=False)
     assert not mask[MicroAction.ATTACK_NEAREST]
     assert not mask[MicroAction.ATTACK_WEAKEST]
+    assert not mask[MicroAction.ATTACK_BEST]
 
 
 def test_attacks_are_legal_once_an_enemy_is_visible():

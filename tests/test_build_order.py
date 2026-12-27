@@ -331,7 +331,9 @@ def test_floating_minerals_buy_an_extra_barracks(planner: MacroPlanner):
 
 def test_never_exceeds_the_barracks_ceiling(planner: MacroPlanner):
     cfg = planner.cfg
-    s = state(bases=4, barracks=cfg.max_barracks, barracks_slots_free=0, minerals=5000)
+    s = state(bases=4, barracks=cfg.max_barracks, barracks_slots_free=0, minerals=cfg.rich_minerals - 1)
+    assert planner.barracks_wanted(s) == 0
+    s = state(bases=4, barracks=cfg.max_barracks_floating, barracks_slots_free=0, minerals=5000)
     assert planner.barracks_wanted(s) == 0
 
 
@@ -350,6 +352,14 @@ def test_second_refinery_comes_with_the_second_base(planner: MacroPlanner):
 def test_no_more_refineries_while_gas_is_floating(planner: MacroPlanner):
     """The baseline ended games with 800 unspent gas."""
     assert not planner.needs_refinery(state(bases=2, barracks=3, refineries=1, vespene=350))
+
+
+def test_minerals_piling_up_without_gas_open_another_geyser(planner: MacroPlanner):
+    """Four geysers on five bases: 6000 minerals banked and nothing to pair them with."""
+    late = dict(bases=5, barracks=10, refineries=4, engineering_bays=2)
+    assert planner.needs_refinery(state(minerals=900, vespene=50, **late))
+    assert not planner.needs_refinery(state(minerals=300, vespene=50, **late))
+    assert not planner.needs_refinery(state(minerals=900, vespene=250, **late))
 
 
 def test_refineries_are_capped_per_base(planner: MacroPlanner):
@@ -728,7 +738,8 @@ def test_does_not_march_out_again_until_the_army_is_rebuilt(planner: MacroPlanne
     planner.stance(state(army_supply=55.0))
     planner.stance(state(army_supply=10.0))
     assert planner.stance(state(army_supply=30.0)) is Intent.RALLY
-    assert planner.stance(state(army_supply=50.0)) is Intent.ATTACK
+    assert planner.stance(state(army_supply=55.0)) is Intent.RALLY, "the size that failed"
+    assert planner.stance(state(army_supply=75.0)) is Intent.ATTACK
 
 
 def test_a_maxed_out_army_never_retreats(planner: MacroPlanner):
@@ -954,6 +965,48 @@ def test_the_plan_asks_for_one_militia_intent_per_scv_and_still_ends_with_a_stan
     assert Intent.MILITIA not in quiet
 
 
+def ready(**kw) -> MacroState:
+    return state(**{**dict(army_supply=60.0, game_seconds=490.0, enemy_army_unseen_seconds=200.0), **kw})
+
+
+def test_looks_at_the_enemy_army_before_setting_out(planner: MacroPlanner):
+    """Six games against Protoss were lost by attacking an army of 1.6 times
+    the value or more, with nothing known of it."""
+    plan = planner.plan(ready(orbital_energy_charges=1))
+    assert Intent.SCAN_ARMY in plan and Intent.CALL_MULE not in plan
+    assert plan[-1] is Intent.RALLY
+    seen = dict(enemy_army_unseen_seconds=2.0, game_seconds=492.0)
+    assert planner.plan(ready(**seen, enemy_army_supply_known=70.0))[-1] is Intent.RALLY
+    assert planner.plan(ready(**seen, enemy_army_supply_known=30.0))[-1] is Intent.ATTACK
+
+
+def test_does_not_wait_for_ever_for_a_look(planner: MacroPlanner):
+    assert planner.plan(ready())[-1] is Intent.RALLY
+    assert planner.plan(ready(game_seconds=520.0))[-1] is Intent.RALLY
+    assert planner.plan(ready(game_seconds=536.0))[-1] is Intent.ATTACK
+
+
+def test_attacks_after_two_looks_that_found_nothing(planner: MacroPlanner):
+    assert Intent.SCAN_ARMY in planner.plan(ready(orbital_energy_charges=2))
+    second = planner.plan(ready(orbital_energy_charges=1, game_seconds=500.0))
+    assert Intent.SCAN_ARMY in second and second[-1] is Intent.RALLY  # not before it shows
+    assert planner.plan(ready(game_seconds=504.0))[-1] is Intent.ATTACK
+
+
+def test_keeps_the_energy_for_a_scan_that_is_due_soon(planner: MacroPlanner):
+    unseen = dict(enemy_army_unseen_seconds=200.0, orbital_energy_charges=1)
+    assert planner.mules_wanted(state(**unseen, game_seconds=200.0)) == 1
+    assert planner.mules_wanted(state(**unseen, game_seconds=300.0)) == 0
+    assert planner.mules_wanted(state(orbital_energy_charges=1, game_seconds=300.0)) == 1
+
+
+def test_vikings_are_started_on_the_tech_alone(planner: MacroPlanner):
+    assert planner.viking_target(state()) == 0
+    assert planner.viking_target(state(enemy_viking_tech=True)) == planner.cfg.vikings_on_tech
+    plan = planner.plan(state(enemy_viking_tech=True, starports_idle=1))
+    assert Intent.TRAIN_VIKING in plan
+
+
 # --------------------------------------------------------------------------
 # detection: scans and turrets
 # --------------------------------------------------------------------------
@@ -1070,3 +1123,11 @@ def test_no_medivacs_in_an_emergency(planner: MacroPlanner):
             enemy_in_our_base=True, base_threat_supply=30.0)
     assert planner.is_emergency(s)
     assert Intent.TRAIN_MEDIVAC not in planner.plan(s)
+
+
+def test_replaces_a_base_that_is_mined_out(planner: MacroPlanner):
+    full = planner.cfg.max_bases
+    assert planner.should_expand(state(bases=full, bases_mined_out=1, workers=60, ideal_workers=60))
+    assert not planner.should_expand(
+        state(bases=full + 1, bases_mined_out=1, workers=60, ideal_workers=60)
+    )

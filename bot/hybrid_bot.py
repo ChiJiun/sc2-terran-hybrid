@@ -19,28 +19,56 @@ from typing import Optional
 
 import numpy as np
 from sc2.bot_ai import BotAI
+from sc2.ids.ability_id import AbilityId
+from sc2.ids.buff_id import BuffId
+from sc2.ids.effect_id import EffectId
 from sc2.ids.unit_typeid import UnitTypeId
 from sc2.position import Point2
+from sc2.protocol import ConnectionAlreadyClosedError, ProtocolError
 
-from bot.macro.build_order import OPENINGS, Intent, MacroConfig, MacroPlanner
-from bot.macro.executor import MacroExecutor
-from bot.macro.scouting import Opening
+from bot.common.guard import StepGuard
+from bot.macro.build_order import (
+    OPENINGS,
+    Intent,
+    MacroConfig,
+    MacroPlanner,
+    choose_opening,
+)
+from bot.macro.executor import VEHICLES, MacroExecutor
+from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
 from bot.micro.actions import ACTION_DIM, group_masks
-from bot.micro.dispatcher import MicroDispatcher
+from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
 from bot.micro.scripted import ScriptedMicro
 from bot.tactics.army import (
+    Guns,
     Hunt,
     Regroup,
     Role,
     Squads,
+    Sweep,
     as_xy,
     centre_and_spread,
     engaged_masks,
     support_point,
 )
+from bot.tactics.dodge import escape
+from bot.tactics.siege import Dig, SiegeControl
 
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
+"""What the micro policy controls: the only units it was trained on."""
+
+TANKS = (UnitTypeId.SIEGETANK, UnitTypeId.SIEGETANKSIEGED)
+ARMY_UNITS = (*COMBAT_UNITS, *VEHICLES)
+DODGERS = tuple(
+    {*ARMY_UNITS, UnitTypeId.MEDIVAC, UnitTypeId.VIKINGFIGHTER, UnitTypeId.SCV}
+    - {UnitTypeId.SIEGETANKSIEGED}
+)
+SWEEPERS = (*COMBAT_UNITS, UnitTypeId.HELLION, UnitTypeId.HELLIONTANK)
+STORM_STIM_HEALTH = 25.0
+"""Below this a unit storming Siege Tanks does not pay the health for Stimpack."""
+TANK_POST_RADIUS = 9.0
+"""A Tank this close to the rally point digs in there while the army waits."""
 
 NOT_A_TARGET = frozenset(
     {UnitTypeId.LARVA, UnitTypeId.EGG, UnitTypeId.ADEPTPHASESHIFT}
@@ -91,6 +119,18 @@ BUNKER_REACH = 30.0
 
 MEDIVAC_ARRIVED = 3.0
 MEDIVAC_RETREAT_HEALTH = 0.35
+SPELLS = {
+    EffectId.PSISTORMPERSISTENT: (1.5, True),
+    EffectId.RAVAGERCORROSIVEBILECP: (0.5, True),
+    EffectId.NUKEPERSISTENT: (8.0, True),
+    EffectId.LURKERMP: (0.5, False),
+    EffectId.BLINDINGCLOUDCP: (2.0, False),
+}
+"""Radius of each spell worth running from, and whether it hits flyers."""
+PURIFICATION_NOVA = (1.5, False)
+"""The same for the ball a Disruptor sends out, which is a unit."""
+VIKING_REACH = 16.0
+"""Vikings leave the army for a target this close, their range being nine."""
 
 CHORES_EVERY_N_STEPS = 8
 """Worker distribution and upkeep run every eighth step (~1.4 s of game time).
@@ -99,6 +139,12 @@ CHORES_EVERY_N_STEPS = 8
 changes faster than that, and it was the largest single cost in ``on_step``.
 Must be a multiple of four so both chores land on macro steps.
 """
+
+
+def _game_is_gone(exc: Exception) -> bool:
+    return isinstance(exc, ConnectionAlreadyClosedError) or (
+        isinstance(exc, ProtocolError) and exc.is_game_over_error
+    )
 
 
 class TerranHybridBot(BotAI):
@@ -114,10 +160,10 @@ class TerranHybridBot(BotAI):
         opening: Optional[str] = None,
     ):
         super().__init__()
-        self.opening_name = (opening or os.environ.get("OPENING") or "standard").lower()
-        if macro_config is None:
-            macro_config = replace(OPENINGS.get(self.opening_name, OPENINGS["standard"]))
-        self.planner = MacroPlanner(macro_config)
+        self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
+        self._opening_wanted = macro_config is None
+        self.guard = StepGuard(fatal=_game_is_gone)
+        self.planner = MacroPlanner(macro_config or replace(OPENINGS["standard"]))
         self.scripted_micro = ScriptedMicro()
         self.micro_mode = (micro_mode or os.environ.get("MICRO_MODE", "rl")).lower()
         self.model_path = model_path or os.environ.get("MICRO_MODEL_PATH")
@@ -129,6 +175,9 @@ class TerranHybridBot(BotAI):
         self.squads = Squads()
         self.regroup = Regroup()
         self.hunt = Hunt()
+        self.guns = Guns()
+        self.sweep = Sweep()
+        self.siege = SiegeControl()
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
@@ -143,6 +192,11 @@ class TerranHybridBot(BotAI):
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
+        if self._opening_wanted:
+            # Not before the game starts: the enemy race is not known earlier.
+            self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
+            self.planner = MacroPlanner(replace(OPENINGS[self.opening_name]))
+            print(f"OPENING: {self.opening_name} against {self.enemy_race.name}")
         self.executor = MacroExecutor(self)
         self.dispatcher = MicroDispatcher(self)
         # The expansion list is computed on first use and takes over 100 ms;
@@ -175,48 +229,94 @@ class TerranHybridBot(BotAI):
         if iteration % MICRO_EVERY_N_STEPS == 1 and self._state is not None:
             # Micro step. It works from the macro state of the step before:
             # the stance and the upgrade flags do not change that fast.
-            self._run_micro(self._state)
+            with self.guard("micro"):
+                self._run_micro(self._state)
             return
 
+        with self.guard("macro"):
+            await self._run_macro()
+        with self.guard("chores"):
+            if iteration % CHORES_EVERY_N_STEPS == 0:
+                await self.distribute_workers()
+                await self.executor.mine()
+            elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
+                self.executor.upkeep()
+
+    async def _run_macro(self) -> None:
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
         state = self.executor.snapshot()
+        self._state = state
         intents = self.planner.plan(state)
+        self._stance = intents[-1]
+        await self.executor.execute(intents, state)
+        with self.guard("notes"):
+            self._take_notes(state, intents)
+
+    def _take_notes(self, state, intents) -> None:
+        """What the end-of-game report prints; nothing here steers the game."""
         if state.enemy_opening is not self._read_opening:
             self._read_opening = state.enemy_opening
             self._reads.append(f"{state.enemy_opening.name}@{state.game_seconds:.0f}")
-        self._stance = intents[-1]
-        self._state = state
         if self._look_times and state.game_seconds >= self._look_times[0]:
             self._look_times.pop(0)
             self._reads.append(self.executor.look_summary())
         if state.game_seconds >= 60.0 * len(self._timeline):
             self._timeline.append(self._timeline_entry(state, intents))
-        self._scans += intents.count(Intent.SCAN)
-
-        await self.executor.execute(intents, state)
-        if iteration % CHORES_EVERY_N_STEPS == 0:
-            await self.distribute_workers()
-        elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
-            self.executor.upkeep()
+        self._scans += intents.count(Intent.SCAN) + intents.count(Intent.SCAN_ARMY)
 
     # ------------------------------------------------------------------
     # micro
     # ------------------------------------------------------------------
 
     def _run_micro(self, state) -> None:
+        self._fight(state)
+        # Last, so that it replaces whatever else a unit was told to do.
+        self._dodge()
+
+    def _dodge(self) -> None:
+        """Everything that can walk out of a spell does. SCVs go back to work."""
+        dangers = [
+            (p.x, p.y, radius, flyers)
+            for effect in self.state.effects if effect.id in SPELLS
+            for radius, flyers in (SPELLS[effect.id],)
+            for p in effect.positions
+        ]
+        dangers += [
+            (e.position.x, e.position.y, *PURIFICATION_NOVA)
+            for e in self.enemy_units.of_type(UnitTypeId.DISRUPTORPHASED)
+        ]
+        if not dangers:
+            return
+        for unit in self.units.of_type(DODGERS):
+            near = [d[:3] for d in dangers if d[3] or not unit.is_flying]
+            spot = escape((unit.position.x, unit.position.y), unit.radius, near)
+            if spot is None:
+                continue
+            mining = unit.is_gathering or unit.is_returning
+            unit.move(Point2(spot))
+            self._marching.pop(unit.tag, None)
+            if mining and unit.is_carrying_resource:
+                unit.return_resource(queue=True)
+            elif mining and self.mineral_field:
+                unit.gather(self.mineral_field.closest_to(unit), queue=True)
+
+    def _fight(self, state) -> None:
         """Micro for the units in a fight, marching orders for everyone else.
 
         Only Marines and Marauders within reach of an enemy go through the
         micro controller (scripted or RL -- the policy was trained on exactly
         that situation). The rest are moved by the rules in ``bot/tactics``.
         """
-        army = self.units.of_type(COMBAT_UNITS).ready
+        army = self.units.of_type(ARMY_UNITS).ready
         if not army:
             self._engagement_start = None
             self.squads.reset()
             self.regroup.reset()
+            self.siege.reset()
             if state.medivacs:
                 self._lead_medivacs(as_xy([]), np.zeros(0, dtype=bool))
+            if state.vikings:
+                self._lead_vikings(as_xy([]), np.zeros(0, dtype=bool))
             return
 
         units = list(army)
@@ -240,22 +340,113 @@ class TerranHybridBot(BotAI):
         in_fight, seen = engaged_masks(xy[eligible], enemy_xy)
         fighting[eligible] = in_fight
 
-        fighters = [u for u, f in zip(units, fighting) if f]
-        if fighters:
+        self._note_guns()
+
+        in_battle = [u for u, f in zip(units, fighting) if f]
+        fighters = [u for u in in_battle if u.type_id not in VEHICLES]
+        vehicles = [u for u in in_battle if u.type_id in VEHICLES]
+        if in_battle:
             enemies = [e for e, m in zip(threats, seen) if m]
             if self._engagement_start is None:
                 self._engagement_start = float(self.time)
-            actions = self._decide(fighters, enemies, state)
-            self.dispatcher.dispatch(fighters, actions, enemies, rally_point=rally)
-            for unit in fighters:
+            guns = [e for e in enemies if e.type_id == UnitTypeId.SIEGETANKSIEGED]
+            if fighters and guns and stance is Intent.ATTACK:
+                self._storm(fighters, guns, state.stimpack_done)
+            elif fighters:
+                actions = self._decide(
+                    fighters, enemies, state, support=army_supply(vehicles) if vehicles else 0.0
+                )
+                self.dispatcher.dispatch(fighters, actions, enemies, rally_point=rally)
+            for unit in in_battle:
                 # Micro has replaced whatever marching order the unit had.
                 self._marching.pop(unit.tag, None)
         else:
             self._engagement_start = None
 
-        self._march_army(units, xy, fighting, at_home, rally)
+        dug_in = self._dig_tanks(units, xy, threats, enemy_xy, at_home, rally)
+        if vehicles:
+            self._fight_with_vehicles(vehicles, dug_in, enemies)
+        if dug_in:
+            keep = np.fromiter((u.tag not in dug_in for u in units), dtype=bool, count=len(units))
+            fighting = fighting | ~keep  # a dug-in Tank takes no marching orders
+        self._march_army(units, xy, fighting, at_home, rally, dug_in)
         if state.medivacs:
             self._lead_medivacs(xy, fighting)
+        if state.vikings:
+            self._lead_vikings(xy, fighting)
+
+    def _dig_tanks(self, units, xy, threats, enemy_xy, at_home, rally: Point2) -> set[int]:
+        """Siege and unsiege. Returns the Tanks that take no other order now:
+        those dug in and those changing over."""
+        index = [i for i, u in enumerate(units) if u.type_id in TANKS]
+        if not index:
+            return set()
+        tanks = [units[i] for i in index]
+        ground = [i for i, e in enumerate(threats) if not e.is_flying]
+        supply = np.array(
+            [3.0 if threats[i].is_structure else army_supply([threats[i]]) for i in ground]
+        )
+        waiting = self._stance is not Intent.ATTACK
+        holding = [
+            waiting and bool(at_home[i]) and u.distance_to(rally) < TANK_POST_RADIUS
+            for i, u in zip(index, tanks)
+        ]
+        sieged = [u.type_id == UnitTypeId.SIEGETANKSIEGED for u in tanks]
+        orders = self.siege.update(
+            [u.tag for u in tanks], xy[index], sieged, enemy_xy[ground], supply,
+            holding, float(self.time),
+        )
+        busy = set()
+        for unit, is_sieged, order in zip(tanks, sieged, orders):
+            if order is Dig.IN:
+                unit(AbilityId.SIEGEMODE_SIEGEMODE)
+            elif order is Dig.OUT:
+                unit(AbilityId.UNSIEGE_UNSIEGE)
+            elif not is_sieged:
+                continue
+            busy.add(unit.tag)
+            self._marching.pop(unit.tag, None)
+        return busy
+
+    def _note_guns(self) -> None:
+        tanks = [e for e in self.enemy_units.of_type(TANKS) if not e.is_snapshot]
+        dug_in = [e for e in tanks if e.type_id == UnitTypeId.SIEGETANKSIEGED]
+        self.guns.update(
+            [(e.tag, e.position.x, e.position.y) for e in dug_in],
+            [e.tag for e in tanks if e.type_id == UnitTypeId.SIEGETANK],
+            lambda x, y: self.is_visible(Point2((x, y))),
+            float(self.time),
+        )
+
+    def _storm(self, units, guns, can_stim: bool) -> None:
+        """Infantry against dug-in Siege Tanks runs in under them.
+
+        The policy keeps its distance, as it learned to against infantry. Under
+        Tanks that outrange it by eight that is the worst place to be: a Tank
+        cannot shoot what stands next to it, and hits its own side trying.
+        Each unit goes for a Tank itself; attack-moving at them stops at the
+        first Marine in front and lost more (docs/reports/macro.md).
+        """
+        for unit in units:
+            gun = min(guns, key=lambda g: unit.distance_to(g))
+            fresh = (
+                can_stim and unit.health > STORM_STIM_HEALTH
+                and not unit.has_buff(BuffId.STIMPACK)
+                and not unit.has_buff(BuffId.STIMPACKMARAUDER)
+            )
+            if fresh:
+                unit(STIM_ABILITIES[unit.type_id.name])
+            unit.attack(gun, queue=fresh)
+
+    def _fight_with_vehicles(self, vehicles, dug_in: set[int], enemies) -> None:
+        """Factory units in a fight attack-move at the nearest enemy; the game
+        picks their targets. The policy never sees them: it was not trained on
+        any. Dug-in Tanks are left alone, they fire by themselves."""
+        for unit in vehicles:
+            if unit.tag in dug_in:
+                continue
+            target = min(enemies, key=lambda e: unit.distance_to(e))
+            self._march(unit, target.position, attack=True, arrived=0.0)
 
     def _lead_medivacs(self, xy: np.ndarray, fighting: np.ndarray) -> None:
         """Keep the Medivacs with the infantry. They are moved by this rule and
@@ -271,6 +462,22 @@ class TerranHybridBot(BotAI):
                 self._march(medivac, home, attack=False)
             else:
                 self._march(medivac, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+
+    def _lead_vikings(self, xy: np.ndarray, fighting: np.ndarray) -> None:
+        """Vikings fly with the infantry, which covers them from the ground, and
+        shoot the big targets they were built for."""
+        home = self._rally_point()
+        dest = Point2(support_point(xy, fighting, (home.x, home.y)))
+        prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible]
+        for viking in self.units.of_type(UnitTypeId.VIKINGFIGHTER):
+            target = min(prey, key=lambda e: viking.distance_to(e), default=None)
+            if viking.health_percentage < MEDIVAC_RETREAT_HEALTH:
+                self._march(viking, home, attack=False)
+            elif target is not None and viking.distance_to(target) < VIKING_REACH:
+                viking.attack(target)
+                self._marching.pop(viking.tag, None)
+            else:
+                self._march(viking, dest, attack=True, arrived=MEDIVAC_ARRIVED)
 
     def _fill_bunkers(self, units: list) -> None:
         """Send the nearest Marines into any Bunker with room.
@@ -304,7 +511,7 @@ class TerranHybridBot(BotAI):
                 sent += 1
             marines = marines[sent:]
 
-    def _march_army(self, units, xy, fighting, at_home, rally: Point2) -> None:
+    def _march_army(self, units, xy, fighting, at_home, rally: Point2, dug_in=frozenset()) -> None:
         stance = self._stance
         roles, _ = self.squads.update(
             [u.tag for u in units], xy, attacking=stance is Intent.ATTACK
@@ -326,9 +533,16 @@ class TerranHybridBot(BotAI):
             return
 
         main = np.fromiter((r is Role.MAIN for r in roles), dtype=bool, count=len(units))
+        sweeping = self._sweep(units, xy, main)
+        main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
         main_fighting = fighting & main
+        if dug_in:
+            # A Tank that is only packing up is not a battle to close on.
+            main_fighting &= np.fromiter(
+                (u.tag not in dug_in for u in units), dtype=bool, count=len(units)
+            )
         if main_fighting.any():
             # Part of the main body is in a fight: the rest closes on it
             # rather than walking past towards the objective.
@@ -344,7 +558,9 @@ class TerranHybridBot(BotAI):
             if fighting[i]:
                 continue
             role = roles[i]
-            if role is Role.MAIN:
+            if unit.tag in sweeping:
+                self._march(unit, Point2(sweeping[unit.tag]), attack=True)
+            elif role is Role.MAIN:
                 self._march(unit, main_goal, attack=True)
             elif threat is not None:
                 # A raid too small to recall the army for: reinforcements
@@ -354,6 +570,21 @@ class TerranHybridBot(BotAI):
                 self._march(unit, centre_point, attack=True)
             else:
                 self._march(unit, rally, attack=True)
+
+    def _sweep(self, units, xy, main) -> dict[int, tuple[float, float]]:
+        """Units to send looking for the last enemy buildings, and where to."""
+        if self.enemy_structures or not self.hunt.searching or self._expansions is None:
+            self.sweep.reset()
+            return {}
+        quick = {
+            u.tag: (float(xy[i][0]), float(xy[i][1]))
+            for i, u in enumerate(units)
+            if (main[i] or u.tag in self.sweep) and u.type_id in SWEEPERS
+        }
+        start = self.enemy_start_locations[0]
+        return self.sweep.targets(
+            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time)
+        )
 
     def _march(
         self, unit, dest: Point2, *, attack: bool, arrived: float = MARCH_ARRIVED
@@ -378,7 +609,7 @@ class TerranHybridBot(BotAI):
             unit.move(dest)
         self._marching[unit.tag] = (attack, dest.x, dest.y, now)
 
-    def _decide(self, army, enemies, state) -> list[int]:
+    def _decide(self, army, enemies, state, support: float = 0.0) -> list[int]:
         can_stim = state.stimpack_done
         if self.micro_mode != "rl" or self.policy is None:
             return self.scripted_micro.act_group(
@@ -395,7 +626,7 @@ class TerranHybridBot(BotAI):
             units,
             units,
             foes,
-            own_supply=army_supply(units),
+            own_supply=army_supply(units) + support,
             enemy_supply=army_supply(foes),
             engagement_seconds=float(self.time) - (self._engagement_start or float(self.time)),
         )
@@ -455,7 +686,10 @@ class TerranHybridBot(BotAI):
         start = self.enemy_start_locations[0]
         structures = [(s.position.x, s.position.y) for s in self.enemy_structures]
         return Point2(
-            self.hunt.target(army_centre, structures, (start.x, start.y), self._expansions)
+            self.hunt.target(
+                army_centre, structures, (start.x, start.y), self._expansions, float(self.time),
+                self.guns.spots,
+            )
         )
 
     def _proxying(self) -> bool:
@@ -474,11 +708,14 @@ class TerranHybridBot(BotAI):
         enemy = self.enemy_start_locations[0]
         halls = self.townhalls.ready or self.townhalls
         front = min(halls, key=lambda t: (t.position.distance_to(enemy), t.tag))
-        return front.position.towards(self.game_info.map_center, 8)
+        wanted = front.position.towards(self.game_info.map_center, 8)
+        guns = self.executor.guns if self.executor is not None else []
+        return Point2(clear_spot(tuple(wanted), tuple(front.position), guns)) if guns else wanted
 
     async def on_unit_destroyed(self, unit_tag: int) -> None:
         self._marching.pop(unit_tag, None)
         self._boarding.pop(unit_tag, None)
+        self.siege.forget(unit_tag)
         if self.executor is not None:
             self.executor.forget_enemy(unit_tag)
 
@@ -517,3 +754,5 @@ class TerranHybridBot(BotAI):
             f" opening={self.opening_name} enemy={','.join(self._reads) or 'UNKNOWN'} "
             + " ".join(self._timeline)
         )
+        if self.guard.failures:
+            print(f"GUARD: {self.guard.summary()}")

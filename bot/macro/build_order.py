@@ -37,7 +37,7 @@ Design references (ideas only, no code copied; both projects are MIT-licensed):
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 
 from bot.macro.scouting import THREATENING, Composition, Opening, marauder_share
@@ -63,6 +63,8 @@ class Intent(Enum):
     UPGRADE_ORBITAL = auto()
     CALL_MULE = auto()
     SCAN = auto()
+    SCAN_ARMY = auto()
+    """A scan to find their army, rather than their tech or something hidden."""
     BUILD_TECHLAB = auto()
     BUILD_REACTOR = auto()
     RESEARCH_STIMPACK = auto()
@@ -73,6 +75,15 @@ class Intent(Enum):
     TRAIN_MARINE = auto()
     TRAIN_MARAUDER = auto()
     TRAIN_MEDIVAC = auto()
+    TRAIN_VIKING = auto()
+    BUILD_FACTORY_TECHLAB = auto()
+    BUILD_FACTORY_REACTOR = auto()
+    TRAIN_TANK = auto()
+    TRAIN_HELLION = auto()
+    """A Hellion, or a Hellbat once there is an Armory."""
+    TRAIN_THOR = auto()
+    RESEARCH_VEHICLE_WEAPONS = auto()
+    RESEARCH_VEHICLE_ARMOR = auto()
     ATTACK = auto()
     DEFEND = auto()
     RALLY = auto()
@@ -103,6 +114,8 @@ class MacroState:
     ideal_workers: int = 0
     bases: int = 0
     bases_pending: int = 0
+    bases_mined_out: int = 0
+    """How many of ``bases`` have next to no minerals left."""
     townhalls_idle: int = 0
     plain_command_centers_idle: int = 0
     orbital_energy_charges: int = 0
@@ -122,9 +135,23 @@ class MacroState:
 
     factories: int = 0
     factories_pending: int = 0
+    factory_techlabs: int = 0
+    factory_reactors: int = 0
+    factories_bare_idle: int = 0
+    factory_techlab_slots_free: int = 0
+    factory_reactor_slots_free: int = 0
+    """...and slots of a Factory with no add-on, which also builds Hellions."""
+    tanks: int = 0
+    """Tanks, Hellions and Thors alive plus those in production."""
+    hellions: int = 0
+    thors: int = 0
     starports: int = 0
     starports_pending: int = 0
     starports_idle: int = 0
+    vikings: int = 0
+    army_value_lost: float = 0.0
+    """Minerals and gas of all army units lost so far, and of all we killed."""
+    value_killed: float = 0.0
     medivacs: int = 0
     """Medivacs alive plus those in production."""
 
@@ -133,6 +160,11 @@ class MacroState:
     engineering_bays_idle: int = 0
     armories: int = 0
     armories_pending: int = 0
+    armories_idle: int = 0
+    vehicle_weapons_level: int = 0
+    vehicle_weapons_pending: bool = False
+    vehicle_armor_level: int = 0
+    vehicle_armor_pending: bool = False
     bunkers: int = 0
     bunkers_pending: int = 0
     missile_turrets: int = 0
@@ -144,6 +176,8 @@ class MacroState:
     but goes nowhere."""
     enemy_army_supply_seen: float = 0.0
     enemy_army_supply_known: float = 0.0
+    enemy_viking_tech: bool = False
+    """A building seen that makes Colossi, Carriers or the like possible."""
     marines: int = 0
     marauders: int = 0
 
@@ -180,9 +214,12 @@ class MacroState:
 
     proxies: int = 0
     """Enemy buildings standing near one of our bases..."""
+    proxies_uncovered: int = 0
+    """...of those, how many no finished gun protects."""
     proxy_guns: int = 0
     """...how many of them are finished and shoot..."""
     proxy_guns_on_base: int = 0
+    proxy_bunkers: int = 0
     """...and how many of those SCVs can bring down (Cannons, not Bunkers) and
     reach one of our townhalls or its workers."""
 
@@ -203,6 +240,7 @@ DEFAULT_PRICES: dict[str, tuple[int, int]] = {
     "FACTORY": (150, 100),
     "STARPORT": (150, 100),
     "MEDIVAC": (100, 100),
+    "VIKINGFIGHTER": (150, 75),
     "ENGINEERINGBAY": (125, 0),
     "ARMORY": (150, 100),
     "BUNKER": (100, 0),
@@ -223,6 +261,15 @@ DEFAULT_PRICES: dict[str, tuple[int, int]] = {
     "INFANTRYARMOR3": (250, 250),
     "MARINE": (50, 0),
     "MARAUDER": (100, 25),
+    "SIEGETANK": (150, 125),
+    "HELLION": (100, 0),
+    "THOR": (300, 200),
+    "VEHICLEWEAPONS1": (100, 100),
+    "VEHICLEWEAPONS2": (175, 175),
+    "VEHICLEWEAPONS3": (250, 250),
+    "VEHICLEARMOR1": (100, 100),
+    "VEHICLEARMOR2": (175, 175),
+    "VEHICLEARMOR3": (250, 250),
     "MULE": (0, 0),
 }
 
@@ -235,11 +282,13 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.BUILD_FACTORY: "FACTORY",
     Intent.BUILD_STARPORT: "STARPORT",
     Intent.TRAIN_MEDIVAC: "MEDIVAC",
+    Intent.TRAIN_VIKING: "VIKINGFIGHTER",
     Intent.BUILD_ENGINEERING_BAY: "ENGINEERINGBAY",
     Intent.BUILD_ARMORY: "ARMORY",
     Intent.BUILD_BUNKER: "BUNKER",
     Intent.BUILD_MISSILE_TURRET: "MISSILETURRET",
     Intent.SCAN: "SCAN",
+    Intent.SCAN_ARMY: "SCAN",
     Intent.EXPAND: "COMMANDCENTER",
     Intent.UPGRADE_ORBITAL: "ORBITALCOMMAND",
     Intent.CALL_MULE: "MULE",
@@ -250,6 +299,11 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.RESEARCH_CONCUSSIVE: "CONCUSSIVE",
     Intent.TRAIN_MARINE: "MARINE",
     Intent.TRAIN_MARAUDER: "MARAUDER",
+    Intent.BUILD_FACTORY_TECHLAB: "TECHLAB",
+    Intent.BUILD_FACTORY_REACTOR: "REACTOR",
+    Intent.TRAIN_TANK: "SIEGETANK",
+    Intent.TRAIN_HELLION: "HELLION",
+    Intent.TRAIN_THOR: "THOR",
 }
 
 # Supply produced per second by one building working flat out. Used only to
@@ -259,6 +313,7 @@ _SUPPLY_RATE_BARRACKS = 1 / 18  # one Marine every 18 s
 _SUPPLY_RATE_REACTOR = 2 / 18  # two Marines every 18 s
 _SUPPLY_RATE_TECHLAB = 2 / 21  # one Marauder (2 supply) every 21 s
 _SUPPLY_RATE_STARPORT = 2 / 30  # one Medivac (2 supply) every 30 s
+_SUPPLY_RATE_FACTORY = 3 / 32  # one Tank (3 supply) every 32 s
 _DEPOT_SUPPLY = 8
 
 
@@ -307,6 +362,9 @@ class MacroConfig:
     max_barracks_pending: int = 2
     float_minerals: int = 500
     """Bank above which idle money is turned into an extra Barracks."""
+    max_barracks_floating: int = 16
+    rich_minerals: int = 1500
+    """With this much banked and every Barracks busy, go past ``max_barracks``."""
 
     techlab_fraction: float = 0.4
     marauder_ratio: float = 0.3
@@ -319,6 +377,9 @@ class MacroConfig:
     max_refineries_per_base: int = 2
     gas_float: int = 300
     """Stop adding Refineries while this much gas sits unspent."""
+    gas_short_minerals: int = 600
+    gas_short_vespene: int = 200
+    """This many minerals over and less gas than that: open another geyser."""
 
     emergency_threat_supply: float = 4.0
     emergency_threat_ratio: float = 0.6
@@ -346,6 +407,15 @@ class MacroConfig:
     retreat_fraction: float = 0.4
     """Break off once the army is below this fraction of its size at the
     peak of the attack (and never fight on below ``retreat_army_supply``)."""
+
+    bad_trade_value: float = 2000.0
+    bad_trade_ratio: float = 1.5
+    """Also break off when the attack has lost this much, and this many times
+    what it killed. Reinforcements keep the size of the army up, so its size
+    alone does not show that they are walking into Siege Tanks one by one."""
+
+    after_failure_factor: float = 1.3
+    """After an attack that was broken off, wait for an army this much bigger."""
 
     recall_threat_supply: float = 6.0
     """While attacking, an enemy force at home smaller than this is left to
@@ -380,12 +450,13 @@ class MacroConfig:
 
     proxy_until_seconds: float = 420.0
     militia_per_proxy: int = 6
-    proxy_militia_max: int = 10
+    proxy_militia_max: int = 12
     """SCVs sent against buildings going up next to us: six kill a Photon
     Cannon in 13 seconds, less than half of what it takes to build."""
 
     storm_guns_max: int = 1
     militia_per_storm_gun: int = 8
+    storm_keep_mining: int = 2
     """A finished gun that reaches our mineral line kills the SCVs that go on
     mining there. Up to this many are stormed by this many SCVs each; against
     more, and against Bunkers, SCVs stay away and the army has to do it."""
@@ -397,7 +468,13 @@ class MacroConfig:
     """How long the alert lasts after the last sign of the rush."""
 
     rush_safe_army_supply: float = 16.0
-    """Under an alert, no expansion until the army is this big."""
+    """Under an alert, no expansion until the army is this big, those in the
+    Bunkers included..."""
+
+    rush_idle_minerals: float = 475.0
+    rush_idle_army_supply: float = 8.0
+    """...or until there is money the Barracks have no use for. Kept in the bank
+    it defends nothing, and the enemy is behind after an attack that failed."""
 
     militia_until_seconds: float = 330.0
     """SCVs only fight early. Later the attackers are too many and too strong
@@ -416,6 +493,12 @@ class MacroConfig:
     """One Medivac per this much infantry, between the two limits above. Gas
     otherwise piles up unspent, and healing is what lets a Stimpack army keep
     fighting after its first engagement."""
+
+    max_vikings: int = 16
+    vikings_on_tech: int = 4
+    """Built on sight of the tech alone. Waiting for the first Colossus means
+    meeting three of them without a Viking."""
+    max_starports: int = 4
 
     scan_cooldown_seconds: float = 9.0
     """A scan lasts about twelve seconds; do not stack them."""
@@ -437,12 +520,51 @@ class MacroConfig:
     """From then on, spend a scan on the enemy this often, but only if their
     army has not been seen for a while anyway. Costs one MULE each time."""
 
+    recon_save_seconds: float = 60.0
+    """Keep a charge of energy from this long before a scan is due. MULEs take
+    every charge the moment it is there, and the scan would never happen."""
+
+    look_unseen_seconds: float = 45.0
+    look_scans: int = 2
+    look_wait_seconds: float = 45.0
+    look_result_seconds: float = 3.0
+    """Before setting out, look for an army not seen for this long: with up to
+    this many scans, and without waiting longer than this for them."""
+
     proxy_barracks: int = 0
     """The first Barracks go up near the enemy, this many of them."""
+
+    max_tanks: int = 0
+    """Siege Tanks to build up to. 0 keeps the Factory as a tech building."""
+
+    max_barracks_with_mech: int = 0
+    """Above 0 the army is made in Factories, and Barracks stop at this many."""
+
+    max_factories: int = 1
+    max_factories_floating: int = 10
+    """With an all-Factory army, money that piles up buys Factories up to this
+    many, one at a time."""
+
+    float_vespene: int = 300
+    third_refinery_workers: int = 28
+    all_refineries_workers: int = 34
+    tanks_per_thor: int = 3
+    thors_max: int = 8
+    hellions_max: int = 14
+    tank_air_limit: float = 0.5
+    """No more Tanks once this much of the enemy army flies."""
 
     expand_from_seconds: float = 0.0
     refinery_from_seconds: float = 0.0
     until_seconds: float = math.inf
+
+    # Changing the army in the middle of a game (``MacroPlanner.change_army``).
+    change_from_seconds: float = 480.0
+    bank_minerals: int = 1000
+    bank_vespene: int = 400
+    late_tanks: int = 6
+    air_force_supply: float = 16.0
+    air_force_share: float = 0.5
     """An opening ends here; the standard build takes over."""
 
 
@@ -463,8 +585,29 @@ OPENINGS: dict[str, MacroConfig] = {
         attack_army_supply=14.0, attack_enemy_margin=1.0, attack_requires_stim_until=0.0,
         retreat_army_supply=6.0, retreat_fraction=0.35, until_seconds=330.0,
     ),
+    # The standard infantry with Siege Tanks behind it.
+    "tanks": MacroConfig(max_tanks=8, max_factories=2),
+    # Tanks, Hellbats and Thors, with a few Marines to hold the start.
+    "mech": MacroConfig(
+        max_tanks=16, max_factories=6, max_barracks_with_mech=2, marauder_ratio=0.0,
+        attack_army_supply=65.0, attack_army_supply_max=120.0, attack_requires_stim_until=0.0,
+        starports=0,
+    ),
 }
-"""Ways to open the game. Each is a set of tunables for the first minutes."""
+"""Ways to play. The ones with ``until_seconds`` are openings that turn into the
+standard game; the others last the whole game."""
+
+AGAINST: dict[str, str] = {"Terran": "mech"}
+"""What ``auto`` plays against each race, where measurements told two ways to
+play apart (docs/reports/macro.md); the standard game against the others."""
+
+
+def choose_opening(name: str, enemy_race: str) -> str:
+    """The way to play for a requested ``name``: ``auto`` goes by the enemy
+    race, as the game names it, and an unknown name is the standard game."""
+    if name == "auto":
+        return AGAINST.get(enemy_race, "standard")
+    return name if name in OPENINGS else "standard"
 
 
 class _Budget:
@@ -512,11 +655,16 @@ class MacroPlanner:
     def __init__(self, config: MacroConfig | None = None):
         self.cfg = config or MacroConfig()
         self._last_recon = 0.0
+        self._looks = 0
+        self._look_from: float | None = None
+        self._scan_for_army = False
         # The stance has memory: an attack, once begun, continues until the
         # army has taken real losses rather than until it dips under the
         # threshold that started it.
         self.attacking = False
         self._attack_peak = 0.0
+        self._failed_peak = 0.0
+        self._trade_from = (0.0, 0.0)
         # So does the rush alert: it outlives the sighting that raised it.
         self.rush_active = False
         self._rush_until = -1.0
@@ -527,6 +675,7 @@ class MacroPlanner:
     def plan(self, s: MacroState) -> list[Intent]:
         if s.game_seconds >= self.cfg.until_seconds:
             self.cfg = MacroConfig()
+        self.change_army(s)
         intents: list[Intent] = []
         budget = _Budget(s.minerals, s.vespene, s.prices)
 
@@ -545,15 +694,17 @@ class MacroPlanner:
         for _ in range(self.depots_wanted(s)):
             want(Intent.BUILD_SUPPLY)
 
+        self._note_readiness(s)
         scans = self.scans_wanted(s)
         if scans:
-            intents.append(Intent.SCAN)
+            intents.append(Intent.SCAN_ARMY if self._scan_for_army else Intent.SCAN)
 
         if emergency:
             # The base is under real pressure: army before economy, and nothing
             # that only pays off in three minutes.
             intents.append(Intent.DEFEND)
             intents.extend([Intent.MILITIA] * self.militia_wanted(s))
+            self._plan_factories(s, want)
             self._plan_army(s, want, bare_reserved=0)
             self._plan_workers(s, want, orbitals=0)
             if self.bunkers_wanted(s):
@@ -601,8 +752,10 @@ class MacroPlanner:
         addons = 0 if army_first else self._plan_addons(s, want)
         self._plan_research(s, want)
         self._plan_tech_buildings(s, want)
+        self._plan_factories(s, want)
         self._plan_infantry_upgrades(s, want)
-        self._plan_medivacs(s, want)
+        self._plan_vehicle_upgrades(s, want)
+        self._plan_starports(s, want)
         if not army_first:
             self._plan_army(s, want, bare_reserved=addons)
 
@@ -615,6 +768,25 @@ class MacroPlanner:
     # ------------------------------------------------------------------
     # economy
     # ------------------------------------------------------------------
+
+    def change_army(self, s: MacroState) -> None:
+        """Switch to other units when the game has gone past the ones we make.
+
+        Both changes are for good: Factories are too dear to go back and forth.
+        """
+        cfg = self.cfg
+        if s.game_seconds < cfg.change_from_seconds or cfg.until_seconds < math.inf:
+            return
+        c = s.enemy_composition
+        air_force = c.air >= cfg.air_force_supply and c.air >= cfg.air_force_share * c.total
+        if self.is_mech:
+            if air_force:
+                # Tanks cannot shoot up. Marines can, and the Thors stay.
+                self.cfg = replace(OPENINGS["standard"])
+        elif not cfg.max_tanks and not air_force:
+            if s.minerals >= cfg.bank_minerals and s.vespene >= cfg.bank_vespene:
+                # More money than the Barracks can spend: better units, not more.
+                self.cfg = replace(cfg, max_tanks=cfg.late_tanks, max_factories=2)
 
     def is_emergency(self, s: MacroState) -> bool:
         if not s.enemy_in_our_base:
@@ -663,8 +835,14 @@ class MacroPlanner:
             return 0
         if s.game_seconds - self._last_scan < self.cfg.scan_cooldown_seconds:
             return 0
-        if not s.hidden_threat and not self._recon_due(s):
-            return 0
+        self._scan_for_army = False
+        if not s.hidden_threat:
+            if self._must_look(s) and self._looks < self.cfg.look_scans:
+                self._scan_for_army = True
+                self._looks += 1
+                self._last_recon = s.game_seconds
+            elif not self._recon_due(s):
+                return 0
         self._last_scan = s.game_seconds
         return 1
 
@@ -690,7 +868,15 @@ class MacroPlanner:
     def mules_wanted(self, s: MacroState, scans: int = 0) -> int:
         """Energy charges to spend on MULEs: all of them, until the enemy has
         shown something that takes a scan to kill."""
-        reserve = self.cfg.scan_reserve if s.cloak_tech_seen else 0
+        cfg = self.cfg
+        reserve = cfg.scan_reserve if s.cloak_tech_seen else 0
+        now = s.game_seconds
+        soon = now + cfg.recon_save_seconds
+        if not self.attacking and s.enemy_army_unseen_seconds >= cfg.look_unseen_seconds and (
+            self._look_from is not None
+            or soon >= max(cfg.recon_from_seconds, self._last_recon + cfg.recon_every_seconds)
+        ):
+            reserve = max(reserve, 1)
         return max(0, s.orbital_energy_charges - scans - reserve)
 
     def turrets_wanted(self, s: MacroState) -> int:
@@ -714,12 +900,20 @@ class MacroPlanner:
             s.proxies and s.game_seconds < cfg.proxy_until_seconds
             and s.army_supply < cfg.army_per_proxy_gun * max(1, s.proxy_guns)
         ):
-            if 0 < s.proxy_guns <= cfg.storm_guns_max and s.proxy_guns_on_base:
-                return min(s.proxy_guns * cfg.militia_per_storm_gun, spare)
-            if not s.proxy_guns and not s.enemy_in_our_base:
-                return min(s.proxies * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
+            if (s.proxies_uncovered or not s.proxy_guns) and not s.enemy_in_our_base:
+                # What is still going up comes first, whatever stands elsewhere:
+                # the next gun covers this one, and then neither can be reached.
+                going_up = s.proxies_uncovered or s.proxies
+                return min(going_up * cfg.militia_per_proxy, cfg.proxy_militia_max, spare)
+            guns = s.proxy_guns_on_base
+            if 0 < guns <= cfg.storm_guns_max:
+                # Mining under a gun is over anyway, so hardly anyone stays.
+                attackers = max(0, s.workers - cfg.storm_keep_mining)
+                return min(guns * cfg.militia_per_storm_gun, attackers)
         if not s.enemy_in_our_base or s.game_seconds > cfg.militia_until_seconds:
             return 0
+        if s.proxy_bunkers:
+            return 0  # the workers around it are bait: the Marines inside shoot
         deficit = s.base_threat_melee_supply - s.army_supply - s.garrison_supply
         if deficit <= 0.0:
             return 0
@@ -734,6 +928,7 @@ class MacroPlanner:
             + s.barracks_reactors * _SUPPLY_RATE_REACTOR
             + s.barracks_techlabs * _SUPPLY_RATE_TECHLAB
             + s.starports * _SUPPLY_RATE_STARPORT
+            + (s.factory_techlabs + s.factory_reactors) * _SUPPLY_RATE_FACTORY
         )
 
     def depots_wanted(self, s: MacroState) -> int:
@@ -785,12 +980,22 @@ class MacroPlanner:
     def should_expand(self, s: MacroState) -> bool:
         cfg = self.cfg
         total = s.bases + s.bases_pending
-        if total >= cfg.max_bases or s.bases_pending > 0:
+        if total - s.bases_mined_out >= cfg.max_bases or s.bases_pending > 0:
             return False
+        if s.bases_mined_out > 0:
+            # Without a new base the income ends, so neither a small raid nor
+            # an early warning is a reason to wait.
+            return not self.is_emergency(s)
         if s.enemy_in_our_base or s.game_seconds < cfg.expand_from_seconds:
             return False
-        if self.rush_active and s.army_supply < cfg.rush_safe_army_supply:
-            return False
+        if self.rush_active:
+            army = s.army_supply + s.garrison_supply
+            idle_money = (
+                s.minerals >= cfg.rush_idle_minerals and army >= cfg.rush_idle_army_supply
+                and not s.proxies
+            )
+            if army < cfg.rush_safe_army_supply and not idle_money:
+                return False
         if total <= 1:
             return s.supply_used >= cfg.expand_at_supply and (s.barracks + s.barracks_pending) >= 1
         if total == 2:
@@ -809,6 +1014,18 @@ class MacroPlanner:
             return False
         if s.refineries < 1:
             return True
+        if s.minerals >= cfg.gas_short_minerals and s.vespene < cfg.gas_short_vespene:
+            return True
+        if cfg.max_tanks and s.factories + s.factories_pending >= 1:
+            # Tanks are paid for in gas, but SCVs on gas early are Marines not
+            # made: a third geyser once the second base is working, and with an
+            # all-Factory army every geyser there is after that.
+            if s.refineries < 2:
+                return s.bases + s.bases_pending >= 2
+            if s.refineries < 3:
+                return s.workers >= cfg.third_refinery_workers
+            if self.is_mech and s.refineries < 2 * s.bases:
+                return s.workers >= cfg.all_refineries_workers
         if s.refineries < 2:
             # The second geyser pays for upgrades and the tech buildings.
             return s.barracks >= 3 and s.bases + s.bases_pending >= 2
@@ -842,7 +1059,36 @@ class MacroPlanner:
             # Every Barracks is busy and money is piling up: we are production
             # limited, whatever the base count says.
             target = max(target, have + 1)
-        return min(target, cfg.max_barracks)
+        if self.is_mech:
+            # Early trouble is met with Marines whatever the plan is.
+            target = min(target, cfg.max_barracks_with_mech + self.rush_active)
+        rich = s.minerals >= cfg.rich_minerals and not self.is_mech
+        return min(target, cfg.max_barracks_floating if rich else cfg.max_barracks)
+
+    @property
+    def is_mech(self) -> bool:
+        return self.cfg.max_barracks_with_mech > 0
+
+    def factory_target(self, s: MacroState) -> int:
+        """Factories to have for their production; 0 when none are for that."""
+        cfg = self.cfg
+        if not cfg.max_tanks or s.bases + s.bases_pending < 2 or s.barracks < 1:
+            return 0
+        if self.is_mech:
+            target = 1 if s.workers < 26 else 3 if s.bases < 3 else cfg.max_factories
+            if (
+                s.factories >= cfg.max_factories
+                and s.minerals >= 2 * cfg.float_minerals
+                and s.vespene >= cfg.float_vespene
+                and s.factory_techlab_slots_free + s.factories_bare_idle == 0
+                and s.factories_pending == 0
+            ):
+                return min(s.factories + 1, cfg.max_factories_floating)
+        else:
+            if s.barracks < 2:
+                return 0
+            target = 1 if s.bases < 3 else cfg.max_factories
+        return min(target, cfg.max_factories)
 
     def barracks_wanted(self, s: MacroState) -> int:
         missing = self.barracks_target(s) - (s.barracks + s.barracks_pending)
@@ -854,7 +1100,7 @@ class MacroPlanner:
         return Intent.BUILD_PROXY_BARRACKS if have < self.cfg.proxy_barracks else Intent.BUILD_BARRACKS
 
     def techlab_target(self, s: MacroState) -> int:
-        if s.barracks < 2:
+        if s.barracks < 2 or self.is_mech:
             return 0
         return max(1, round(self.cfg.techlab_fraction * s.barracks))
 
@@ -878,9 +1124,59 @@ class MacroPlanner:
             claimed += 1
         return claimed
 
+    def _plan_factories(self, s: MacroState, want) -> None:
+        """Add-ons, then Thors, Tanks and Hellions. Nothing without ``max_tanks``."""
+        cfg = self.cfg
+        if not cfg.max_tanks:
+            return
+        techlabs, reactors = s.factory_techlabs, s.factory_reactors
+        for _ in range(s.factories_bare_idle):
+            # Every third Factory makes Hellions, which cost no gas.
+            if self.is_mech and techlabs >= 2 * (reactors + 1):
+                if not want(Intent.BUILD_FACTORY_REACTOR):
+                    break
+                reactors += 1
+            else:
+                if not want(Intent.BUILD_FACTORY_TECHLAB):
+                    break
+                techlabs += 1
+
+        c = s.enemy_composition
+        flying = c.total >= 8.0 and c.air / c.total > cfg.tank_air_limit
+        tanks, thors = s.tanks, s.thors
+        for _ in range(s.factory_techlab_slots_free):
+            thor = (
+                self.is_mech and s.armories >= 1 and thors < cfg.thors_max
+                and (flying or tanks >= cfg.max_tanks or thors < tanks // cfg.tanks_per_thor)
+            )
+            if thor:
+                want(Intent.TRAIN_THOR)
+                thors += 1
+            elif tanks < cfg.max_tanks and not flying:
+                want(Intent.TRAIN_TANK)
+                tanks += 1
+        for _ in range(min(s.factory_reactor_slots_free, cfg.hellions_max - s.hellions)):
+            if not want(Intent.TRAIN_HELLION, reserve=False):
+                break
+
+    def _plan_vehicle_upgrades(self, s: MacroState, want) -> None:
+        if not self.is_mech:
+            return
+        free = s.armories_idle
+        for intent, level, pending, name in (
+            (Intent.RESEARCH_VEHICLE_WEAPONS, s.vehicle_weapons_level, s.vehicle_weapons_pending, "VEHICLEWEAPONS"),
+            (Intent.RESEARCH_VEHICLE_ARMOR, s.vehicle_armor_level, s.vehicle_armor_pending, "VEHICLEARMOR"),
+        ):
+            if free <= 0:
+                break
+            if pending or level >= 3:
+                continue
+            want(intent, key=f"{name}{level + 1}")
+            free -= 1
+
     def _plan_research(self, s: MacroState, want) -> None:
         free = s.techlabs_idle
-        if free <= 0:
+        if free <= 0 or self.is_mech:
             return
         # Stim first: it is the single largest power spike bio has. Nothing
         # else is researched until it is at least under way.
@@ -909,7 +1205,7 @@ class MacroPlanner:
 
         bays = s.engineering_bays + s.engineering_bays_pending
         bay_target = 0
-        if total_bases >= 2 and s.barracks >= 3 and stim_started:
+        if total_bases >= 2 and s.barracks >= 3 and stim_started and not self.is_mech:
             if s.game_seconds >= cfg.engineering_bay_seconds:
                 bay_target = 2 if s.bases >= 3 else 1
         if (s.cloak_tech_seen or self.air_threat(s)) and s.barracks >= 2:
@@ -927,11 +1223,20 @@ class MacroPlanner:
         )
         # ...and the Starport, for Medivacs, once the infantry they are for exists.
         air = stim_started and total_bases >= 2 and s.barracks >= 3
-        if (upgrades_started or air) and s.factories + s.factories_pending < 1:
+        factories = max(self.factory_target(s), int(upgrades_started or air or self.viking_target(s) > 0))
+        if s.factories + s.factories_pending < factories and s.factories_pending < 2:
             want(Intent.BUILD_FACTORY)
         if air and s.factories >= 1 and s.starports + s.starports_pending < cfg.starports:
             want(Intent.BUILD_STARPORT)
-        if upgrades_started and s.factories >= 1 and s.armories + s.armories_pending < 1:
+        elif (
+            s.factories >= 1 and s.starports_pending == 0
+            and s.starports < min(cfg.max_starports, math.ceil(self.viking_target(s) / 4))
+        ):
+            want(Intent.BUILD_STARPORT)
+        armories = int(upgrades_started and s.factories >= 1)
+        if self.is_mech and s.factories >= 2:
+            armories = 2 if s.bases >= 3 else 1
+        if s.armories + s.armories_pending < armories:
             want(Intent.BUILD_ARMORY)
 
     def _plan_infantry_upgrades(self, s: MacroState, want) -> None:
@@ -957,12 +1262,21 @@ class MacroPlanner:
         cfg = self.cfg
         if s.starports < 1:
             return 0
-        by_army = int(s.army_supply // cfg.army_supply_per_medivac)
+        infantry = s.army_supply - 3 * s.tanks - 2 * s.hellions - 6 * s.thors
+        by_army = int(infantry // cfg.army_supply_per_medivac)
         return min(cfg.max_medivacs, max(cfg.min_medivacs, by_army))
 
-    def _plan_medivacs(self, s: MacroState, want) -> None:
+    def viking_target(self, s: MacroState) -> int:
+        prey = s.enemy_composition.viking_prey
+        seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
+        return max(seen, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
+
+    def _plan_starports(self, s: MacroState, want) -> None:
+        vikings = max(0, min(s.starports_idle, self.viking_target(s) - s.vikings))
+        for _ in range(vikings):
+            want(Intent.TRAIN_VIKING)
         missing = self.medivac_target(s) - s.medivacs
-        for _ in range(max(0, min(s.starports_idle, missing))):
+        for _ in range(max(0, min(s.starports_idle - vikings, missing))):
             want(Intent.TRAIN_MEDIVAC)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:
@@ -1001,16 +1315,54 @@ class MacroPlanner:
     def attack_threshold(self, s: MacroState) -> float:
         """Army supply needed to start an attack."""
         cfg = self.cfg
-        needed = max(cfg.attack_army_supply, cfg.attack_enemy_margin * s.enemy_army_supply_known)
+        needed = max(
+            cfg.attack_army_supply,
+            cfg.attack_enemy_margin * s.enemy_army_supply_known,
+            cfg.after_failure_factor * self._failed_peak,
+        )
         return min(cfg.attack_army_supply_max, needed)
 
     def ready_to_attack(self, s: MacroState) -> bool:
+        return self._big_enough_to_attack(s) and not self._must_look(s)
+
+    def _must_look(self, s: MacroState) -> bool:
+        """Is the army ready to go, without knowing what it would run into?"""
+        cfg = self.cfg
+        if self._look_from is None or s.enemy_army_unseen_seconds < cfg.look_unseen_seconds:
+            return False
+        if self._looks >= cfg.look_scans:
+            return s.game_seconds - self._last_recon < cfg.look_result_seconds
+        return s.game_seconds - self._look_from < cfg.look_wait_seconds
+
+    def _note_readiness(self, s: MacroState) -> None:
+        """Start the clock for the look before an attack. Once per step."""
+        if self.attacking or s.supply_used >= self.cfg.max_out_supply:
+            self._look_from, self._looks = None, 0
+        elif s.game_seconds < self.cfg.recon_from_seconds:
+            pass  # an early push goes before there is energy for a scan
+        elif not self._big_enough_to_attack(s):
+            self._look_from, self._looks = None, 0
+        elif self._look_from is None:
+            self._look_from, self._looks = s.game_seconds, 0
+
+    def _big_enough_to_attack(self, s: MacroState) -> bool:
         cfg = self.cfg
         if s.supply_used >= cfg.max_out_supply:
             return True
         if not s.stimpack_done and s.game_seconds < cfg.attack_requires_stim_until:
             return False
         return s.army_supply >= self.attack_threshold(s)
+
+    def _trading_badly(self, s: MacroState) -> bool:
+        """Whether the attack loses far more than it kills. Judged in blocks of
+        ``bad_trade_value`` lost, so that an early success is not lived off."""
+        cfg = self.cfg
+        lost = s.army_value_lost - self._trade_from[0]
+        if lost < cfg.bad_trade_value:
+            return False
+        killed = s.value_killed - self._trade_from[1]
+        self._trade_from = (s.army_value_lost, s.value_killed)
+        return lost > cfg.bad_trade_ratio * killed
 
     def stance(self, s: MacroState) -> Intent:
         """Attack, defend, or gather. Updates the attack memory, so call it
@@ -1030,18 +1382,22 @@ class MacroPlanner:
         if s.proxies and not self.attacking and s.game_seconds < cfg.proxy_until_seconds:
             # Guns next to our base are taken out in one go or not at all:
             # Marines walking into them one by one is how a Cannon rush wins.
+            # Those no gun covers are shot at as soon as there is anyone to.
             strong = s.army_supply >= s.proxy_guns * cfg.army_per_proxy_gun
-            return Intent.DEFEND if strong else Intent.RALLY
+            return Intent.DEFEND if strong or s.proxies_uncovered else Intent.RALLY
         if self.attacking:
             self._attack_peak = max(self._attack_peak, s.army_supply)
             floor = max(cfg.retreat_army_supply, cfg.retreat_fraction * self._attack_peak)
-            if s.army_supply < floor and s.supply_used < cfg.max_out_supply:
+            beaten = s.army_supply < floor and s.supply_used < cfg.max_out_supply
+            if self._trading_badly(s) or beaten:
                 self.attacking = False
+                self._failed_peak = self._attack_peak
                 return Intent.RALLY
             return Intent.ATTACK
         if self.ready_to_attack(s):
             self.attacking = True
             self._attack_peak = s.army_supply
+            self._trade_from = (s.army_value_lost, s.value_killed)
             return Intent.ATTACK
         return Intent.RALLY
 

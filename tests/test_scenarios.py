@@ -332,12 +332,14 @@ def test_an_unknown_stage_name_is_an_error():
 
 def test_matchups_are_registered_but_stay_out_of_the_curriculum_and_default_protocol():
     from train.evaluate import DEFAULT_SCENARIOS
-    from train.scenarios import DRILLS, MATCHUPS, all_scenarios
+    from train.scenarios import DRILLS, MATCHUPS, PROTOSS_ARMIES, UNSEEN_ARMIES, all_scenarios
 
     assert len(MATCHUPS) == 6
     assert not set(MATCHUPS) & (set(SCENARIOS) | set(DRILLS))
     assert not set(MATCHUPS) & set(DEFAULT_SCENARIOS)
-    assert set(all_scenarios()) == set(SCENARIOS) | set(DRILLS) | set(MATCHUPS)
+    assert set(all_scenarios()) == (
+        set(SCENARIOS) | set(DRILLS) | set(MATCHUPS) | set(PROTOSS_ARMIES) | set(UNSEEN_ARMIES)
+    )
     for s in MATCHUPS.values():
         assert s not in CURRICULUM
 

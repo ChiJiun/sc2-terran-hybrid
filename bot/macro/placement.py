@@ -2,10 +2,12 @@
 
 Pure, like ``build_order.py``: it proposes coordinates and the executor asks
 the game which of them are actually free. Keeping the geometry here means the
-two rules that matter can be unit-tested without a map:
+rules that matter can be unit-tested without a map:
 
 * production buildings keep a free lane and room for their add-on, so a
   Barracks never blocks its neighbour's Reactor or walls units in;
+* a building never closes off a corner of the terrain: the units it makes come
+  out there and could never leave;
 * nothing is placed in the mineral line, where it would lengthen every
   worker's trip for the rest of the game.
 
@@ -15,6 +17,7 @@ Coordinates are plain ``(x, y)`` tuples in game units.
 from __future__ import annotations
 
 import math
+from typing import Callable
 
 Point = tuple[float, float]
 
@@ -23,6 +26,12 @@ Point = tuple[float, float]
 PRODUCTION_COL_GAP = 7.0
 PRODUCTION_ROW_GAP = 5.0
 ADDON_OFFSET: Point = (2.5, -0.5)
+
+POCKET_REACH = 12
+"""How far around a building to look for a way out. Ground that gets this far
+is taken to be open."""
+MIN_POCKET = 3
+"""Closed-off cells that are too few for a unit to stand in do no harm."""
 
 
 def snap_3x3(p: Point) -> Point:
@@ -79,6 +88,55 @@ def footprints_clash(a: Point, b: Point) -> bool:
     buildings that were not placed on the lattice."""
     # Footprint incl. add-on spans x in [-1.5, 4.5], y in [-1.5, 1.5].
     return abs(a[0] - b[0]) < 7.0 and abs(a[1] - b[1]) < 4.0
+
+
+def makes_pocket(site: Point, pathable: Callable[[int, int], bool]) -> bool:
+    """Would a production building at ``site``, with its add-on, leave ground
+    next to it that nobody can walk out of?
+
+    Its units come out on that ground. On one ladder map a Barracks closed the
+    mouth of a corner between cliffs, and 27 Marines stood in there all game
+    while the rest of the army kept turning back to wait for them.
+    ``pathable(x, y)`` says whether a map cell can be walked on now.
+    """
+    x0, y0 = math.floor(site[0]) - 1, math.floor(site[1]) - 1
+    built = {(x0 + i, y0 + j) for i in range(3) for j in range(3)}
+    built |= {(x0 + 3 + i, y0 + j) for i in range(2) for j in range(2)}
+    beside = {
+        (x + i, y + j) for x, y in built for i in (-1, 0, 1) for j in (-1, 0, 1)
+    } - built
+    seen: set[tuple[int, int]] = set()
+    for start in sorted(beside):
+        if start in seen or not pathable(*start):
+            continue
+        seen.add(start)
+        todo, size, is_open = [start], 0, False
+        while todo:
+            x, y = todo.pop()
+            size += 1
+            if max(abs(x - x0), abs(y - y0)) >= POCKET_REACH:
+                is_open = True
+                continue
+            # Straight steps only: units do not fit through a diagonal gap.
+            for cell in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if cell not in seen and cell not in built and pathable(*cell):
+                    seen.add(cell)
+                    todo.append(cell)
+        if not is_open and size >= MIN_POCKET:
+            return True
+    return False
+
+
+def nearby_sites(origin: Point, *, radius: int = 24, step: int = 2) -> list[Point]:
+    """Every ``step``-th 3x3 site within ``radius`` of ``origin``, nearest
+    first: for when the lattice is full."""
+    base = snap_3x3(origin)
+    sites = [
+        (base[0] + i, base[1] + j)
+        for i in range(-radius, radius + 1, step) for j in range(-radius, radius + 1, step)
+        if math.hypot(i, j) <= radius
+    ]
+    return sorted(sites, key=lambda s: (math.hypot(s[0] - base[0], s[1] - base[1]), s))
 
 
 def depot_sites(

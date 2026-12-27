@@ -248,6 +248,7 @@ def _instrumented_bot(micro_mode: str, model_path: Optional[str]):
     class EvalBot(TerranHybridBot):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
+            self.guard.strict = True  # a swallowed error would hide a bug from the results
             self.eval_exception: Optional[str] = None
             self.eval_started = False
             self.eval_result: Optional[str] = None

@@ -9,6 +9,7 @@ tested without a game.
 
 from __future__ import annotations
 
+import traceback
 from collections import Counter
 from typing import Optional
 
@@ -21,6 +22,7 @@ from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 
 from bot.macro import placement
+from bot.macro.bases import Site, rank_sites
 from bot.macro.build_order import Intent, MacroState
 from bot.macro.scouting import (
     Composition,
@@ -29,12 +31,18 @@ from bot.macro.scouting import (
     Route,
     STORMABLE,
     THREATENING,
+    TOWNHALLS,
+    VIKING_PREY_TECH,
     Sighting,
     armed,
     composition,
-    first_target,
+    nearly_down,
     read_opening,
     ring,
+    share_out,
+    tear_down_order,
+    uncovered,
+    under_fire,
 )
 
 U = UnitTypeId
@@ -49,6 +57,25 @@ _ARMOR = (
     UpgradeId.TERRANINFANTRYARMORSLEVEL2,
     UpgradeId.TERRANINFANTRYARMORSLEVEL3,
 )
+_VEHICLE_WEAPONS = (
+    UpgradeId.TERRANVEHICLEWEAPONSLEVEL1,
+    UpgradeId.TERRANVEHICLEWEAPONSLEVEL2,
+    UpgradeId.TERRANVEHICLEWEAPONSLEVEL3,
+)
+_VEHICLE_ARMOR = (
+    UpgradeId.TERRANVEHICLEANDSHIPARMORSLEVEL1,
+    UpgradeId.TERRANVEHICLEANDSHIPARMORSLEVEL2,
+    UpgradeId.TERRANVEHICLEANDSHIPARMORSLEVEL3,
+)
+VEHICLES = {
+    U.SIEGETANK: 3.0, U.SIEGETANKSIEGED: 3.0, U.HELLION: 2.0, U.HELLIONTANK: 2.0,
+    U.THOR: 6.0, U.THORAP: 6.0,
+}
+"""Our Factory units and their supply."""
+_VEHICLE_KIND = {
+    U.SIEGETANK: "tanks", U.SIEGETANKSIEGED: "tanks", U.HELLION: "hellions",
+    U.HELLIONTANK: "hellions", U.THOR: "thors", U.THORAP: "thors",
+}
 _DEPOTS = {U.SUPPLYDEPOT, U.SUPPLYDEPOTLOWERED, U.SUPPLYDEPOTDROP}
 _ADDONS = {
     U.BARRACKSTECHLAB, U.BARRACKSREACTOR, U.FACTORYTECHLAB, U.FACTORYREACTOR,
@@ -68,6 +95,12 @@ _SITE_MEMORY_SECONDS = 12.0
 appeared. Without it the next step picks the same spot for the next building."""
 
 _ENEMY_MEMORY_SECONDS = 120.0
+_SIGHTING_SHARE = 0.25
+"""Their army counts as seen when this much of it, next to ours, is in sight at
+once. Two Zealots at their natural say nothing about the rest."""
+_FRONT = 0.66
+"""How far along the way to them their army tends to stand, before they have a
+base further out."""
 """How long an enemy unit we lost sight of still counts towards the enemy army
 we plan against. Long enough to remember the army that just beat us back; short
 enough that units which died out of sight stop counting."""
@@ -108,11 +141,20 @@ a dead SCV costs more than the damage its last two hits would have done."""
 _TYPE_MEMORY_SECONDS = 240.0
 """How long an enemy unit counts towards what the enemy army is made of."""
 
+_MINED_OUT_BELOW = 2500
+"""Minerals left at a base when its replacement is due: a full base brings in
+some 900 a minute, and a Command Center takes 71 seconds plus the walk."""
+
 _SCOUT_LEAVE_HEALTH = 18.0
 _SCOUT_HOME_BY = 150.0
 _PATROL_FROM_SECONDS = 60.0
 _BUILDER_NEAR_PROXY = 16.0
 _CHASERS_PER_BUILDER = 2
+_SCVS_PER_PROXY = 8
+_FOLLOW_UNTIL = 270.0
+_FOLLOW_WITHIN = 34.0
+_FOLLOW_AFTER = 2.0
+_FOLLOWERS_MAX = 2
 _GUN_REACHES_BASE = 14.0  # range 7 and the mineral line 7 from the townhall
 _PROXY_WALK_SECONDS = 18.0
 """When the builders of a proxy set out: they arrive as the money does."""
@@ -128,11 +170,15 @@ class MacroExecutor:
     def __init__(self, bot: BotAI):
         self.bot = bot
         self.threat_position: Optional[Point2] = None
+        self.guns: list[Sighting] = []
+        """Finished enemy guns next to our bases."""
+        self._uncovered = 0
         """Centre of the enemy units currently near one of our bases."""
 
         self.threat_melee = 0.0
         """The part of ``base_threat`` that walks, i.e. that SCVs can hit."""
 
+        self._proxy_bunkers = 0
         self._militia: dict[int, float] = {}
         self._militia_calls: list[float] = []
 
@@ -148,6 +194,8 @@ class MacroExecutor:
         self._supply_cache: dict = {}
         self._enemy_types: dict[int, tuple[str, float, float]] = {}
         self._army_seen_at = 0.0
+        self._army_seen_near: Optional[Point2] = None
+        self._army_scans = 0
         self._scout_sent = False
         self._patrol_sent = False
         self._walkers: dict[int, Route] = {}
@@ -162,6 +210,12 @@ class MacroExecutor:
 
         self.proxy_enemy_builders: list = []
         self._tearing_down: Optional[Sighting] = None
+        self._proxy_targets: list = []
+        """What the SCVs tear down, most urgent first: units, or places."""
+        self._finish_it = False
+        self._followers: dict[int, int] = {}
+        """SCVs walking behind an enemy worker in our base, and which one."""
+        self._visitors: dict[int, float] = {}
 
         self.proxy_site: Optional[Point2] = None
         self.proxy_builders_wanted = 0
@@ -169,10 +223,14 @@ class MacroExecutor:
         self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
         self._addon_blocked: set[int] = set()
+        self._reported: set[tuple[str, str]] = set()
+        self._base_tries: dict[tuple[float, float], list[float]] = {}
         # Per-step scratch, rebuilt by ``snapshot``.
         self._claimed: set[int] = set()
         self._rax_free: dict[int, int] = {}
         self._rax_kind: dict[int, str] = {}
+        self._factory_free: dict[int, int] = {}
+        self._factory_kind: dict[int, str] = {}
         self._build_orders: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
@@ -233,8 +291,9 @@ class MacroExecutor:
         ready: Counter = Counter()
         addon_ready: set[int] = set()
         barracks_ready = []
-        techlabs_idle = engineering_bays_idle = starports_idle = 0
-        medivacs = 0
+        factories_ready = []
+        techlabs_idle = engineering_bays_idle = starports_idle = armories_idle = 0
+        medivacs = vikings = 0
         research_orders: set = set()
         for s in b.structures:
             if not s.is_ready:
@@ -245,20 +304,29 @@ class MacroExecutor:
                 addon_ready.add(s.tag)
             if kind_id == U.BARRACKS:
                 barracks_ready.append(s)
+            elif kind_id == U.FACTORY:
+                factories_ready.append(s)
             elif kind_id == U.STARPORT:
                 if s.is_idle:
                     starports_idle += 1
                 else:
-                    medivacs += len(s.orders)
+                    for o in s.orders:
+                        if o.ability.exact_id == AbilityId.STARPORTTRAIN_VIKINGFIGHTER:
+                            vikings += 1
+                        else:
+                            medivacs += 1
             elif kind_id in _RESEARCH_BUILDINGS:
                 if s.is_idle:
                     techlabs_idle += kind_id == U.BARRACKSTECHLAB
                     engineering_bays_idle += kind_id == U.ENGINEERINGBAY
+                    armories_idle += kind_id == U.ARMORY
                 else:
                     research_orders.update(o.ability.exact_id for o in s.orders)
         self._research_orders = research_orders
 
         marines = marauders = 0
+        vehicles: Counter = Counter()
+        vehicle_supply = 0.0
         build_orders: Counter = Counter()
         army: list = []
         hurt: list = []
@@ -278,6 +346,12 @@ class MacroExecutor:
                 army.append(u)
             elif kind_id == U.MEDIVAC:
                 medivacs += 1
+            elif kind_id in (U.VIKINGFIGHTER, U.VIKINGASSAULT):
+                vikings += 1
+            elif kind_id in VEHICLES:
+                vehicles[_VEHICLE_KIND[kind_id]] += 1
+                vehicle_supply += VEHICLES[kind_id]
+                army.append(u)
             elif kind_id == U.SCV and not u.is_idle:
                 for o in u.orders:
                     build_orders[o.ability.exact_id] += 1
@@ -309,14 +383,18 @@ class MacroExecutor:
             self._rax_kind[rax.tag] = kind
             slots += free
 
+        factory_mix = self._read_factories(factories_ready, addon_ready, vehicles)
         townhalls_ready = b.townhalls.ready
         weapons_level = sum(1 for u in _WEAPONS if u in b.state.upgrades)
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
+        vehicle_weapons = sum(1 for u in _VEHICLE_WEAPONS if u in b.state.upgrades)
+        vehicle_armor = sum(1 for u in _VEHICLE_ARMOR if u in b.state.upgrades)
         threat = self.base_threat()
         known = float(self.enemy_army_supply_known())
         proxies, guns, guns_on_base = self._read_enemy_buildings()
         hidden = self._hidden_threat(hurt, army)
 
+        score = b.state.score
         return MacroState(
             minerals=b.minerals,
             vespene=b.vespene,
@@ -330,6 +408,7 @@ class MacroExecutor:
             + sum(g.ideal_harvesters for g in b.gas_buildings.ready),
             bases=townhalls_ready.amount,
             bases_pending=self._pending(U.COMMANDCENTER),
+            bases_mined_out=self._mined_out(townhalls_ready),
             townhalls_idle=townhalls_ready.idle.amount,
             plain_command_centers_idle=b.townhalls(U.COMMANDCENTER).ready.idle.amount,
             orbital_energy_charges=sum(
@@ -348,23 +427,44 @@ class MacroExecutor:
             techlabs_idle=techlabs_idle,
             factories=ready[U.FACTORY],
             factories_pending=self._pending(U.FACTORY),
+            factory_techlabs=factory_mix["techlab"],
+            factory_reactors=factory_mix["reactor"],
+            factories_bare_idle=factory_mix["bare_idle"],
+            factory_techlab_slots_free=factory_mix["techlab_slots"],
+            factory_reactor_slots_free=factory_mix["other_slots"],
+            tanks=vehicles["tanks"],
+            hellions=vehicles["hellions"],
+            thors=vehicles["thors"],
             starports=ready[U.STARPORT],
             starports_pending=self._pending(U.STARPORT),
             starports_idle=starports_idle,
             medivacs=medivacs,
+            vikings=vikings,
+            army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
+            value_killed=score.killed_value_units + score.killed_value_structures,
             engineering_bays=ready[U.ENGINEERINGBAY],
             engineering_bays_pending=self._pending(U.ENGINEERINGBAY),
             engineering_bays_idle=engineering_bays_idle,
             armories=ready[U.ARMORY],
             armories_pending=self._pending(U.ARMORY),
+            armories_idle=armories_idle,
+            vehicle_weapons_level=vehicle_weapons,
+            vehicle_weapons_pending=(
+                vehicle_weapons < 3 and self._researching(_VEHICLE_WEAPONS[vehicle_weapons])
+            ),
+            vehicle_armor_level=vehicle_armor,
+            vehicle_armor_pending=(
+                vehicle_armor < 3 and self._researching(_VEHICLE_ARMOR[vehicle_armor])
+            ),
             bunkers=ready[U.BUNKER],
             bunkers_pending=self._pending(U.BUNKER),
             missile_turrets=ready[U.MISSILETURRET],
             missile_turrets_pending=self._pending(U.MISSILETURRET),
-            army_supply=marines * 1.0 + marauders * 2.0,
+            army_supply=marines * 1.0 + marauders * 2.0 + vehicle_supply,
             garrison_supply=float(sum(s.cargo_used for s in b.structures(U.BUNKER).ready)),
             enemy_army_supply_seen=float(self.enemy_army_supply()),
             enemy_army_supply_known=known,
+            enemy_viking_tech=self.memory is not None and self.memory.has_any(VIKING_PREY_TECH),
             marines=marines,
             marauders=marauders,
             stimpack_done=UpgradeId.STIMPACK in b.state.upgrades,
@@ -386,12 +486,43 @@ class MacroExecutor:
             enemy_composition=self._composition(),
             enemy_army_unseen_seconds=float(b.time) - self._army_seen_at,
             proxies=proxies,
+            proxies_uncovered=self._uncovered,
             proxy_guns=guns,
             proxy_guns_on_base=guns_on_base,
+            proxy_bunkers=self._proxy_bunkers,
             enemy_base_known=bool(b.enemy_structures),
             scout_sent=self._scout_sent,
             game_seconds=float(b.time),
         )
+
+    def _read_factories(self, factories: list, addon_ready: set[int], vehicles: Counter) -> Counter:
+        """Add-ons and free slots of the finished Factories. Adds what they are
+        making to ``vehicles``, so the planner does not order it twice."""
+        mix: Counter = Counter()
+        self._factory_free, self._factory_kind = {}, {}
+        for factory in factories:
+            orders = len(factory.orders)
+            for order in factory.orders:
+                name = order.ability.exact_id.name
+                for word, kind in (("SIEGETANK", "tanks"), ("HELL", "hellions"), ("THOR", "thors")):
+                    vehicles[kind] += word in name
+            mix["reactor"] += factory.has_reactor
+            mix["techlab"] += factory.has_techlab
+            if factory.add_on_tag and factory.add_on_tag not in addon_ready:
+                kind, free = "building_addon", 0
+            elif factory.has_reactor:
+                kind, free = "reactor", max(0, 2 - orders)
+                mix["other_slots"] += free
+            elif factory.has_techlab:
+                kind, free = "techlab", int(orders == 0)
+                mix["techlab_slots"] += free
+            else:
+                kind, free = "bare", int(orders == 0)
+                blocked = factory.tag in self._addon_blocked
+                mix["other_slots" if blocked else "bare_idle"] += free
+            self._factory_free[factory.tag] = free
+            self._factory_kind[factory.tag] = kind
+        return mix
 
     def _read_enemy_buildings(self) -> tuple[int, int, int]:
         """Update the memory of enemy buildings and the read of the opening.
@@ -400,6 +531,11 @@ class MacroExecutor:
         b = self.bot
         self.proxy_target = None
         self.proxy_enemy_builders = []
+        self._proxy_bunkers = 0
+        self._proxy_targets = []
+        self._finish_it = False
+        self.guns = []
+        self._uncovered = 0
         if self.memory is None:
             return 0, 0, 0
         now = float(b.time)
@@ -423,14 +559,27 @@ class MacroExecutor:
         proxies = self.memory.proxies()
         if not proxies:
             return 0, 0, 0
-        first = self._tearing_down = first_target(
-            proxies, self.memory.home, self._tearing_down
+        guns = self.guns = armed(proxies, self.memory.lost_pylons)
+        going_up = uncovered(proxies, guns)
+        self._uncovered = len(going_up)
+        standing = {(s.position.x, s.position.y): s for s in visible}
+        at_it = standing.get((self._tearing_down.x, self._tearing_down.y)) if self._tearing_down else None
+        self._finish_it = at_it is not None and nearly_down(
+            at_it.health + at_it.shield,
+            sum(w.tag in self._militia and w.distance_to(at_it) < at_it.radius + 2.0 for w in b.workers),
         )
-        spot = Point2((first.x, first.y))
-        self.proxy_target = next((s for s in visible if s.position.distance_to(spot) < 1.0), spot)
+        order = tear_down_order(
+            going_up or proxies, self.memory.home, self._tearing_down, self.memory.lost_pylons
+        )
+        if self._finish_it:
+            order = [self._tearing_down] + [p for p in order if (p.x, p.y) != (at_it.position.x, at_it.position.y)]
+        self._tearing_down = order[0]
+        self._proxy_targets = [standing.get((p.x, p.y), Point2((p.x, p.y))) for p in order]
+        spot = Point2((order[0].x, order[0].y))
+        self.proxy_target = self._proxy_targets[0]
         if self.threat_position is None:
             self.threat_position = spot
-        guns = armed(proxies)
+        self._proxy_bunkers = sum(g.name == "BUNKER" for g in guns)
         self._find_proxy_builders([Point2((p.x, p.y)) for p in proxies])
         on_base = sum(
             g.name in STORMABLE
@@ -550,6 +699,7 @@ class MacroExecutor:
         """
         b = self.bot
         now = b.time
+        in_sight = []
         for unit in b.enemy_units:
             if unit.is_snapshot or unit.is_structure or unit.type_id in _ENEMY_WORKERS:
                 continue
@@ -560,7 +710,12 @@ class MacroExecutor:
                 self._enemy_memory[unit.tag] = (cost, now)
                 self._enemy_types[unit.tag] = (unit.type_id.name, cost, now)
                 if unit.type_id != U.QUEEN:
-                    self._army_seen_at = now
+                    in_sight.append((cost, unit.position))
+        if in_sight and sum(c for c, _ in in_sight) >= _SIGHTING_SHARE * b.supply_army:
+            self._army_seen_at = now
+            middle = Point2.center([p for _, p in in_sight])
+            if middle.distance_to(b.enemy_start_locations[0]) < middle.distance_to(b.start_location):
+                self._army_seen_near = middle
         stale = [
             tag
             for tag, (_, seen) in self._enemy_memory.items()
@@ -690,24 +845,36 @@ class MacroExecutor:
     async def execute(self, intents: list[Intent], state: MacroState) -> None:
         """Issue one order per intent, in priority order.
 
-        Failures are silent by design: an intent that cannot be placed this
-        frame will simply be re-proposed next frame. Raising here would end the
-        match over a transient condition like a blocked build site.
+        A failure never ends the match: an intent that cannot be placed this
+        frame will simply be re-proposed next frame. Each kind is printed once,
+        so that a fault in our own code does not go unnoticed.
         """
         try:
             self._muster(intents.count(Intent.MILITIA))
-        except Exception:
-            pass
+        except Exception as exc:
+            self._report("militia", exc)
         try:
             self._walk()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._report("scouting", exc)
+        try:
+            self._follow_visitors()
+        except Exception as exc:
+            self._report("following visitors", exc)
         for intent in intents:
             try:
                 await self._execute_one(intent, state)
-            except Exception:
+            except Exception as exc:
                 # A single failed order must never forfeit the game.
-                continue
+                self._report(intent.name, exc)
+
+    def _report(self, part: str, exc: Exception) -> None:
+        """Print a failure the first time this part fails in this way."""
+        kind = (part, type(exc).__name__)
+        if kind not in self._reported:
+            self._reported.add(kind)
+            print(f"MACRO: {part} failed, the game goes on", flush=True)
+            traceback.print_exception(exc)
 
     async def _execute_one(self, intent: Intent, state: MacroState) -> None:
         b = self.bot
@@ -731,6 +898,11 @@ class MacroExecutor:
 
         elif intent is Intent.SCAN:
             self._scan()
+
+        elif intent is Intent.SCAN_ARMY:
+            spots = self._army_spots()
+            self._scan(spots[self._army_scans % len(spots)])
+            self._army_scans += 1
 
         elif intent is Intent.BUILD_SUPPLY:
             await self._build_at(U.SUPPLYDEPOT, await self._depot_site())
@@ -765,23 +937,16 @@ class MacroExecutor:
 
         elif intent is Intent.EXPAND:
             if b.can_afford(U.COMMANDCENTER):
-                await b.expand_now()
+                await self._expand()
 
-        elif intent in (Intent.BUILD_TECHLAB, Intent.BUILD_REACTOR):
-            addon = U.BARRACKSTECHLAB if intent is Intent.BUILD_TECHLAB else U.BARRACKSREACTOR
-            for rax in b.structures(U.BARRACKS).ready:
-                if (
-                    self._rax_kind.get(rax.tag) == "bare"
-                    and self._rax_free.get(rax.tag, 0) > 0
-                    and rax.tag not in self._addon_blocked
-                    and b.can_afford(addon)
-                ):
-                    rax.build(addon)
-                    self._rax_free[rax.tag] = 0
-                    self._addon_attempts[rax.tag] += 1
-                    if self._addon_attempts[rax.tag] >= _ADDON_ATTEMPTS:
-                        self._addon_blocked.add(rax.tag)
-                    return
+        elif intent is Intent.BUILD_TECHLAB:
+            self._build_addon(U.BARRACKS, U.BARRACKSTECHLAB, self._rax_kind, self._rax_free)
+        elif intent is Intent.BUILD_REACTOR:
+            self._build_addon(U.BARRACKS, U.BARRACKSREACTOR, self._rax_kind, self._rax_free)
+        elif intent is Intent.BUILD_FACTORY_TECHLAB:
+            self._build_addon(U.FACTORY, U.FACTORYTECHLAB, self._factory_kind, self._factory_free)
+        elif intent is Intent.BUILD_FACTORY_REACTOR:
+            self._build_addon(U.FACTORY, U.FACTORYREACTOR, self._factory_kind, self._factory_free)
 
         elif intent is Intent.RESEARCH_STIMPACK:
             self._research(U.BARRACKSTECHLAB, UpgradeId.STIMPACK)
@@ -796,10 +961,26 @@ class MacroExecutor:
             if state.infantry_armor_level < 3:
                 self._research(U.ENGINEERINGBAY, _ARMOR[state.infantry_armor_level])
 
-        elif intent is Intent.TRAIN_MEDIVAC:
+        elif intent is Intent.RESEARCH_VEHICLE_WEAPONS:
+            if state.vehicle_weapons_level < 3:
+                self._research(U.ARMORY, _VEHICLE_WEAPONS[state.vehicle_weapons_level])
+        elif intent is Intent.RESEARCH_VEHICLE_ARMOR:
+            if state.vehicle_armor_level < 3:
+                self._research(U.ARMORY, _VEHICLE_ARMOR[state.vehicle_armor_level])
+
+        elif intent is Intent.TRAIN_TANK:
+            self._train_from_factory(U.SIEGETANK, ("techlab",))
+        elif intent is Intent.TRAIN_THOR:
+            self._train_from_factory(U.THOR, ("techlab",))
+        elif intent is Intent.TRAIN_HELLION:
+            unit = U.HELLIONTANK if state.armories else U.HELLION
+            self._train_from_factory(unit, ("reactor", "bare"))
+
+        elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING):
+            unit = U.VIKINGFIGHTER if intent is Intent.TRAIN_VIKING else U.MEDIVAC
             for port in b.structures(U.STARPORT).ready.idle:
-                if port.tag not in self._claimed and b.can_afford(U.MEDIVAC):
-                    port.train(U.MEDIVAC)
+                if port.tag not in self._claimed and b.can_afford(unit):
+                    port.train(unit)
                     self._claimed.add(port.tag)
                     return
 
@@ -812,16 +993,39 @@ class MacroExecutor:
         elif intent is Intent.SCOUT:
             self._scout()
 
+    def _build_addon(self, building: UnitTypeId, addon: UnitTypeId, kinds: dict, free: dict) -> None:
+        b = self.bot
+        for host in b.structures(building).ready:
+            if (
+                kinds.get(host.tag) == "bare"
+                and free.get(host.tag, 0) > 0
+                and host.tag not in self._addon_blocked
+                and b.can_afford(addon)
+            ):
+                host.build(addon)
+                free[host.tag] = 0
+                self._addon_attempts[host.tag] += 1
+                if self._addon_attempts[host.tag] >= _ADDON_ATTEMPTS:
+                    self._addon_blocked.add(host.tag)
+                return
+
     def _train_from_barracks(self, unit: UnitTypeId, kinds: tuple[str, ...]) -> None:
+        self._train_from(U.BARRACKS, unit, kinds, self._rax_kind, self._rax_free)
+
+    def _train_from_factory(self, unit: UnitTypeId, kinds: tuple[str, ...]) -> None:
+        self._train_from(U.FACTORY, unit, kinds, self._factory_kind, self._factory_free)
+
+    def _train_from(self, building: UnitTypeId, unit: UnitTypeId, kinds: tuple[str, ...],
+                    kind_of: dict, free: dict) -> None:
         b = self.bot
         if not b.can_afford(unit):
             return
-        barracks = b.structures(U.BARRACKS).ready
+        hosts = b.structures(building).ready
         for kind in kinds:
-            for rax in barracks:
-                if self._rax_kind.get(rax.tag) == kind and self._rax_free.get(rax.tag, 0) > 0:
-                    rax.train(unit)
-                    self._rax_free[rax.tag] -= 1
+            for host in hosts:
+                if kind_of.get(host.tag) == kind and free.get(host.tag, 0) > 0:
+                    host.train(unit)
+                    free[host.tag] -= 1
                     return
 
     def _research(self, building: UnitTypeId, upgrade: UpgradeId) -> None:
@@ -833,6 +1037,96 @@ class MacroExecutor:
                 lab.research(upgrade)
                 self._claimed.add(lab.tag)
                 return
+
+    def _mined_out(self, townhalls) -> int:
+        """Bases that will be out of minerals before a replacement started now
+        is mining."""
+        fields = self.bot.mineral_field
+        return sum(
+            sum(m.mineral_contents for m in fields.closer_than(10.0, th)) < _MINED_OUT_BELOW
+            for th in townhalls
+        )
+
+    async def _expand(self) -> None:
+        b = self.bot
+        if b.townhalls.amount < 2:
+            await b.expand_now()
+            return
+        now = float(b.time)
+        for site in await self._base_sites():
+            spot = Point2((site.x, site.y))
+            if not await b.can_place_single(U.COMMANDCENTER, spot):
+                continue
+            worker = b.select_build_worker(spot)
+            if worker is None:
+                return
+            worker.build(U.COMMANDCENTER, spot)
+            self._base_tries.setdefault((site.x, site.y), []).append(now)
+            return
+
+    async def _base_sites(self) -> list[Site]:
+        """Spots for another base, best first."""
+        b = self.bot
+        free = [
+            p for p in b.expansion_locations_list
+            if not any(th.distance_to(p) < b.EXPANSION_GAP_THRESHOLD for th in b.townhalls)
+        ]
+        if not free:
+            return []
+        paths = await b.client.query_pathings([[b.game_info.player_start_location, p] for p in free])
+        return rank_sites(
+            [
+                Site(p.x, p.y, d, b.mineral_field.closer_than(10.0, p).amount)
+                for p, d in zip(free, paths) if d
+            ],
+            self._enemy_spots(), self._base_tries, float(b.time),
+        )
+
+    def _enemy_spots(self) -> list[tuple[float, float]]:
+        b = self.bot
+        return [
+            (u.position.x, u.position.y)
+            for u in (*b.enemy_structures, *b.enemy_units)
+            if u.is_structure or u.can_attack_ground
+        ]
+
+    async def mine(self) -> None:
+        """Give SCVs that ``distribute_workers`` leaves standing something to do.
+
+        It only knows patches next to a finished base. Once those are gone the
+        SCVs mine at the spot of the next base and carry the minerals home, and
+        come back when a base has room again.
+        """
+        b = self.bot
+        halls = b.townhalls.ready
+        if not halls or not b.mineral_field:
+            return
+        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
+        home = {
+            m.tag: th for th in halls for m in b.mineral_field.closer_than(10.0, th)
+        }
+        far = {m.tag for m in b.mineral_field} - set(home)
+        away = [
+            w for w in b.workers
+            if w.tag not in busy and w.is_gathering and w.order_target in far
+        ]
+        for th in halls:
+            patches = [m for m in b.mineral_field if home.get(m.tag) is th]
+            for _ in range(-th.surplus_harvesters if patches else 0):
+                if not away:
+                    break
+                worker = min(away, key=lambda w: (w.distance_to(th), w.tag))
+                away.remove(worker)
+                worker.gather(max(patches, key=lambda m: m.mineral_contents))
+        idle = [w for w in b.workers.idle if w.tag not in busy]
+        if home or not idle:
+            return
+        sites = await self._base_sites()
+        if not sites:
+            return
+        patches = b.mineral_field.closer_than(10.0, Point2((sites[0].x, sites[0].y)))
+        for i, worker in enumerate(idle):
+            worker.gather(patches[i % patches.amount])
 
     def _call_mule(self) -> None:
         b = self.bot
@@ -850,12 +1144,24 @@ class MacroExecutor:
                 self._claimed.add(oc.tag)
                 return
 
-    def _scan(self) -> None:
-        target = self.scan_target
+    def _army_spots(self) -> list[Point2]:
+        """Where their army may be standing, the likeliest first."""
+        b = self.bot
+        home, enemy = b.start_location, b.enemy_start_locations[0]
+        first = self._army_seen_near or home.towards(enemy, home.distance_to(enemy) * _FRONT)
+        bases = [t.position for t in b.enemy_structures if t.type_id.name in TOWNHALLS]
+        front = min(bases, key=lambda p: p.distance_to(home), default=None)
+        if front is None or front.distance_to(enemy) < 5.0:
+            front = self.enemy_natural or enemy
+        return [first, front]
+
+    def _scan(self, target: Optional[Point2] = None) -> None:
+        target = target or self.scan_target
         if target is None:
             # Nothing hidden: this is a look at what the enemy is making. Their
-            # natural and main in turn; the army stands near one of them.
-            spots = [p for p in (self.enemy_natural, self.bot.enemy_start_locations[0]) if p]
+            # main, where the tech is, and natural in turn; the army stands
+            # near one of them.
+            spots = [p for p in (self.bot.enemy_start_locations[0], self.enemy_natural) if p]
             target = spots[self._recon_scans % len(spots)]
             self._recon_scans += 1
         for oc in self.bot.townhalls(U.ORBITALCOMMAND).ready:
@@ -930,7 +1236,7 @@ class MacroExecutor:
 
     def _free_worker(self, near: Point2):
         """A worker that is mining, not carrying anything if there is one."""
-        busy = set(self._walkers) | set(self._militia) | set(self._proxy_builders)
+        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
         free = [
             w for w in self.bot.workers
             if w.tag not in busy and not w.is_constructing_scv and (w.is_gathering or w.is_idle)
@@ -1006,8 +1312,11 @@ class MacroExecutor:
         b = self.bot
         workers = {w.tag: w for w in b.workers}
         target = self.threat_position
-        if self.proxy_target is not None and self.threat_melee <= 0.0:
+        tearing_down = bool(self._proxy_targets) and self.threat_melee <= 0.0
+        if tearing_down:
             target = self.proxy_target
+            if self._finish_it:
+                wanted = max(wanted, len(self._militia))
         if wanted <= 0 or target is None:
             self._stand_down(workers, list(self._militia))
             return
@@ -1033,6 +1342,7 @@ class MacroExecutor:
                     for w in workers.values()
                     if w.tag not in self._militia
                     and w.tag not in self._walkers
+                    and w.tag not in self._followers
                     and not w.is_constructing_scv
                     and w.health >= _MILITIA_JOIN_HEALTH
                 ),
@@ -1050,11 +1360,49 @@ class MacroExecutor:
                 free = [workers[t] for t in self._militia if t not in chase]
                 free.sort(key=lambda w: w.distance_to(builder))
                 chase.update((w.tag, builder) for w in free[:_CHASERS_PER_BUILDER])
+        goals = self._proxy_targets if tearing_down else [target]
+        share = share_out(
+            {t: tuple(workers[t].position) for t in self._militia if t not in chase},
+            [(g.x, g.y) if isinstance(g, Point2) else tuple(g.position) for g in goals],
+            _SCVS_PER_PROXY,
+        )
         for tag, last in self._militia.items():
             worker = workers[tag]
             if worker.is_idle or now - last >= _MILITIA_REORDER_SECONDS:
-                worker.attack(chase.get(tag, target))
+                worker.attack(chase[tag] if tag in chase else goals[share[tag]])
                 self._militia[tag] = now
+
+    def _follow_visitors(self) -> None:
+        """Put one SCV behind each Protoss Probe that stays in our base early.
+
+        What it builds is then seen as it is placed. A Photon Cannon takes 29
+        seconds and the SCVs need most of that, so it is the first ten that
+        decide.
+        """
+        b = self.bot
+        now = float(b.time)
+        probes = {} if now > _FOLLOW_UNTIL else {
+            e.tag: e for e in b.enemy_units.of_type(U.PROBE)
+            if not e.is_snapshot and e.distance_to(b.start_location) < _FOLLOW_WITHIN
+        }
+        for tag in probes:
+            self._visitors.setdefault(tag, now)
+        workers = {w.tag: w for w in b.workers}
+        gone = [t for t, e in self._followers.items() if t not in workers or e not in probes]
+        self._stand_down(workers, [t for t in gone if t in workers])
+        for t in gone:
+            del self._followers[t]
+        for tag, probe in probes.items():
+            if (
+                tag not in self._followers.values() and now - self._visitors[tag] >= _FOLLOW_AFTER
+                and len(self._followers) < _FOLLOWERS_MAX
+            ):
+                worker = self._free_worker(probe.position)
+                if worker is not None:
+                    self._followers[worker.tag] = tag
+        for t, e in self._followers.items():
+            if e in probes:
+                workers[t].attack(probes[e])
 
     def _stand_down(self, workers: dict, tags: list[int]) -> None:
         b = self.bot
@@ -1088,7 +1436,7 @@ class MacroExecutor:
             return
         builders = [w for w in b.workers if w.is_constructing_scv]
         for s in b.structures.not_ready:
-            if s.type_id in _ADDONS:
+            if s.type_id in _ADDONS or self._under_fire(s.position):
                 continue
             if any(w.position.distance_to(s.position) < s.radius + 2.5 for w in builders):
                 continue
@@ -1100,6 +1448,10 @@ class MacroExecutor:
     # placement
     # ------------------------------------------------------------------
 
+    def _under_fire(self, p: Point2) -> bool:
+        """Would an SCV building here be shot at by a gun next to our base?"""
+        return under_fire(p.x, p.y, self.guns, margin=1.5)
+
     def _site_taken(self, key: tuple[float, float]) -> bool:
         now = self.bot.time
         self._recent_sites = {
@@ -1109,7 +1461,7 @@ class MacroExecutor:
 
     async def _build_at(self, building: UnitTypeId, site: Optional[Point2]) -> None:
         b = self.bot
-        if site is None or not b.can_afford(building):
+        if site is None or not b.can_afford(building) or self._under_fire(site):
             return
         worker = b.select_build_worker(site)
         if worker is None:
@@ -1146,7 +1498,10 @@ class MacroExecutor:
         if ramp is not None:
             try:
                 for pos in ramp.corner_depots:
-                    if not b.structures.closer_than(1.0, pos) and not self._site_taken((pos.x, pos.y)):
+                    if (
+                        not b.structures.closer_than(1.0, pos)
+                        and not self._site_taken((pos.x, pos.y)) and not self._under_fire(pos)
+                    ):
                         return pos
             except Exception:
                 pass
@@ -1156,7 +1511,7 @@ class MacroExecutor:
         candidates = [
             Point2(p)
             for p in placement.depot_sites((hall_pos.x, hall_pos.y), resources, origin)
-            if not self._site_taken(p)
+            if not self._site_taken(p) and not self._under_fire(Point2(p))
         ]
         if candidates:
             ok = await b.can_place(U.SUPPLYDEPOT, candidates)
@@ -1201,6 +1556,11 @@ class MacroExecutor:
             return await b.find_placement(U.MISSILETURRET, near, max_distance=5, placement_step=1)
         return None
 
+    def _open_cell(self, x: int, y: int) -> bool:
+        """Can units walk on this cell now? The game's grid has the buildings."""
+        grid = self.bot.game_info.pathing_grid
+        return 0 <= x < grid.width and 0 <= y < grid.height and grid[(x, y)] == 1
+
     async def _production_site(self, building: UnitTypeId) -> Optional[Point2]:
         """A lattice site with room for an add-on and a lane to walk out by."""
         b = self.bot
@@ -1213,26 +1573,29 @@ class MacroExecutor:
             for s in b.structures
             if s.type_id in (U.BARRACKS, U.FACTORY, U.STARPORT, U.ENGINEERINGBAY, U.ARMORY)
         ] + list(self._recent_sites)
-        candidates = [
-            Point2(p)
-            for p in placement.production_sites(origin)
-            if not self._site_taken(p)
-            and not placement.in_mineral_line(p, hall, resources)
-            and not any(placement.footprints_clash(p, q) for q in existing)
-        ]
-        if candidates:
-            ok = await b.can_place(building, candidates)
-            candidates = [p for p, good in zip(candidates, ok) if good]
-        if candidates:
-            # The add-on spot must be free too, even for buildings that take no
-            # add-on: it keeps the lattice regular and the lanes open.
-            ok = await b.can_place(
-                U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
-            )
-            for pos, good in zip(candidates, ok):
-                if good:
-                    return pos
-        # The lattice is full or the terrain is awkward: let the API search.
+        # The lattice first; when it is full or the terrain is awkward, any
+        # spot near it.
+        for sites in (placement.production_sites(origin), placement.nearby_sites(origin)):
+            candidates = [
+                Point2(p)
+                for p in sites
+                if not self._site_taken(p) and not self._under_fire(Point2(p))
+                and not placement.in_mineral_line(p, hall, resources)
+                and not any(placement.footprints_clash(p, q) for q in existing)
+            ]
+            if candidates:
+                ok = await b.can_place(building, candidates)
+                candidates = [p for p, good in zip(candidates, ok) if good]
+            if candidates:
+                # The add-on spot must be free too, even for buildings that take
+                # no add-on: it keeps the lattice regular and the lanes open.
+                ok = await b.can_place(
+                    U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
+                )
+                for pos, good in zip(candidates, ok):
+                    if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell):
+                        return pos
+        # Nothing suitable: let the API search.
         return await b.find_placement(
             building, Point2(origin), max_distance=30, placement_step=4, addon_place=True
         )

@@ -23,6 +23,7 @@ from typing import Optional, Sequence
 
 from bot.common.unit_types import UnitBucket, UnitView, Vec2, classify
 from bot.micro.actions import ACTION_DIM, MicroAction
+from bot.micro.actions import compass as _compass
 from bot.micro.encoder import health_fraction
 
 # Squared distances are compared throughout to avoid needless square roots in
@@ -167,38 +168,3 @@ def _is_stimmed(unit: UnitView) -> bool:
         return bool(flag)
     buffs = getattr(unit, "buffs", None) or ()
     return any("STIM" in str(getattr(b, "name", b)).upper() for b in buffs)
-
-
-# Compass sectors, ordered to match MicroAction.MOVE_*. Each move action covers
-# a 45-degree sector; we pick the one whose centre is closest to the desired
-# heading. Doing this with comparisons rather than atan2 keeps it exact at the
-# axis-aligned cases that come up most often.
-_SECTORS: tuple[tuple[float, float, int], ...] = (
-    (0.0, 1.0, int(MicroAction.MOVE_N)),
-    (0.7071067811865476, 0.7071067811865476, int(MicroAction.MOVE_NE)),
-    (1.0, 0.0, int(MicroAction.MOVE_E)),
-    (0.7071067811865476, -0.7071067811865476, int(MicroAction.MOVE_SE)),
-    (0.0, -1.0, int(MicroAction.MOVE_S)),
-    (-0.7071067811865476, -0.7071067811865476, int(MicroAction.MOVE_SW)),
-    (-1.0, 0.0, int(MicroAction.MOVE_W)),
-    (-0.7071067811865476, 0.7071067811865476, int(MicroAction.MOVE_NW)),
-)
-
-
-def _compass(dx: float, dy: float) -> int:
-    """Nearest of the eight move actions to the heading ``(dx, dy)``.
-
-    A zero vector -- two units occupying the same point, which the engine does
-    allow briefly -- falls back to HOLD rather than picking an arbitrary
-    direction.
-    """
-    norm = (dx * dx + dy * dy) ** 0.5
-    if norm == 0.0:
-        return int(MicroAction.HOLD)
-    ux, uy = dx / norm, dy / norm
-    best, best_dot = int(MicroAction.HOLD), -2.0
-    for sx, sy, action in _SECTORS:
-        dot = ux * sx + uy * sy
-        if dot > best_dot:
-            best, best_dot = action, dot
-    return best

@@ -1,0 +1,474 @@
+{
+  "name": "cheatmoney-terran-standard_11637ea",
+  "generated_at": "2026-12-26T02:25:04+00:00",
+  "config": {
+    "name": "cheatmoney-terran-standard_11637ea",
+    "arms": [
+      {
+        "label": "standard",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_models/n1_94b2def.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE"
+    ],
+    "races": [
+      "Terran"
+    ],
+    "difficulties": [
+      "CheatMoney"
+    ],
+    "games_per_cell": 15,
+    "game_time_limit": 1800,
+    "ai_build": "Macro"
+  },
+  "planned_games": 30,
+  "finished_games": 30,
+  "errored_games": 0,
+  "arms": [
+    {
+      "label": "standard",
+      "played": 30,
+      "wins": 8,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.26666666666666666,
+      "ci_low": 0.14182495553910618,
+      "ci_high": 0.4444830204431169,
+      "median_game_seconds": 955.5357142857143,
+      "results": [
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 882.5,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 965.8928571428572,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1267.142857142857,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 962.8571428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 773.75,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 958.9285714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__005.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|005"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1741.4285714285716,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__006.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|006"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 847.5,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__007.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|007"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 710.3571428571429,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__008.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|008"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 967.1428571428572,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__009.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|009"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 956.9642857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__010.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|010"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1526.607142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__011.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|011"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 863.9285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__012.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|012"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1015.7142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__013.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|013"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1025.1785714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/standard__AutomatonLE__Terran__CheatMoney__014.SC2Replay",
+          "details": {
+            "match_id": "standard|AutomatonLE|Terran|CheatMoney|014"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 985.1785714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1448.9285714285716,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 981.4285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 886.9642857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__003.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|003"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 920.0000000000001,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__004.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|004"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 954.1071428571429,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__005.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|005"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 949.6428571428572,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__006.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|006"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 853.5714285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__007.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|007"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 903.3928571428572,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__008.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|008"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 750.3571428571429,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__009.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|009"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 986.9642857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__010.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|010"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 842.3214285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__011.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|011"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 864.6428571428572,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__012.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|012"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1209.8214285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__013.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|013"
+          }
+        },
+        {
+          "opponent": "Terran/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 895.1785714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/standard__KairosJunctionLE__Terran__CheatMoney__014.SC2Replay",
+          "details": {
+            "match_id": "standard|KairosJunctionLE|Terran|CheatMoney|014"
+          }
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "cell": "AutomatonLE vs Terran/CheatMoney",
+      "label": "standard",
+      "played": 15,
+      "wins": 6,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.4,
+      "ci_low": 0.1982422808259466,
+      "ci_high": 0.642535572434923,
+      "median_game_seconds": 962.8571428571429
+    },
+    {
+      "cell": "KairosJunctionLE vs Terran/CheatMoney",
+      "label": "standard",
+      "played": 15,
+      "wins": 2,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.13333333333333333,
+      "ci_low": 0.0373604698913593,
+      "ci_high": 0.3788249920651624,
+      "median_game_seconds": 920.0000000000001
+    }
+  ],
+  "comparisons": [],
+  "errors": [],
+  "meta": {
+    "code": {
+      "code_dir": "/home/user/sc2/eval_snapshots/11637ea",
+      "bot_hash": "57c291e9dfe242556447a7e3a9b30cf0efa0b7a9eb49a8bb44b8ce3dba439417",
+      "commit": null
+    },
+    "models": {
+      "standard": "eb74a55822f859e28f91945833ef839250387b27fc0f3c559a6c234ebd7fcb4b"
+    },
+    "started_at": "2026-12-26T00:59:20+00:00"
+  }
+}

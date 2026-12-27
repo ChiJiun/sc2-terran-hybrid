@@ -12,7 +12,9 @@ import numpy as np
 from bot.tactics.army import (
     ENEMY_RADIUS,
     FIGHT_RADIUS,
+    Guns,
     Hunt,
+    Sweep,
     Regroup,
     Role,
     Squads,
@@ -216,6 +218,32 @@ def test_a_found_building_interrupts_the_tour_and_restarts_it():
     assert h.target((60.0, 60.0), [], ENEMY_START, EXPANSIONS) == ENEMY_START
 
 
+def test_a_building_behind_siege_tanks_is_left_for_later():
+    near, far = (20.0, 0.0), (0.0, 45.0)
+    guns = [(22.0, 3.0), (24.0, 0.0)]
+    hunt = Hunt()
+    assert hunt.target((0.0, 0.0), [near, far], ENEMY_START, EXPANSIONS) == near
+    assert hunt.target((0.0, 0.0), [near, far], ENEMY_START, EXPANSIONS, guns=guns) == far
+    # It is still attacked when nothing else is in reach.
+    assert hunt.target((0.0, 0.0), [near], ENEMY_START, EXPANSIONS, guns=guns) == near
+    assert hunt.target((0.0, 0.0), [near, (0.0, 95.0)], ENEMY_START, EXPANSIONS, guns=guns) == near
+
+
+def test_dug_in_tanks_are_remembered_until_they_are_known_to_be_gone():
+    dark, lit = (lambda x, y: False), (lambda x, y: True)
+    guns = Guns()
+    guns.update([(1, 5.0, 5.0), (2, 9.0, 9.0)], [], lit, 10.0)
+    guns.update([], [], dark, 20.0)
+    assert guns.spots == [(5.0, 5.0), (9.0, 9.0)]
+    guns.update([], [2], dark, 21.0)  # seen driving elsewhere
+    assert guns.spots == [(5.0, 5.0)]
+    guns.update([], [], lit, 22.0)  # we look, and it is not there
+    assert guns.spots == []
+    guns.update([(3, 1.0, 1.0)], [], lit, 30.0)
+    guns.update([], [], dark, 200.0)
+    assert guns.spots == []
+
+
 def test_hunt_is_deterministic_on_ties():
     a = Hunt().target((0.0, 0.0), [(5.0, 0.0), (0.0, 5.0)], ENEMY_START, EXPANSIONS)
     b = Hunt().target((0.0, 0.0), [(0.0, 5.0), (5.0, 0.0)], ENEMY_START, EXPANSIONS)
@@ -262,3 +290,45 @@ def test_healers_do_not_overshoot_home_when_the_fight_is_on_top_of_it():
     xy = as_xy([(11, 10), (12, 10)])
     x, y = support_point(xy, np.array([True, True]), (10.0, 10.0), standoff=3.0)
     assert (x, y) == (11.5, 10.0)
+
+
+def test_an_army_that_cannot_reach_a_stop_goes_on_to_the_next():
+    """Forty units do not fit around one point: their middle stayed 9 away and
+    a won game was called a draw."""
+    h = Hunt(patience=10.0)
+    stuck = (150.0, 141.0)
+    seen = [h.target(stuck, [], ENEMY_START, EXPANSIONS, now=float(t)) for t in range(13)]
+    assert seen[0] == ENEMY_START
+    assert seen[9] == ENEMY_START
+    assert seen[-1] == (140.0, 130.0)
+
+
+def test_a_slow_army_is_not_a_stuck_one():
+    h = Hunt(patience=10.0)
+    for t in range(60):
+        assert h.target((20.0 + 1.5 * t, 150.0), [], ENEMY_START, EXPANSIONS, now=float(t)) == ENEMY_START
+
+
+def test_a_fight_on_the_way_does_not_count_as_being_stuck():
+    h = Hunt(patience=10.0)
+    h.target((100.0, 100.0), [], ENEMY_START, EXPANSIONS, now=0.0)
+    assert h.target((100.0, 100.0), [], ENEMY_START, EXPANSIONS, now=60.0) == ENEMY_START
+
+
+def test_the_sweep_sends_units_to_different_places():
+    s = Sweep(size=3)
+    at = {t: (20.0, 20.0) for t in range(1, 9)}
+    first = s.targets(at, 3, ENEMY_START, EXPANSIONS, 0.0)
+    assert len(first) == 3 and len(set(first.values())) == 3
+    # The same units keep going, and one that died is replaced.
+    again = s.targets(at, 3, ENEMY_START, EXPANSIONS, 1.0)
+    assert again == first
+    lost = next(iter(first))
+    left = {t: p for t, p in at.items() if t != lost}
+    after = s.targets(left, 3, ENEMY_START, EXPANSIONS, 2.0)
+    assert len(after) == 3 and lost not in after
+    assert set(after.values()) == set(first.values())
+
+
+def test_the_sweep_leaves_a_small_army_together():
+    assert Sweep().targets({1: (0.0, 0.0)}, 0, ENEMY_START, EXPANSIONS, 0.0) == {}

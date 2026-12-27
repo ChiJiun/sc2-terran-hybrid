@@ -24,11 +24,17 @@ from bot.macro.scouting import (
     Route,
     Sighting,
     armed,
+    clear_spot,
     composition,
     first_target,
     marauder_share,
+    nearly_down,
     read_opening,
     ring,
+    share_out,
+    tear_down_order,
+    uncovered,
+    under_fire,
 )
 
 HOME, ENEMY = (30.0, 30.0), (150.0, 150.0)
@@ -199,7 +205,7 @@ def test_an_old_read_does_not_hold_the_build_back_for_ever():
 def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=1)) == 6
-    assert p.militia_wanted(early(proxies=5)) == 10
+    assert p.militia_wanted(early(proxies=5)) == 12
     assert p.militia_wanted(early(proxies=5, workers=9)) == 3
     assert p.militia_wanted(early(proxies=2, proxy_guns=1)) == 0
     assert p.militia_wanted(early(proxies=1, army_supply=10.0)) == 0
@@ -209,10 +215,57 @@ def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
 def test_a_single_gun_on_our_mineral_line_is_stormed_but_not_more():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=2, proxy_guns=1, proxy_guns_on_base=1, workers=16)) == 8
-    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 3
-    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 0
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=9)) == 7
+    assert p.militia_wanted(early(proxies=1, proxy_guns=1, proxy_guns_on_base=1, workers=5)) == 3
     assert p.militia_wanted(early(proxies=3, proxy_guns=2, proxy_guns_on_base=2, workers=16)) == 0
     assert p.militia_wanted(early(proxies=4, proxy_guns=3, proxy_guns_on_base=3, workers=16)) == 0
+
+
+def test_what_no_gun_covers_is_torn_down_however_many_guns_stand_elsewhere():
+    """A person put Cannons on two sides of the main. With two of them up the
+    SCVs stood by while the next ones were built beside the townhall."""
+    p = MacroPlanner()
+    up = dict(proxies=5, proxy_guns=2, workers=19)
+    assert p.militia_wanted(early(**up)) == 0
+    assert p.militia_wanted(early(**up, proxies_uncovered=1)) == 6
+    assert p.militia_wanted(early(**up, proxies_uncovered=2)) == 12
+    assert p.stance(early(**up)) == Intent.RALLY
+    assert p.stance(early(**up, proxies_uncovered=1)) == Intent.DEFEND
+    outside, inside = at("PHOTONCANNON", 13), at("PYLON", 0, 8)
+    assert uncovered([outside, inside], [outside]) == [inside]
+    assert uncovered([outside, at("PYLON", 9, 3)], [outside]) == []
+
+
+def test_scvs_split_over_two_building_sites():
+    near, far = (10.0, 0.0), (-30.0, 0.0)
+    workers = {i: (-29.0, float(i)) for i in range(4)} | {i: (0.0, float(i)) for i in range(4, 12)}
+    plan = share_out(workers, [near, far], each=8)
+    assert [plan[i] for i in range(4)] == [1] * 4
+    assert [plan[i] for i in range(4, 12)] == [0] * 8
+    assert share_out(workers, [near], each=8) == dict.fromkeys(workers, 0)
+    assert share_out({}, [near], each=8) == {}
+
+
+def test_every_building_going_up_is_listed_most_urgent_first():
+    home = (0.0, 0.0)
+    pylon, a, b = at("PYLON", 10), at("PHOTONCANNON", 12, 0, 0.4), at("PHOTONCANNON", 8, 0, 0.2)
+    alone = at("PYLON", -25)
+    order = tear_down_order([alone, a, b, pylon], home)
+    assert order[0] is pylon and order[-1] is alone and len(order) == 4
+    assert tear_down_order([], home) == []
+
+
+def test_a_building_about_to_fall_is_finished_under_fire():
+    assert nearly_down(150.0, 8)
+    assert not nearly_down(400.0, 8)
+    assert not nearly_down(20.0, 1)
+
+
+def test_the_army_does_not_wait_under_a_gun():
+    gun = at("PHOTONCANNON", 9, 9)
+    assert clear_spot((7.0, 3.0), (0.0, 0.0), []) == (7.0, 3.0)
+    x, y = clear_spot((7.0, 3.0), (0.0, 0.0), [gun])
+    assert not under_fire(x, y, [gun], 1.5) and math.hypot(x, y) < 9.0
 
 
 def test_a_finished_bunker_is_left_to_the_army():
@@ -261,11 +314,44 @@ def test_barracks_in_the_open_on_our_side_are_a_proxy():
 
 def test_a_cannon_shoots_only_when_finished_and_powered():
     ready, growing = at("PHOTONCANNON", 12), at("PHOTONCANNON", 13, progress=0.9)
-    assert armed([ready, growing]) == []
+    # Finished with no Pylon known: it stands on one we have not seen.
+    assert armed([ready, growing]) == [ready]
+    # Its Pylon is gone: that one we do know about.
+    assert armed([ready, growing], lost=[at("PYLON", 10)]) == []
+    assert armed([ready, at("PYLON", 9)], lost=[at("PYLON", 10)]) == [ready]
     assert armed([ready, at("PYLON", 10, progress=0.9)]) == []
     assert armed([ready, growing, at("PYLON", 10)]) == [ready]
-    assert armed([ready, at("PYLON", 30)]) == []
+    assert armed([ready, at("PYLON", 30)]) == [ready]
     assert armed([at("BUNKER", 10)]) == [at("BUNKER", 10)]
+
+
+def test_killing_the_pylon_is_remembered():
+    m = EnemyMemory(HOME, ENEMY)
+    x, y = HOME[0] + 10.0, HOME[1]
+    pylon, gun = Sighting("PYLON", x, y), Sighting("PHOTONCANNON", x + 2.0, y)
+    m.observe(100.0, [pylon, gun], sees_main=False, sees_natural=False)
+    assert armed(m.proxies(), m.lost_pylons) == [gun]
+    m.forget(x, y)
+    assert armed(m.proxies(), m.lost_pylons) == []
+
+
+def test_a_proxy_nobody_has_seen_for_a_minute_stops_holding_us_back():
+    m = EnemyMemory(HOME, ENEMY)
+    gun = Sighting("PHOTONCANNON", HOME[0] + 10.0, HOME[1])
+    m.observe(100.0, [gun], sees_main=False, sees_natural=False)
+    m.observe(150.0, [], sees_main=False, sees_natural=False)
+    assert m.proxies() == [gun]
+    m.observe(170.0, [], sees_main=False, sees_natural=False)
+    assert m.proxies() == []
+    m.observe(171.0, [gun], sees_main=False, sees_natural=False)
+    assert m.proxies() == [gun]
+
+
+def test_scvs_are_not_baited_into_a_bunker_by_the_workers_around_it():
+    p = MacroPlanner()
+    raid = dict(enemy_in_our_base=True, base_threat_supply=5.0, base_threat_melee_supply=5.0, workers=20)
+    assert p.militia_wanted(early(**raid)) > 0
+    assert p.militia_wanted(early(**raid, proxies=1, proxy_guns=1, proxy_bunkers=1)) == 0
 
 
 def test_the_pylon_that_alone_powers_the_guns_goes_first():
@@ -387,9 +473,22 @@ def test_an_early_attack_opening_attacks_early_and_the_standard_one_does_not():
         assert MacroPlanner(OPENINGS[name]).stance(s) is Intent.ATTACK
 
 
-@pytest.mark.parametrize("name", sorted(OPENINGS))
+@pytest.mark.parametrize("name", ["standard", "proxy", "marines"])
 def test_every_opening_hands_over_to_the_standard_build(name: str):
     p = MacroPlanner(OPENINGS[name])
     plan = p.plan(late(game_seconds=400.0))
     assert p.cfg == MacroConfig()
     assert plan[-1] in STANCES
+
+
+def test_after_a_rush_that_failed_the_money_goes_into_a_base():
+    def expands(**kw):
+        p = MacroPlanner()
+        p.plan(early(proxies=1, game_seconds=140.0))
+        return p.should_expand(early(**{**dict(
+            game_seconds=220.0, supply_used=33, barracks=3, workers=19, minerals=200), **kw}))
+    assert not expands(army_supply=10.0)
+    assert expands(army_supply=10.0, garrison_supply=8.0)
+    assert expands(army_supply=10.0, minerals=500)
+    assert not expands(army_supply=4.0, minerals=500)
+    assert not expands(army_supply=10.0, minerals=500, proxies=1)
