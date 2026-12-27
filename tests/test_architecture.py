@@ -245,3 +245,21 @@ def test_the_bot_reports_the_supply_of_the_fight_not_of_the_whole_army():
     kwargs = {k.arg: ast.unparse(k.value) for k in call.keywords}
     assert kwargs["own_supply"].startswith("army_supply(")
     assert kwargs["enemy_supply"].startswith("army_supply(")
+
+
+def test_no_method_is_defined_twice():
+    """The second definition silently replaces the first. That once switched
+    the scouting worker off, and nothing but the game log showed it."""
+    twice = []
+    for package in ("bot", "evaluation", "train"):
+        for path in sorted((PROJECT_ROOT / package).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for scope in ast.walk(tree):
+                if not isinstance(scope, (ast.Module, ast.ClassDef)):
+                    continue
+                names = [
+                    n.name for n in scope.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.decorator_list
+                ]
+                twice += [f"{path.name}: {n}" for n in set(names) if names.count(n) > 1]
+    assert not twice, twice

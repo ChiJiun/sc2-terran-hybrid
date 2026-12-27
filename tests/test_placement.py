@@ -79,3 +79,29 @@ def test_depot_sites_sit_on_the_2x2_grid_nearest_ring_first():
     for x, y in sites:
         assert x == int(x) and y == int(y)
     assert math.dist(sites[0], TOWNHALL) < math.dist(sites[-1], TOWNHALL)
+
+
+def _ground(*rows):
+    """Walkable cells drawn with ``.``, the bottom row being y = 0."""
+    cells = {(x, y) for y, row in enumerate(reversed(rows)) for x, c in enumerate(row) if c == "."}
+    return lambda x, y: (x, y) in cells
+
+
+def test_a_building_does_not_close_off_the_corner_its_units_come_out_in():
+    # A corner between cliffs, 5 wide, whose only way out is up.
+    mouth = ["." * 40] * 30 + ["#" * 10 + "." * 5 + "#" * 25] * 4 + ["#" * 40] * 6
+    ground = _ground(*mouth)
+    assert placement.makes_pocket((11.5, 10.5), ground), "sits across the mouth"
+    assert not placement.makes_pocket((11.5, 16.5), ground), "leaves a lane below it"
+    assert not placement.makes_pocket((30.5, 25.5), ground), "open ground"
+
+
+def test_a_corner_that_was_closed_before_is_no_place_for_a_building_either():
+    ground = _ground(*(["." * 40] * 20 + ["#" * 40] + ["#" * 10 + "." * 9 + "#" * 21] * 8 + ["#" * 40] * 11))
+    assert placement.makes_pocket((12.5, 15.5), ground)
+
+
+def test_nearby_sites_start_at_the_origin_and_sit_on_the_3x3_grid():
+    sites = placement.nearby_sites((40.2, 50.9), radius=8)
+    assert sites[0] == (40.5, 50.5) and len(sites) == len(set(sites))
+    assert all(x % 1 == 0.5 and y % 1 == 0.5 and math.dist((x, y), sites[0]) <= 8 for x, y in sites)
