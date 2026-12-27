@@ -502,6 +502,9 @@ class MacroConfig:
     """Built on sight of the tech alone. Waiting for the first Colossus means
     meeting three of them without a Viking."""
     max_starports: int = 4
+    min_vikings: int = 0
+    """Built against an enemy that shows nothing in the air too, once there are
+    two Factories: whoever rules the air sees what the Siege Tanks shoot at."""
 
     scan_cooldown_seconds: float = 9.0
     """A scan lasts about twelve seconds; do not stack them."""
@@ -596,9 +599,15 @@ OPENINGS: dict[str, MacroConfig] = {
         attack_army_supply=65.0, attack_army_supply_max=120.0, attack_requires_stim_until=0.0,
         starports=0,
     ),
+    # The standard game with the third base two minutes earlier, which is when
+    # professional Terrans take it against Zerg.
+    "greedy": MacroConfig(third_base_workers=28, third_base_seconds=225.0),
 }
 """Ways to play. The ones with ``until_seconds`` are openings that turn into the
 standard game; the others last the whole game."""
+# Mech with Vikings from the start: professional Terrans have a good part of
+# their army in the air when the enemy is Terran too.
+OPENINGS["mech_air"] = replace(OPENINGS["mech"], min_vikings=4)
 
 AGAINST: dict[str, str] = {"Terran": "mech"}
 """What ``auto`` plays against each race, where measurements told two ways to
@@ -1289,7 +1298,8 @@ class MacroPlanner:
     def viking_target(self, s: MacroState) -> int:
         prey = s.enemy_composition.viking_prey
         seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
-        return max(seen, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
+        unasked = self.cfg.min_vikings if s.factories >= 2 else 0
+        return max(seen, unasked, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
     def _plan_starports(self, s: MacroState, want) -> None:
         vikings = max(0, min(s.starports_idle, self.viking_target(s) - s.vikings))

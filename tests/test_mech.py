@@ -215,3 +215,18 @@ def test_a_big_bank_buys_more_barracks_than_the_usual_limit():
     busy = dict(bases=4, barracks=p.cfg.max_barracks, barracks_slots_free=0)
     assert p.barracks_target(state(**{**busy, "minerals": 900})) == p.cfg.max_barracks
     assert p.barracks_target(state(**{**busy, "minerals": 2500})) == p.cfg.max_barracks + 1
+
+
+def test_mech_with_air_builds_vikings_nobody_asked_for_once_it_has_two_factories():
+    p = MacroPlanner(replace(OPENINGS["mech_air"]))
+    assert p.is_mech
+    assert p.viking_target(state(factories=1)) == 0
+    assert p.viking_target(state(factories=2)) == p.cfg.min_vikings > 0
+    assert MacroPlanner(replace(OPENINGS["mech"])).viking_target(state(factories=2)) == 0
+
+
+def test_greedy_takes_the_third_base_earlier_and_never_the_second():
+    greedy, standard = (MacroPlanner(replace(OPENINGS[n])) for n in ("greedy", "standard"))
+    early = state(bases=2, barracks=2, workers=30, game_seconds=200.0)
+    assert greedy.should_expand(early) and not standard.should_expand(early)
+    assert greedy.cfg.expand_at_supply == standard.cfg.expand_at_supply
