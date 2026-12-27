@@ -688,6 +688,8 @@ class TerranHybridBot(BotAI):
 
         if stance is not Intent.ATTACK:
             self.regroup.reset()
+            if stance is Intent.RALLY:
+                self._broke_in = False  # thrown out again: the next attack is a new one
             for i, unit in enumerate(units):
                 if fighting[i]:
                     continue

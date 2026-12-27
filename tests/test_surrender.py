@@ -16,6 +16,11 @@ def test_a_small_army_early_on_or_a_big_one_far_behind_is_not_the_end():
     assert not hopeless(900, 70, 0, 10), "no enemy army known that could end it"
 
 
+def test_an_even_fight_is_not_given_up():
+    assert not hopeless(900, 30, 12, 20)
+    assert hopeless(900, 30, 10, 20)
+
+
 def test_the_bigger_army_never_gives_up():
     assert not hopeless(900, 30, 28, 0)
     assert not hopeless(900, 30, 28, 20)

@@ -8,6 +8,7 @@ pure and tested here instead.
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from bot.tactics.army import (
     ENEMY_RADIUS,
@@ -390,3 +391,21 @@ def test_a_raid_calls_back_only_the_nearest_units_that_can_beat_it():
     free = np.array([True, True, False, True])
     assert home_guard([1, 2, 3, 4], xy, supply, free, (0.0, 0.0), 4.0) == {2, 4}
     assert home_guard([1, 2, 3, 4], xy, supply, free, (0.0, 0.0), 0.0) == set()
+
+
+def test_an_army_thrown_out_of_the_enemy_main_gathers_before_the_next_attack():
+    pytest.importorskip("sc2")
+    from bot.hybrid_bot import TerranHybridBot
+    from bot.macro.build_order import Intent
+
+    bot = TerranHybridBot(micro_mode="scripted")
+    nobody = np.zeros(0, dtype=bool)
+
+    def march(stance):
+        bot._stance = stance
+        bot._march_army([], np.zeros((0, 2)), nobody, nobody, None, None)
+        return bot._broke_in
+
+    bot._broke_in = True
+    assert march(Intent.DEFEND), "called home, not beaten"
+    assert not march(Intent.RALLY)

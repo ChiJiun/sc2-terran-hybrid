@@ -9,6 +9,8 @@ from __future__ import annotations
 FROM_SECONDS = 360.0
 """An army lost before this can still be made up for."""
 HOPELESS_SUPPLY = 35.0
+EVEN_RATIO = 2.0
+"""Up to this many times our army, theirs can still be beaten."""
 OVERRUN_SUPPLY = 80.0
 OVERRUN_RATIO = 4.0
 OVERRUN_ENEMY = 25.0
@@ -21,9 +23,9 @@ GG_SECONDS = 3.0
 
 def hopeless(seconds: float, supply_used: float, army: float, enemy_army: float) -> bool:
     """Almost nothing left, or an army a fraction of the one we know of. Never
-    with the bigger army: two players razing each other's bases both end up
+    with an army near theirs: two players razing each other's bases both end up
     with next to nothing, and one of them wins."""
-    if seconds < FROM_SECONDS or army > enemy_army:
+    if seconds < FROM_SECONDS or army * EVEN_RATIO > enemy_army:
         return False
     overrun = enemy_army >= OVERRUN_ENEMY and army * OVERRUN_RATIO < enemy_army
     return supply_used < HOPELESS_SUPPLY or (overrun and supply_used < OVERRUN_SUPPLY)
