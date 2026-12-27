@@ -31,6 +31,39 @@ class Dig(Enum):
     OUT = auto()
 
 
+GUN_REACH = 14.5
+"""What a dug-in Tank hits, with the size of its target and a step to spare."""
+ASSAULT_PATIENCE = 20.0
+"""Tanks that are not in place by now are not coming."""
+ASSAULT_LASTS = 15.0
+"""Once begun it is seen through: turning back under fire costs the most."""
+
+
+class Assault:
+    """Whether to run at dug-in enemy Tanks now or let our own dig in first."""
+
+    def __init__(self, enough: int = 3):
+        self.enough = enough
+        self._since: float | None = None
+        self._seen = 0.0
+        self._until = -np.inf
+
+    def go(self, guns: np.ndarray, tanks: np.ndarray, sieged: np.ndarray, now: float) -> bool:
+        """``tanks`` are all of ours with the army; fewer than ``enough`` are
+        not worth waiting for."""
+        if self._since is None or now - self._seen > 5.0:
+            self._since = now
+        self._seen = now
+        if now < self._until or len(tanks) < self.enough:
+            return True
+        reach = np.hypot(*(tanks[:, None, :] - guns[None, :, :]).transpose(2, 0, 1)).min(axis=1)
+        ready = int((sieged & (reach <= GUN_REACH)).sum())
+        if 2 * ready >= len(tanks) or now - self._since > ASSAULT_PATIENCE:
+            self._until = now + ASSAULT_LASTS
+            return True
+        return False
+
+
 class SiegeControl:
     """Siege decisions for all our Tanks, with memory of when each was needed."""
 

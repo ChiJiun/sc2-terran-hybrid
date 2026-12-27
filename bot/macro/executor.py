@@ -25,6 +25,7 @@ from sc2.position import Point2
 from bot.macro import placement
 from bot.macro.bases import Site, rank_sites
 from bot.macro.build_order import Intent, MacroState
+from bot.macro.evacuate import Evacuation
 from bot.macro.repair import Damaged, assign
 from bot.macro.scouting import (
     Composition,
@@ -139,6 +140,8 @@ _HARMLESS_CLOAKED = {U.OBSERVER, U.OBSERVERSIEGEMODE}
 _STIM_BUFFS = {BuffId.STIMPACK, BuffId.STIMPACKMARAUDER}
 
 _CLOAK_NEAR_ARMY = 12.0
+_BASE_UNDER_FIRE = 14.0
+_MINING_RADIUS = 12.0
 _CLOAK_NEAR_BASE = 20.0
 _ATTACKER_RANGE = 14.0
 """A unit that lost health with no targetable enemy within this distance was
@@ -200,6 +203,8 @@ class MacroExecutor:
 
         self.threat_melee = 0.0
         """The part of ``base_threat`` that walks, i.e. that SCVs can hit."""
+        self.threat_flies = False
+        """Is all of ``base_threat`` in the air?"""
 
         self._proxy_bunkers = 0
         self._militia: dict[int, float] = {}
@@ -247,6 +252,7 @@ class MacroExecutor:
         self.crew_wanted = 0
         self._repairing: dict[int, int] = {}
         self._crew: set[int] = set()
+        self._evacuation = Evacuation()
         self._crew_called = -1e9
         self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
@@ -793,12 +799,13 @@ class MacroExecutor:
         b = self.bot
         self.threat_position = None
         self.threat_melee = 0.0
+        self.threat_flies = False
         if not b.townhalls or not b.enemy_units:
             return 0.0
         halls = [th.position for th in b.townhalls]
         total = melee = 0.0
         sx = sy = 0.0
-        n = 0
+        n = on_foot = 0
         workers = []
         for e in b.enemy_units:
             if e.is_snapshot or not e.can_attack:
@@ -815,6 +822,7 @@ class MacroExecutor:
             sx += e.position.x
             sy += e.position.y
             n += 1
+            on_foot += not e.is_flying
         if len(workers) >= _WORKER_RUSH_COUNT:
             for e in workers:
                 total += 1.0
@@ -824,6 +832,7 @@ class MacroExecutor:
                 n += 1
         if n:
             self.threat_position = Point2((sx / n, sy / n))
+            self.threat_flies = not on_foot and len(workers) < _WORKER_RUSH_COUNT
         self.threat_melee = melee
         return total
 
@@ -1184,6 +1193,38 @@ class MacroExecutor:
         patches = b.mineral_field.closer_than(10.0, Point2((sites[0].x, sites[0].y)))
         for i, worker in enumerate(idle):
             worker.gather(patches[i % patches.amount])
+
+    def evacuate(self) -> None:
+        """Take the SCVs out of a base that is being overrun. Every step, as
+        ``distribute_workers`` knows no better than to send them back."""
+        b = self.bot
+        halls = {th.tag: th for th in b.townhalls.ready}
+        if len(halls) < 2:
+            return
+        foes = [
+            e for e in b.enemy_units
+            if e.can_attack_ground and not e.is_snapshot and e.type_id not in _ENEMY_WORKERS
+        ]
+        army = [u for u in b.units if u.can_attack and u.type_id != U.SCV] if foes else []
+        at = lambda units, th: sum(
+            self._supply_cost(u) for u in units if u.distance_to(th) < _BASE_UNDER_FIRE
+        )
+        lost = self._evacuation.update(
+            {tag: (at(foes, th), at(army, th)) for tag, th in halls.items()}, float(b.time)
+        )
+        if not lost:
+            return
+        safe = [th for tag, th in halls.items() if tag not in lost]
+        patches = [m for th in safe for m in b.mineral_field.closer_than(10.0, th)]
+        if not patches:
+            return
+        there = {m.tag for m in patches}
+        busy = self._busy()
+        for worker in b.workers:
+            if worker.tag in busy or worker.order_target in there:
+                continue
+            if any(worker.distance_to(halls[tag]) < _MINING_RADIUS for tag in lost):
+                worker.gather(min(patches, key=lambda m: (worker.distance_to(m), m.tag)))
 
     def _call_mule(self) -> None:
         b = self.bot
