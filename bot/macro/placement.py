@@ -32,6 +32,8 @@ POCKET_REACH = 12
 is taken to be open."""
 MIN_POCKET = 3
 """Closed-off cells that are too few for a unit to stand in do no harm."""
+TANK_BODY = 2
+"""Cells a Siege Tank or Thor is wide."""
 
 
 def snap_3x3(p: Point) -> Point:
@@ -90,24 +92,40 @@ def footprints_clash(a: Point, b: Point) -> bool:
     return abs(a[0] - b[0]) < 7.0 and abs(a[1] - b[1]) < 4.0
 
 
-def makes_pocket(site: Point, pathable: Callable[[int, int], bool]) -> bool:
-    """Would a production building at ``site``, with its add-on, leave ground
-    next to it that nobody can walk out of?
+def makes_pocket(
+    site: Point, pathable: Callable[[int, int], bool], body: int = 1, *, addon: bool = True
+) -> bool:
+    """Would a 3x3 building at ``site``, with its ``addon``, leave ground next
+    to it that nobody can walk out of?
 
     Its units come out on that ground. On one ladder map a Barracks closed the
     mouth of a corner between cliffs, and 27 Marines stood in there all game
     while the rest of the army kept turning back to wait for them.
-    ``pathable(x, y)`` says whether a map cell can be walked on now.
+    ``pathable(x, y)`` says whether a map cell can be walked on now. ``body`` is
+    the width in cells of what has to get out: a lane one cell wide lets
+    Marines through and shuts in every Siege Tank (``TANK_BODY``). For those a
+    building that cuts the ground beside it in two is as bad, however large the
+    halves: a Bunker in the last gap leaves a whole main without a way out.
     """
     x0, y0 = math.floor(site[0]) - 1, math.floor(site[1]) - 1
     built = {(x0 + i, y0 + j) for i in range(3) for j in range(3)}
-    built |= {(x0 + 3 + i, y0 + j) for i in range(2) for j in range(2)}
+    if addon:
+        built |= {(x0 + 3 + i, y0 + j) for i in range(2) for j in range(2)}
+
+    def fits(x: int, y: int) -> bool:
+        """Can the body stand with its lowest corner on this cell?"""
+        return all(
+            (x + i, y + j) not in built and pathable(x + i, y + j)
+            for i in range(body) for j in range(body)
+        )
+
     beside = {
-        (x + i, y + j) for x, y in built for i in (-1, 0, 1) for j in (-1, 0, 1)
-    } - built
+        (x + i, y + j) for x, y in built for i in range(-body, 2) for j in range(-body, 2)
+    }
     seen: set[tuple[int, int]] = set()
+    ways_out = 0
     for start in sorted(beside):
-        if start in seen or not pathable(*start):
+        if start in seen or not fits(*start):
             continue
         seen.add(start)
         todo, size, is_open = [start], 0, False
@@ -119,12 +137,13 @@ def makes_pocket(site: Point, pathable: Callable[[int, int], bool]) -> bool:
                 continue
             # Straight steps only: units do not fit through a diagonal gap.
             for cell in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if cell not in seen and cell not in built and pathable(*cell):
+                if cell not in seen and fits(*cell):
                     seen.add(cell)
                     todo.append(cell)
-        if not is_open and size >= MIN_POCKET:
+        if not is_open and size >= (MIN_POCKET if body == 1 else 1):
             return True
-    return False
+        ways_out += is_open
+    return body > 1 and ways_out > 1
 
 
 def nearby_sites(origin: Point, *, radius: int = 24, step: int = 2) -> list[Point]:

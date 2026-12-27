@@ -1541,7 +1541,18 @@ class MacroExecutor:
             near = ramp.top_center.towards(front.position, 4.0)
         else:
             near = front.position.towards(b.game_info.map_center, 7.0)
-        return await b.find_placement(U.BUNKER, near, max_distance=6, placement_step=1)
+        candidates = [
+            Point2(p) for p in placement.nearby_sites((near.x, near.y), radius=6, step=1)
+            if not self._site_taken(p)
+        ]
+        ok = await b.can_place(U.BUNKER, candidates)
+        for pos, good in zip(candidates, ok):
+            if good and not placement.makes_pocket(
+                (pos.x, pos.y), self._open_cell, placement.TANK_BODY, addon=False
+            ):
+                return pos
+        # A Bunker that shuts our own Siege Tanks in is worse than none.
+        return None
 
     async def _turret_site(self) -> Optional[Point2]:
         """In the mineral line of the first base that has no Turret: that is
@@ -1574,8 +1585,12 @@ class MacroExecutor:
             if s.type_id in (U.BARRACKS, U.FACTORY, U.STARPORT, U.ENGINEERINGBAY, U.ARMORY)
         ] + list(self._recent_sites)
         # The lattice first; when it is full or the terrain is awkward, any
-        # spot near it.
-        for sites in (placement.production_sites(origin), placement.nearby_sites(origin)):
+        # spot near it. Only when neither leaves a way out for Siege Tanks do
+        # we settle for one that Marines fit through.
+        lattice, nearby = placement.production_sites(origin), placement.nearby_sites(origin)
+        for sites, body in (
+            (lattice, placement.TANK_BODY), (nearby, placement.TANK_BODY), (lattice, 1), (nearby, 1)
+        ):
             candidates = [
                 Point2(p)
                 for p in sites
@@ -1593,7 +1608,7 @@ class MacroExecutor:
                     U.SUPPLYDEPOT, [Point2(placement.addon_site((p.x, p.y))) for p in candidates]
                 )
                 for pos, good in zip(candidates, ok):
-                    if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell):
+                    if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell, body):
                         return pos
         # Nothing suitable: let the API search.
         return await b.find_placement(
