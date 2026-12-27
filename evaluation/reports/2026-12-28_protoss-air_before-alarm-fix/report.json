@@ -1,0 +1,368 @@
+{
+  "name": "air-release_35c629f",
+  "generated_at": "2026-12-27T20:33:09+00:00",
+  "config": {
+    "name": "air-release_35c629f",
+    "arms": [
+      {
+        "label": "auto",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_snapshots/35c629f/models/policy.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE",
+      "LeyLinesAIE_v3"
+    ],
+    "races": [
+      "Protoss"
+    ],
+    "difficulties": [
+      "CheatMoney",
+      "CheatInsane"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Air"
+  },
+  "planned_games": 18,
+  "finished_games": 18,
+  "errored_games": 0,
+  "arms": [
+    {
+      "label": "auto",
+      "played": 18,
+      "wins": 9,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.5,
+      "ci_low": 0.2903070395897999,
+      "ci_high": 0.7096929604102,
+      "median_game_seconds": 775.1785714285714,
+      "results": [
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 748.0357142857143,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/auto__AutomatonLE__Protoss__CheatInsane__000.SC2Replay",
+          "details": {
+            "match_id": "auto|AutomatonLE|Protoss|CheatInsane|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1788.2142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/auto__AutomatonLE__Protoss__CheatInsane__001.SC2Replay",
+          "details": {
+            "match_id": "auto|AutomatonLE|Protoss|CheatInsane|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 772.8571428571429,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "AutomatonLE",
+          "replay": "replays/auto__AutomatonLE__Protoss__CheatInsane__002.SC2Replay",
+          "details": {
+            "match_id": "auto|AutomatonLE|Protoss|CheatInsane|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 773.9285714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/auto__AutomatonLE__Protoss__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "auto|AutomatonLE|Protoss|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 801.7857142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/auto__AutomatonLE__Protoss__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "auto|AutomatonLE|Protoss|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 756.7857142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "AutomatonLE",
+          "replay": "replays/auto__AutomatonLE__Protoss__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "auto|AutomatonLE|Protoss|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 860.7142857142858,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/auto__KairosJunctionLE__Protoss__CheatInsane__000.SC2Replay",
+          "details": {
+            "match_id": "auto|KairosJunctionLE|Protoss|CheatInsane|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1203.75,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/auto__KairosJunctionLE__Protoss__CheatInsane__001.SC2Replay",
+          "details": {
+            "match_id": "auto|KairosJunctionLE|Protoss|CheatInsane|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 890.7142857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/auto__KairosJunctionLE__Protoss__CheatInsane__002.SC2Replay",
+          "details": {
+            "match_id": "auto|KairosJunctionLE|Protoss|CheatInsane|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 1097.3214285714287,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/auto__KairosJunctionLE__Protoss__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "auto|KairosJunctionLE|Protoss|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 831.4285714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/auto__KairosJunctionLE__Protoss__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "auto|KairosJunctionLE|Protoss|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 721.4285714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "KairosJunctionLE",
+          "replay": "replays/auto__KairosJunctionLE__Protoss__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "auto|KairosJunctionLE|Protoss|CheatMoney|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 776.4285714285714,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "LeyLinesAIE_v3",
+          "replay": "replays/auto__LeyLinesAIE_v3__Protoss__CheatInsane__000.SC2Replay",
+          "details": {
+            "match_id": "auto|LeyLinesAIE_v3|Protoss|CheatInsane|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": false,
+          "game_seconds": 516.0714285714286,
+          "error": null,
+          "result": "Defeat",
+          "map_name": "LeyLinesAIE_v3",
+          "replay": "replays/auto__LeyLinesAIE_v3__Protoss__CheatInsane__001.SC2Replay",
+          "details": {
+            "match_id": "auto|LeyLinesAIE_v3|Protoss|CheatInsane|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatInsane",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 1182.857142857143,
+          "error": null,
+          "result": "Victory",
+          "map_name": "LeyLinesAIE_v3",
+          "replay": "replays/auto__LeyLinesAIE_v3__Protoss__CheatInsane__002.SC2Replay",
+          "details": {
+            "match_id": "auto|LeyLinesAIE_v3|Protoss|CheatInsane|002"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 690.1785714285714,
+          "error": null,
+          "result": "Victory",
+          "map_name": "LeyLinesAIE_v3",
+          "replay": "replays/auto__LeyLinesAIE_v3__Protoss__CheatMoney__000.SC2Replay",
+          "details": {
+            "match_id": "auto|LeyLinesAIE_v3|Protoss|CheatMoney|000"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 754.4642857142858,
+          "error": null,
+          "result": "Victory",
+          "map_name": "LeyLinesAIE_v3",
+          "replay": "replays/auto__LeyLinesAIE_v3__Protoss__CheatMoney__001.SC2Replay",
+          "details": {
+            "match_id": "auto|LeyLinesAIE_v3|Protoss|CheatMoney|001"
+          }
+        },
+        {
+          "opponent": "Protoss/CheatMoney",
+          "micro_mode": "rl",
+          "won": true,
+          "game_seconds": 735.0,
+          "error": null,
+          "result": "Victory",
+          "map_name": "LeyLinesAIE_v3",
+          "replay": "replays/auto__LeyLinesAIE_v3__Protoss__CheatMoney__002.SC2Replay",
+          "details": {
+            "match_id": "auto|LeyLinesAIE_v3|Protoss|CheatMoney|002"
+          }
+        }
+      ]
+    }
+  ],
+  "cells": [
+    {
+      "cell": "AutomatonLE vs Protoss/CheatInsane",
+      "label": "auto",
+      "played": 3,
+      "wins": 0,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.5615060804490177,
+      "median_game_seconds": 772.8571428571429
+    },
+    {
+      "cell": "AutomatonLE vs Protoss/CheatMoney",
+      "label": "auto",
+      "played": 3,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.43849391955098227,
+      "ci_high": 1.0,
+      "median_game_seconds": 773.9285714285714
+    },
+    {
+      "cell": "KairosJunctionLE vs Protoss/CheatInsane",
+      "label": "auto",
+      "played": 3,
+      "wins": 2,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.6666666666666666,
+      "ci_low": 0.20765495512648796,
+      "ci_high": 0.9385096847238394,
+      "median_game_seconds": 890.7142857142858
+    },
+    {
+      "cell": "KairosJunctionLE vs Protoss/CheatMoney",
+      "label": "auto",
+      "played": 3,
+      "wins": 0,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.0,
+      "ci_low": 0.0,
+      "ci_high": 0.5615060804490177,
+      "median_game_seconds": 831.4285714285714
+    },
+    {
+      "cell": "LeyLinesAIE_v3 vs Protoss/CheatInsane",
+      "label": "auto",
+      "played": 3,
+      "wins": 1,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 0.3333333333333333,
+      "ci_low": 0.061490315276160556,
+      "ci_high": 0.792345044873512,
+      "median_game_seconds": 776.4285714285714
+    },
+    {
+      "cell": "LeyLinesAIE_v3 vs Protoss/CheatMoney",
+      "label": "auto",
+      "played": 3,
+      "wins": 3,
+      "ties": 0,
+      "errors": 0,
+      "win_rate": 1.0,
+      "ci_low": 0.43849391955098227,
+      "ci_high": 1.0,
+      "median_game_seconds": 735.0
+    }
+  ],
+  "comparisons": [],
+  "errors": [],
+  "meta": {
+    "code": {
+      "code_dir": "/home/user/sc2/eval_snapshots/35c629f",
+      "bot_hash": "343943da689ad52d751217b62cc829de152ba7e709e15750bcb11640656b6e4f",
+      "commit": null
+    },
+    "models": {
+      "auto": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
+    },
+    "started_at": "2026-12-27T20:12:28+00:00"
+  }
+}

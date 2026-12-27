@@ -1,0 +1,36 @@
+{
+  "config": {
+    "name": "air-release_35c629f",
+    "arms": [
+      {
+        "label": "auto",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_snapshots/35c629f/models/policy.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE",
+      "LeyLinesAIE_v3"
+    ],
+    "races": [
+      "Protoss"
+    ],
+    "difficulties": [
+      "CheatMoney",
+      "CheatInsane"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Air"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/35c629f",
+    "bot_hash": "343943da689ad52d751217b62cc829de152ba7e709e15750bcb11640656b6e4f",
+    "commit": null
+  },
+  "models": {
+    "auto": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
+  },
+  "started_at": "2026-12-27T20:12:28+00:00"
+}
