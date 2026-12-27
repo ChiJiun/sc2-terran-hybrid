@@ -337,6 +337,7 @@ train/                    NOT shipped — needs torch
 evaluation/arena.py       matches, Wilson intervals, A/B verdicts; `python -m evaluation.arena run|report`
 evaluation/batch.py       batch scheduling, resume, retries, provenance checks
 docs/PLAYING.md           how to start a game, play against the bot, watch replays
+docs/ROADMAP.md           the goal, what each version is for, how progress is judged (Chinese)
 docs/reports/             micro-train, macro and eval-pack reports (2026-12)
 scripts/package.py        ladder zip builder and validator
 scripts/one_click/           one-click install-and-play for a friend; build.py makes dist/sc2-terran-ai.zip
