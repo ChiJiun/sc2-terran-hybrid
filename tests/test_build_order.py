@@ -1131,3 +1131,12 @@ def test_replaces_a_base_that_is_mined_out(planner: MacroPlanner):
     assert not planner.should_expand(
         state(bases=full + 1, bases_mined_out=1, workers=60, ideal_workers=60)
     )
+
+
+def test_a_small_raid_does_not_turn_a_big_attack_round():
+    raid = dict(enemy_in_our_base=True, base_threat_supply=9.0, army_supply=100.0)
+    for share, wanted in ((0.0, Intent.DEFEND), (0.25, Intent.ATTACK)):
+        planner = MacroPlanner(MacroConfig(recall_share=share))
+        planner.attacking = True
+        assert planner.stance(state(**raid)) is wanted
+        assert planner.stance(state(**{**raid, "base_threat_supply": 30.0})) is Intent.DEFEND

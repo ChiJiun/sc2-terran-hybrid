@@ -56,6 +56,7 @@ from bot.tactics.army import (
     as_xy,
     centre_and_spread,
     engaged_masks,
+    home_guard,
     search_spots,
     ahead_of_tanks,
     support_point,
@@ -656,7 +657,24 @@ class TerranHybridBot(BotAI):
                     self._march(unit, rally, attack=bool(at_home[i]))
             return
 
-        main = np.fromiter((r is Role.MAIN for r in roles), dtype=bool, count=len(units))
+        guard: set[int] = set()
+        cfg = self.planner.cfg
+        if (
+            cfg.recall_share
+            and threat is not None
+            and state.base_threat_supply >= cfg.recall_threat_supply
+        ):
+            guard = home_guard(
+                [u.tag for u in units], xy, np.array([army_supply([u]) for u in units]),
+                ~fighting, tuple(threat), state.base_threat_supply,
+            )
+            if self.squads.main <= guard:
+                guard = set()  # somebody has to stay at the front
+            self.squads.main -= guard  # they come back with the next convoy
+        main = np.fromiter(
+            (r is Role.MAIN and u.tag not in guard for r, u in zip(roles, units)),
+            dtype=bool, count=len(units),
+        )
         sweeping = self._sweep(units, xy, main)
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
@@ -695,7 +713,9 @@ class TerranHybridBot(BotAI):
             if fighting[i]:
                 continue
             role = roles[i]
-            if unit.tag in sweeping:
+            if unit.tag in guard:
+                self._march(unit, threat, attack=True)
+            elif unit.tag in sweeping:
                 self._march(unit, Point2(sweeping[unit.tag]), attack=True)
             elif role is Role.MAIN:
                 goal = main_goal if unit.type_id in TANKS else escort_goal

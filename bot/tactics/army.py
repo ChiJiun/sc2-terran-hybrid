@@ -432,6 +432,32 @@ def search_spots(
     return [enemy_start, *(p for p in expansions if _dist(p, enemy_start) > 3.0)]
 
 
+GUARD_MARGIN = 1.5
+"""How much stronger than a raid the units sent home against it are."""
+
+
+def home_guard(
+    tags: Sequence[int],
+    xy: np.ndarray,
+    supply: np.ndarray,
+    free: np.ndarray,
+    threat: tuple[float, float],
+    threat_supply: float,
+) -> set[int]:
+    """The units that turn back against a raid while the rest attacks on: the
+    ``free`` ones nearest to it, until they are clearly stronger than it."""
+    away = np.hypot(xy[:, 0] - threat[0], xy[:, 1] - threat[1])
+    guard: set[int] = set()
+    sent = 0.0
+    for i in np.argsort(away, kind="stable"):
+        if sent >= GUARD_MARGIN * threat_supply:
+            break
+        if free[i]:
+            guard.add(tags[i])
+            sent += float(supply[i])
+    return guard
+
+
 def unopposed(own_supply: float, enemy_supply: float, broke_in: bool) -> bool:
     """Has a big army nothing left to fight but buildings? Sixty units are
     never tight, and stopping to gather every few seconds then only gives the

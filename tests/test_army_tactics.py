@@ -380,3 +380,13 @@ def test_who_is_built_after_a_convoy_has_left_waits_for_the_next():
     assert roles[4:] == [Role.CONVOY] * 3 + [Role.HOLD]
     roles, _ = squads.update(list(range(1, 11)), np.array(main + home(6)), attacking=True)
     assert roles[4:] == [Role.CONVOY] * 6
+
+
+def test_a_raid_calls_back_only_the_nearest_units_that_can_beat_it():
+    from bot.tactics.army import home_guard
+
+    xy = np.array([[50.0, 0.0], [10.0, 0.0], [20.0, 0.0], [30.0, 0.0]])
+    supply = np.array([6.0, 3.0, 3.0, 3.0])
+    free = np.array([True, True, False, True])
+    assert home_guard([1, 2, 3, 4], xy, supply, free, (0.0, 0.0), 4.0) == {2, 4}
+    assert home_guard([1, 2, 3, 4], xy, supply, free, (0.0, 0.0), 0.0) == set()

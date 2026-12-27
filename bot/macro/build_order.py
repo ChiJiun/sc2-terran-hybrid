@@ -430,6 +430,9 @@ class MacroConfig:
     """After an attack that was broken off, wait for an army this much bigger."""
 
     recall_threat_supply: float = 6.0
+    recall_share: float = 0.0
+    """With more than 0, an attacking army only turns round for a raid of at
+    least this share of its own supply; against less it sends some units."""
     """While attacking, an enemy force at home smaller than this is left to
     the reinforcements gathering there rather than recalling the army."""
 
@@ -1445,7 +1448,9 @@ class MacroPlanner:
         """
         cfg = self.cfg
         if s.enemy_in_our_base and (
-            not self.attacking or s.base_threat_supply >= cfg.recall_threat_supply
+            not self.attacking
+            or s.base_threat_supply
+            >= max(cfg.recall_threat_supply, cfg.recall_share * s.army_supply)
         ):
             self.attacking = False
             return Intent.DEFEND
