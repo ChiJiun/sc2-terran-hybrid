@@ -399,11 +399,16 @@ def search_spots(
     return [enemy_start, *(p for p in expansions if _dist(p, enemy_start) > 3.0)]
 
 
-def unopposed(own_supply: float, enemy_supply: float) -> bool:
+def unopposed(own_supply: float, enemy_supply: float, broke_in: bool) -> bool:
     """Has a big army nothing left to fight but buildings? Sixty units are
     never tight, and stopping to gather every few seconds then only gives the
-    enemy time to rebuild."""
-    return own_supply >= MOP_UP_SUPPLY and enemy_supply <= MOP_UP_SHARE * own_supply
+    enemy time to rebuild.
+
+    ``broke_in``: has our army stood in the enemy main? Until it has, an enemy
+    army we know nothing of is one we have not met, not one that is dead."""
+    return (
+        broke_in and own_supply >= MOP_UP_SUPPLY and enemy_supply <= MOP_UP_SHARE * own_supply
+    )
 
 
 def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:

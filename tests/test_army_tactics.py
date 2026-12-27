@@ -235,9 +235,10 @@ def test_a_place_anyone_has_looked_at_needs_no_visit():
 
 
 def test_an_army_with_only_buildings_left_to_shoot_does_not_stop_to_gather():
-    assert unopposed(95.0, 3.0)
-    assert not unopposed(95.0, 20.0), "there is an army out there"
-    assert not unopposed(30.0, 0.0), "an early push stays together"
+    assert unopposed(95.0, 3.0, broke_in=True)
+    assert not unopposed(95.0, 20.0, broke_in=True), "there is an army out there"
+    assert not unopposed(30.0, 0.0, broke_in=True), "a small army stays together"
+    assert not unopposed(62.0, 3.0, broke_in=False), "their army has just not been met yet"
 
 
 def test_a_building_behind_siege_tanks_is_left_for_later():

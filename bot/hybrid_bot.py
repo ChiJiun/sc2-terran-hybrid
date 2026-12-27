@@ -93,6 +93,9 @@ other building is razed by a plain attack-move, without micro."""
 HOME_RADIUS = 30.0
 """A unit within this distance of one of our townhalls is "at home"."""
 
+ENEMY_MAIN_RADIUS = 15.0
+"""An army whose middle is this close to the enemy start stands in their main."""
+
 MARCH_REISSUE_SECONDS = 5.0
 """A marching unit keeps its order this long before it is sent again."""
 
@@ -181,6 +184,7 @@ class TerranHybridBot(BotAI):
         self.hunt = Hunt(lookout=self.lookout)
         self.guns = Guns()
         self.sweep = Sweep(lookout=self.lookout)
+        self._broke_in = False
         self.siege = SiegeControl()
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
@@ -544,6 +548,8 @@ class TerranHybridBot(BotAI):
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
+        if centre_point.distance_to(self.enemy_start_locations[0]) < ENEMY_MAIN_RADIUS:
+            self._broke_in = True
         main_fighting = fighting & main
         if dug_in:
             # A Tank that is only packing up is not a battle to close on.
@@ -556,7 +562,7 @@ class TerranHybridBot(BotAI):
             self.regroup.reset()
             battle, _ = centre_and_spread(xy[main_fighting])
             main_goal = Point2(battle)
-        elif unopposed(state.army_supply, state.enemy_army_supply_known):
+        elif unopposed(state.army_supply, state.enemy_army_supply_known, self._broke_in):
             self.regroup.reset()
             main_goal = self._attack_target(centre)
         elif self.regroup.update(spread, float(self.time)):
