@@ -15,6 +15,7 @@ from typing import Optional
 
 import numpy as np
 from sc2.bot_ai import BotAI
+from sc2.dicts.unit_research_abilities import RESEARCH_INFO
 from sc2.ids.ability_id import AbilityId
 from sc2.ids.buff_id import BuffId
 from sc2.ids.unit_typeid import UnitTypeId
@@ -57,6 +58,13 @@ _ARMOR = (
     UpgradeId.TERRANINFANTRYARMORSLEVEL2,
     UpgradeId.TERRANINFANTRYARMORSLEVEL3,
 )
+RESEARCH_ABILITY = {
+    upgrade: how["ability"]
+    for building in (U.BARRACKSTECHLAB, U.ENGINEERINGBAY, U.ARMORY)
+    for upgrade, how in RESEARCH_INFO[building].items()
+}
+"""The game's own data, which ``Unit.research`` goes by, names an ability from
+the campaign for vehicle armour. The game ignores that order without a word."""
 _VEHICLE_WEAPONS = (
     UpgradeId.TERRANVEHICLEWEAPONSLEVEL1,
     UpgradeId.TERRANVEHICLEWEAPONSLEVEL2,
@@ -234,7 +242,6 @@ class MacroExecutor:
         self._build_orders: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
-        self._research_ability: dict = {}
 
     async def prepare(self) -> None:
         """Work out where the bases are. Once, before the first step."""
@@ -636,12 +643,7 @@ class MacroExecutor:
         orders collected by the current ``snapshot``."""
         if upgrade in self.bot.state.upgrades:
             return False
-        ability = self._research_ability.get(upgrade)
-        if ability is None:
-            data = self.bot.game_data.upgrades[upgrade.value].research_ability
-            ability = data.exact_id if data is not None else AbilityId.NULL_NULL
-            self._research_ability[upgrade] = ability
-        return ability in self._research_orders
+        return RESEARCH_ABILITY.get(upgrade) in self._research_orders
 
     def army_supply(self) -> float:
         b = self.bot
@@ -1034,7 +1036,7 @@ class MacroExecutor:
             return
         for lab in b.structures(building).ready.idle:
             if lab.tag not in self._claimed:
-                lab.research(upgrade)
+                lab(RESEARCH_ABILITY[upgrade], subtract_cost=True)
                 self._claimed.add(lab.tag)
                 return
 
