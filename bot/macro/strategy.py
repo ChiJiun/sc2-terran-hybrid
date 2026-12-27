@@ -34,6 +34,10 @@ SIZES = [len(options) for options in HEADS.values()]
 DECIDE_EVERY_SECONDS = 30.0
 ARMY_FROM_SECONDS = 210.0
 """Before this there is no army to speak of, only an opening."""
+KEEP_ARMY_SECONDS = 150.0
+"""An army plan stands this long. Asked every time, a model that is trying
+things out goes from Factories to Barracks and back, pays for both and learns
+nothing about either."""
 RULES_BIAS = 2.5
 PLAY_WITHIN = 0.5
 """In a real game only options at least this likely, relative to the best one,
@@ -156,6 +160,8 @@ class Strategist:
         self.rng = np.random.default_rng(seed)
         self.rows: list[tuple[float, np.ndarray, np.ndarray, list[int], float]] = []
         self._next = 0.0
+        self._army: Optional[int] = None
+        self._army_until = 0.0
 
     def open(self, s: "MacroState", planner: "MacroPlanner", race: str, distance: float) -> str:
         """How to open; ``rules`` keeps the usual choice against this race."""
@@ -173,12 +179,22 @@ class Strategist:
     def _ask(self, s, planner, race, distance, *, start: bool) -> dict[str, str]:
         x = features(s, planner, race, distance)
         masks = legal(s, planner, start=start)
+        army = masks[list(HEADS).index("army")]
+        asked_army = bool(army[1:].any())
+        if self._army is not None and s.game_seconds < self._army_until:
+            # Not a decision, so nothing to learn from: one option, certain.
+            army[:] = False
+            army[self._army] = True
+            asked_army = False
         choice, log_p = [], 0.0
         for p in self.net.probabilities(x, masks):
             drawn = p if self.explore else np.where(p >= PLAY_WITHIN * p.max(), p, 0.0)
             i = int(self.rng.choice(len(p), p=drawn / drawn.sum()))
             choice.append(i)
             log_p += math.log(p[i])
+        if asked_army:
+            self._army = choice[list(HEADS).index("army")]
+            self._army_until = s.game_seconds + KEEP_ARMY_SECONDS
         self.rows.append((s.game_seconds, x, np.concatenate(masks), choice, log_p))
         return {head: options[i] for (head, options), i in zip(HEADS.items(), choice)}
 

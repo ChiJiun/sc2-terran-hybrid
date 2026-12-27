@@ -8,7 +8,7 @@ import pytest
 from bot.macro.build_order import OPENINGS, Intent, MacroPlanner, MacroState
 from bot.macro.scouting import Opening
 from bot.macro.strategy import (
-    DECIDE_EVERY_SECONDS, FEATURES, HEADS, RULES, SIZES,
+    DECIDE_EVERY_SECONDS, FEATURES, HEADS, KEEP_ARMY_SECONDS, RULES, SIZES,
     Orders, Strategist, StrategyNet, features, legal,
 )
 from tests.test_build_order import state
@@ -180,3 +180,19 @@ def test_a_beaten_attack_is_not_ordered_again_at_once():
 def test_holding_does_not_stop_the_defence():
     s = state(enemy_in_our_base=True, base_threat_supply=10.0)
     assert ordered(stance="hold").stance(s) is Intent.DEFEND
+
+
+def test_an_army_plan_stands_for_a_while_and_the_other_orders_do_not_wait_for_it():
+    strategist = Strategist(StrategyNet.fresh(), explore=True, seed=3)
+    planner, seen = MacroPlanner(), []
+    at = sum(SIZES[:list(HEADS).index("army")])
+    for step in range(200):
+        t = 300.0 + step * DECIDE_EVERY_SECONDS
+        orders = strategist.orders(state(game_seconds=t, army_supply=40.0), planner, "Zerg", 140.0)
+        free = strategist.rows[-1][2][at:at + len(HEADS["army"])].sum() > 1
+        seen.append((t, orders.army, free))
+    asked = [t for t, _, free in seen if free]
+    assert all(b - a == KEEP_ARMY_SECONDS for a, b in zip(asked, asked[1:])) and len(asked) == 40
+    for (_, before, _), (_, after, free) in zip(seen, seen[1:]):
+        assert free or after == before
+    assert len({army for _, army, _ in seen}) > 1, "it does change its mind when asked"
