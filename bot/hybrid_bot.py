@@ -13,9 +13,12 @@ difference is the decision function.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import tempfile
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -108,6 +111,9 @@ HOME_RADIUS = 30.0
 
 ENEMY_MAIN_RADIUS = 15.0
 """An army whose middle is this close to the enemy start stands in their main."""
+
+LEAVE_SECONDS = 5.0
+"""Time the winner's game gets to finish after we have given up."""
 
 MARCH_REISSUE_SECONDS = 5.0
 """A marching unit keeps its order this long before it is sent again."""
@@ -286,8 +292,45 @@ class TerranHybridBot(BotAI):
             print(f"SURRENDER: at {self.time_formatted}")
             await self.chat_send("gg")
         elif word == "leave":
-            await self.client.leave()
+            await self._leave_game()
         return word == "leave"
+
+    async def _leave_game(self) -> None:
+        """Leave, and still have a replay. python-sc2 asks for it once the game
+        is over, which the game refuses to a player who has left."""
+        client = self.client
+        replay = None
+        with tempfile.TemporaryDirectory() as folder:
+            kept = Path(folder) / "game.SC2Replay"
+            try:
+                await client.save_replay(str(kept))
+                replay = kept.read_bytes()
+            except (ProtocolError, OSError) as exc:
+                print(f"SURRENDER: no replay ({exc})")
+        left_at = time.time() - 1.0  # file times are coarser than the clock
+
+        async def save_replay(path: str) -> None:
+            target = Path(path)
+            if target.exists() and target.stat().st_mtime >= left_at:
+                return  # the winner's own game has saved the whole of it here
+            if replay is not None:
+                target.write_bytes(replay)
+
+        client.save_replay = save_replay
+        await client.leave()
+        ask = client._execute
+
+        async def execute(**request):
+            if "quit" not in request:
+                raise ConnectionAlreadyClosedError("We have given up.")
+            return await ask(**request)
+
+        # python-sc2 closes both games as soon as one player is done, and the
+        # winner's still has its result to show and its replay to save. So wait
+        # for that, and then ask nothing more of a game that is gone by now:
+        # the error would hide the result.
+        client._execute = execute
+        await asyncio.sleep(LEAVE_SECONDS)
 
     async def _run_macro(self) -> None:
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
