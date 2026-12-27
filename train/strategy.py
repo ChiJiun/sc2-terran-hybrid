@@ -38,9 +38,9 @@ class Games:
         return int(self.game.max()) + 1
 
 
-def load_games(folder: Path) -> Games:
+def load_games(*folders: Path) -> Games:
     rows: dict[str, list] = {k: [] for k in ("x", "masks", "choice", "log_p", "won", "game")}
-    for path in sorted(folder.glob("*.npz")):
+    for path in (p for folder in folders for p in sorted(folder.glob("*.npz"))):
         with np.load(path, allow_pickle=False) as d:
             if tuple(d["features"]) != FEATURES:
                 raise ValueError(f"{path} was recorded with other features")
@@ -50,7 +50,7 @@ def load_games(folder: Path) -> Games:
             rows["won"].append(np.full(n, float(d["won"])))
             rows["game"].append(np.full(n, len(rows["game"])))
     if not rows["x"]:
-        raise SystemExit(f"no recorded games in {folder}")
+        raise SystemExit(f"no recorded games in {', '.join(map(str, folders))}")
     joined = {k: np.concatenate(v) for k, v in rows.items()}
     return Games(
         x=torch.tensor(joined["x"], dtype=torch.float32), masks=torch.tensor(joined["masks"]),
@@ -81,9 +81,10 @@ class Trainable(nn.Module):
         return StrategyNet({k: v.detach().numpy().copy() for k, v in self.named_parameters()})
 
 
-def expected_result(g: Games, *, folds: int = 5, ridge: float = 10.0) -> torch.Tensor:
+def expected_result(g: Games, earlier: Games | None = None, *, folds: int = 5, ridge: float = 10.0) -> torch.Tensor:
     """How likely each position was to be won, from games other than its own:
     judged on itself, a game would always seem to have gone as expected.
+    ``earlier`` games, played by older models, help to judge but are not learned from.
 
     Linear on purpose. There are hundreds of games, not thousands, and what this
     must catch is broad: the opponent, the time, who is ahead."""
@@ -91,20 +92,23 @@ def expected_result(g: Games, *, folds: int = 5, ridge: float = 10.0) -> torch.T
     folds = min(folds, g.count)
     if folds < 2:
         return out + g.won.mean()
+    more_x = earlier.x if earlier else g.x[:0]
+    more_won = earlier.won if earlier else g.won[:0]
     for fold in range(folds):
         held = g.game % folds == fold
-        centre, mean = g.x[~held].mean(0), g.won[~held].mean()
-        x = (g.x[~held] - centre).double()
+        seen, won = torch.cat([g.x[~held], more_x]), torch.cat([g.won[~held], more_won])
+        centre, mean = seen.mean(0), won.mean()
+        x = (seen - centre).double()
         weights = torch.linalg.solve(
-            x.T @ x + ridge * torch.eye(x.shape[1], dtype=x.dtype), x.T @ (g.won[~held] - mean).double())
+            x.T @ x + ridge * torch.eye(x.shape[1], dtype=x.dtype), x.T @ (won - mean).double())
         out[held] = (mean + (g.x[held] - centre) @ weights.float()).clamp(0.0, 1.0)
     return out
 
 
-def update(net: StrategyNet, g: Games, *, lr: float = 3e-3, epochs: int = 20, clip: float = 0.2,
+def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: float = 3e-3, epochs: int = 20, clip: float = 0.2,
            entropy: float = 0.003, max_kl: float = 0.03) -> tuple[StrategyNet, dict[str, float]]:
     """One improvement step from one batch of games played by ``net``."""
-    advantage = g.won - expected_result(g)
+    advantage = g.won - expected_result(g, earlier)
     advantage = advantage / (advantage.std() + 1e-6)
     model = Trainable(net)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
@@ -134,12 +138,13 @@ def main() -> None:
     step.add_argument("model")
     step.add_argument("out")
     step.add_argument("games", type=Path)
+    step.add_argument("--earlier", type=Path, nargs="+", default=[], help="games of older models, only to judge positions by")
     args = parser.parse_args()
     if args.command == "fresh":
         StrategyNet.fresh().save(args.out)
         return
     games = load_games(args.games)
-    net, report = update(StrategyNet.load(args.model), games)
+    net, report = update(StrategyNet.load(args.model), games, load_games(*args.earlier) if args.earlier else None)
     net.save(args.out)
     print(" ".join(f"{k}={v:.3g}" for k, v in report.items()))
     at = 0

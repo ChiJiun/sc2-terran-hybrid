@@ -11,7 +11,7 @@ import torch
 from bot.macro.build_order import MacroPlanner, MacroState
 from bot.macro.strategy import FEATURES, HEADS, Strategist, StrategyNet, features, legal
 from tests.test_build_order import state
-from train.strategy import Trainable, load_games, update
+from train.strategy import Trainable, expected_result, load_games, update
 
 MECH = HEADS["opening"].index("mech")
 PROXY = HEADS["opening"].index("proxy")
@@ -68,3 +68,14 @@ def test_one_step_stays_close_to_the_model_that_played(tmp_path):
     better, report = update(net, load_games(tmp_path / "g"))
     assert report["games"] == 60
     assert abs(opening_chances(better, "Zerg") - opening_chances(net, "Zerg")).max() < 0.25
+
+
+def test_earlier_games_sharpen_the_judgement_but_are_not_learned_from(tmp_path):
+    net, rng = StrategyNet.fresh(), np.random.default_rng(2)
+    for name, games in (("new", 20), ("old1", 100), ("old2", 100)):
+        play(net, tmp_path / name, games, rng)
+    new, old = load_games(tmp_path / "new"), load_games(tmp_path / "old1", tmp_path / "old2")
+    assert old.count == 200 and len(set(old.game.tolist())) == 200
+    # The true chance hardly depends on the position, so a good judgement is a flat one.
+    assert expected_result(new, old).std() < expected_result(new).std()
+    assert update(net, new, old)[1]["games"] == 20
