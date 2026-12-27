@@ -11,7 +11,7 @@ import torch
 from bot.macro.build_order import MacroPlanner, MacroState
 from bot.macro.strategy import FEATURES, HEADS, Strategist, StrategyNet, features, legal
 from tests.test_build_order import state
-from train.strategy import Trainable, expected_result, load_games, update
+from train.strategy import Games, Trainable, credit, expected_result, load_games, update
 
 MECH = HEADS["opening"].index("mech")
 PROXY = HEADS["opening"].index("proxy")
@@ -79,3 +79,54 @@ def test_earlier_games_sharpen_the_judgement_but_are_not_learned_from(tmp_path):
     # The true chance hardly depends on the position, so a good judgement is a flat one.
     assert expected_result(new, old).std() < expected_result(new).std()
     assert update(net, new, old)[1]["games"] == 20
+
+
+def _two_games() -> Games:
+    n = 6
+    return Games(
+        x=torch.zeros(n, len(FEATURES)), masks=torch.zeros(n, 1, dtype=torch.bool), choice=torch.zeros(n, 1, dtype=torch.long),
+        log_p=torch.zeros(n), won=torch.tensor([0.0, 0.0, 0.0, 0.0, 1.0, 1.0]), game=torch.tensor([0, 0, 0, 0, 1, 1]),
+    )
+
+
+def test_a_good_decision_keeps_its_credit_though_the_game_is_lost_later():
+    # The second decision takes the first game from even to nearly won; the
+    # third throws it away.
+    chance = torch.tensor([0.5, 0.5, 0.9, 0.1, 0.5, 0.5])
+    points = credit(chance, _two_games(), 0.0)
+    np.testing.assert_allclose(points.numpy(), [0.0, 0.4, -0.8, -0.1, 0.0, 0.5], atol=1e-6)
+
+
+def test_with_a_full_trace_only_the_result_counts():
+    chance = torch.tensor([0.5, 0.2, 0.9, 0.1, 0.3, 0.6])
+    g = _two_games()
+    np.testing.assert_allclose(credit(chance, g, 1.0).numpy(), (g.won - chance).numpy(), atol=1e-6)
+
+
+def test_attacking_earns_nothing_by_itself():
+    rng = np.random.default_rng(3)
+    g = _two_games()
+    many = 200
+    x = torch.tensor(rng.random((many, len(FEATURES))), dtype=torch.float32)
+    won = torch.tensor(rng.integers(0, 2, many), dtype=torch.float32)
+    x[:, FEATURES.index("attacking")] = won
+    g = Games(x, g.masks, g.choice, g.log_p, won, torch.arange(many))
+    flipped = Games(x.clone(), g.masks, g.choice, g.log_p, won, g.game)
+    flipped.x[:, FEATURES.index("attacking")] = 1 - won
+    torch.testing.assert_close(expected_result(g), expected_result(flipped))
+
+
+def test_games_from_before_a_head_was_added_can_still_be_learned_from(tmp_path):
+    net = StrategyNet.fresh()
+    play(net, tmp_path / "g", 6, np.random.default_rng(4))
+    for path in (tmp_path / "g").glob("*.npz"):
+        with np.load(path) as d:
+            old = {k: d[k] for k in d.files}
+        # The last head had only the rules to pick in these games.
+        assert (old["choice"][:, -1] == 0).all()
+        old["masks"], old["choice"] = old["masks"][:, :-len(HEADS["trick"])], old["choice"][:, :-1]
+        np.savez(path, **old)
+    g = load_games(tmp_path / "g")
+    with torch.no_grad():
+        log_p, _ = Trainable(net)(g.x, g.masks, g.choice)
+    np.testing.assert_allclose(log_p.numpy(), g.log_p.numpy(), atol=1e-4)
