@@ -22,7 +22,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from bot.tactics.battle import FEATURES, OPTIONS, RULES, BattleNet
+from bot.tactics.battle import FEATURES, OPTIONS, RULES, Battle, BattleNet, encode
 
 HORIZON = 30.0
 UNIT = 1000.0
@@ -56,10 +56,14 @@ def load(folders: list[str]) -> Choices:
         with np.load(path, allow_pickle=False) as d:
             if "scores" not in d or not len(d["scores"]):
                 continue
-            if tuple(d["features"]) != FEATURES or tuple(d["options"]) != OPTIONS:
+            known, offered = len(d["features"]), len(d["options"])
+            if tuple(d["features"]) != FEATURES[:known] or tuple(d["options"]) != OPTIONS[:offered]:
                 raise ValueError(f"{path} was recorded with other features or options")
             n = len(d["t"])
-            parts.append((d["x"], d["masks"], d["choice"], d["p"],
+            # Added since: nothing of the kind was seen or could be chosen.
+            x = np.hstack([d["x"], np.tile(encode(Battle())[known:], (n, 1))])
+            masks = np.hstack([d["masks"], np.zeros((n, len(OPTIONS) - offered), dtype=bool)])
+            parts.append((x, masks, d["choice"], d["p"],
                           gains(d["t"], d["scores"]), np.full(n, len(parts))))
     if not parts:
         raise SystemExit("no recorded battles in " + ", ".join(folders))

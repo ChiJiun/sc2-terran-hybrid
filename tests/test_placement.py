@@ -127,3 +127,23 @@ def test_nearby_sites_start_at_the_origin_and_sit_on_the_3x3_grid():
     sites = placement.nearby_sites((40.2, 50.9), radius=8)
     assert sites[0] == (40.5, 50.5) and len(sites) == len(set(sites))
     assert all(x % 1 == 0.5 and y % 1 == 0.5 and math.dist((x, y), sites[0]) <= 8 for x, y in sites)
+
+
+PATHS = [(TOWNHALL, (33.5, 40.5)), (TOWNHALL, (34.5, 36.5)), (TOWNHALL, (40.5, 33.5)), (TOWNHALL, (45.5, 34.5))]
+
+
+def test_nothing_stands_where_scvs_walk_at_any_base():
+    assert placement.blocks_mining((36.5, 40.5), 1.5, PATHS)
+    assert placement.blocks_mining((40.5, 36.0), 1.0, PATHS)
+    assert not placement.blocks_mining((40.5, 46.5), 1.5, PATHS)
+    other = [((90.5, 40.5), (97.5, 40.5))]
+    assert placement.blocks_mining((94.5, 40.5), 1.5, PATHS + other), "the second base counts too"
+
+
+def test_a_turret_covers_the_minerals_without_standing_in_front_of_them():
+    near = (40.5, 36.5)
+    sites = placement.turret_sites(near, TOWNHALL, PATHS)
+    assert sites
+    for s in sites:
+        assert not placement.blocks_mining(s, 1.0, PATHS)
+        assert math.dist(s, near) <= placement.TURRET_COVER

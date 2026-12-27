@@ -7,7 +7,7 @@ import pytest
 
 from bot.macro.evacuate import STAY_AWAY_SECONDS, Evacuation
 from bot.tactics.battle import (
-    CHARGE, DECIDE_EVERY_SECONDS, FALL_BACK, FEATURES, OPTIONS, RULES, SET_UP,
+    CHARGE, DECIDE_EVERY_SECONDS, DIVE, FALL_BACK, FEATURES, OPTIONS, RULES, SET_UP, SPARE_VIKINGS,
     Battle, BattleChoice, BattleNet, encode, legal,
 )
 from bot.tactics.siege import ASSAULT_LASTS, ASSAULT_PATIENCE, Assault
@@ -17,7 +17,9 @@ GUN = np.array([[20.0, 0.0]])
 
 def test_what_cannot_be_done_is_not_offered():
     assert not legal(Battle(tanks=1), at_home=False)[SET_UP]
-    assert legal(Battle(tanks=2), at_home=False).all()
+    assert legal(Battle(tanks=2, infantry=5, flyers=6, enemy_air=6, vikings=1), at_home=False).all()
+    assert not legal(Battle(infantry=5, enemy_air=6), at_home=False)[DIVE], "nothing big to dive at"
+    assert not legal(Battle(enemy_air=6), at_home=False)[SPARE_VIKINGS]
     assert not legal(Battle(tanks=2), at_home=True)[FALL_BACK]
 
 
@@ -46,9 +48,9 @@ def test_the_best_legal_option_is_taken_and_stood_by():
 
 def test_recorded_choices_are_random_and_carry_their_probability(tmp_path):
     choice = BattleChoice(net(CHARGE), explore=True, seed=1)
-    seen = [choice.pick(Battle(tanks=3), at_home=False, now=10.0 * i) for i in range(200)]
+    seen = [choice.pick(Battle(tanks=3, infantry=5, flyers=6, enemy_air=6, vikings=1), at_home=False, now=10.0 * i) for i in range(300)]
     assert set(seen) == set(range(len(OPTIONS)))
-    assert {round(row[4], 3) for row in choice.rows} == {0.075, 0.775}
+    assert {round(row[4], 3) for row in choice.rows} == {0.05, 0.75}
     choice.note_score(0.0, 0, 0)
     choice.save_game(str(tmp_path / "a.npz"), won=1.0)
     path = tmp_path / "m.npz"
@@ -110,3 +112,20 @@ def test_scvs_stay_with_an_army_a_small_raid_or_nowhere_to_go():
     assert Evacuation().update({1: (0, 0), 2: (10, 12)}, 0.0) == set()
     assert Evacuation().update({1: (0, 0), 2: (4, 0)}, 0.0) == set()
     assert Evacuation().update({1: (20, 0), 2: (20, 0)}, 0.0) == set()
+
+
+def test_games_from_before_an_option_was_added_still_count(tmp_path):
+    pytest.importorskip("torch")
+    from train.battle import load
+
+    n, known = 3, len(FEATURES) - 3
+    np.savez(tmp_path / "old.npz", t=np.arange(n), x=np.ones((n, known)), masks=np.ones((n, 4), dtype=bool),
+             choice=np.zeros(n, dtype=int), p=np.full(n, 0.25), scores=np.array([[0.0, 0, 0], [99.0, 0, 0]]),
+             features=np.array(FEATURES[:known]), options=np.array(OPTIONS[:4]))
+    data = load([str(tmp_path)])
+    assert data.x.shape == (n, len(FEATURES)) and not data.masks[:, DIVE:].any()
+    assert np.allclose(data.x[0, known:], encode(Battle())[known:])
+
+
+def test_a_lower_danger_also_clears_the_base_for_two_adepts():
+    assert Evacuation().update({1: (0, 0), 2: (4, 0)}, 0.0, danger=4.0) == {2}

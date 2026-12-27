@@ -16,10 +16,14 @@ from typing import Optional
 
 import numpy as np
 
-OPTIONS = ("rules", "charge", "set_up", "fall_back")
+OPTIONS = ("rules", "charge", "set_up", "fall_back", "dive", "spare_vikings")
 """``charge``: everyone runs in. ``set_up``: stay among our Tanks while they
-dig in. ``fall_back``: back to our side. New options go at the end."""
-RULES, CHARGE, SET_UP, FALL_BACK = range(len(OPTIONS))
+dig in. ``fall_back``: back to our side. ``dive``: Marines run in under the
+big flyers and shoot nothing else, Vikings with them; left to themselves they
+stand and shoot Interceptors, and a Carrier has more of those than they have
+time. ``spare_vikings``: Vikings wait behind until there are more of them.
+New options and features go at the end, so that older games still count."""
+RULES, CHARGE, SET_UP, FALL_BACK, DIVE, SPARE_VIKINGS = range(len(OPTIONS))
 
 DECIDE_EVERY_SECONDS = 5.0
 TANKS_TO_SET_UP = 2
@@ -55,11 +59,15 @@ class Battle:
     supply_used: float = 0.0
     seconds: float = 0.0
     battle_seconds: float = 0.0
+    flyers: float = 0.0
+    flyer_distance: float = 40.0
+    vikings: float = 0.0
 
 
 FEATURES = tuple(f.name for f in fields(Battle))
 _SCALE = np.array([
     40, 40, 10, 10, 1, 8, 100, 60, 30, 5, 100, 6, 20, 20, 20, 100, 100, 1, 1, 1, 3, 200, 900, 60,
+    40, 20, 10,
 ], dtype=np.float32)
 
 
@@ -71,6 +79,8 @@ def legal(b: Battle, *, at_home: bool) -> np.ndarray:
     mask = np.ones(len(OPTIONS), dtype=bool)
     mask[SET_UP] = b.tanks >= TANKS_TO_SET_UP
     mask[FALL_BACK] = not at_home
+    mask[DIVE] = b.flyers > 0 and b.infantry > 0
+    mask[SPARE_VIKINGS] = b.vikings > 0 and b.enemy_air > 0
     return mask
 
 

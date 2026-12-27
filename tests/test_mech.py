@@ -250,3 +250,36 @@ def test_research_orders_are_the_ones_the_game_accepts():
     for upgrade in (*e._WEAPONS, *e._ARMOR, *e._VEHICLE_WEAPONS, *e._VEHICLE_ARMOR):
         assert "SWARM" not in e.RESEARCH_ABILITY[upgrade].name
     assert e.RESEARCH_ABILITY[e._VEHICLE_ARMOR[0]].value == 864
+
+
+def air_plan(p, **kw):
+    counted = []
+    have = dict(factories=1, starports=1, starports_idle=1, minerals=3000, vespene=3000, marines=40, army_supply=40.0)
+    p._plan_starports(state(**{**have, **kw}), lambda i, **_: counted.append(i) or True)
+    return counted
+
+
+def test_a_fleet_does_not_keep_every_medivac_from_being_built():
+    fleet = composition({"CARRIER": 30.0})
+    usual = planner("standard")
+    old = air_plan(usual, starports_idle=4, vikings=4, enemy_composition=fleet)
+    assert Intent.TRAIN_MEDIVAC not in old
+    p = MacroPlanner(replace(OPENINGS["standard"], air_response=True))
+    plan = air_plan(p, starports_idle=4, vikings=4, enemy_composition=fleet)
+    assert plan.count(Intent.TRAIN_MEDIVAC) == 2 and plan.count(Intent.TRAIN_VIKING) == 2
+
+
+def test_starports_get_reactors_before_the_fleet_is_there_but_not_under_it():
+    p = MacroPlanner(replace(OPENINGS["standard"], air_response=True))
+    ahead = dict(enemy_viking_tech=True, starports_bare_idle=1)
+    assert air_plan(p, **ahead) == [Intent.BUILD_STARPORT_REACTOR]
+    assert Intent.BUILD_STARPORT_REACTOR not in air_plan(p, **ahead, starport_reactors_pending=1)
+    now = air_plan(p, **ahead, enemy_composition=composition({"CARRIER": 12.0}))
+    assert now == [Intent.TRAIN_VIKING]
+
+
+def test_the_tech_alone_brings_a_second_starport():
+    have = dict(factories=1, starports=1, minerals=3000, vespene=3000, enemy_viking_tech=True)
+    quick = MacroPlanner(replace(OPENINGS["standard"], air_response=True))
+    assert Intent.BUILD_STARPORT in quick.plan(state(**have))
+    assert Intent.BUILD_STARPORT not in planner("standard").plan(state(**have))

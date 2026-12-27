@@ -78,6 +78,7 @@ class Intent(Enum):
     TRAIN_MEDIVAC = auto()
     TRAIN_VIKING = auto()
     BUILD_STARPORT_TECHLAB = auto()
+    BUILD_STARPORT_REACTOR = auto()
     TRAIN_RAVEN = auto()
     BUILD_FACTORY_TECHLAB = auto()
     BUILD_FACTORY_REACTOR = auto()
@@ -154,6 +155,7 @@ class MacroState:
     starport_techlabs: int = 0
     starports_bare_idle: int = 0
     starports_techlab_idle: int = 0
+    starport_reactors_pending: int = 0
     ravens: int = 0
     vikings: int = 0
     army_value_lost: float = 0.0
@@ -294,6 +296,7 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.TRAIN_MEDIVAC: "MEDIVAC",
     Intent.TRAIN_VIKING: "VIKINGFIGHTER",
     Intent.BUILD_STARPORT_TECHLAB: "TECHLAB",
+    Intent.BUILD_STARPORT_REACTOR: "REACTOR",
     Intent.TRAIN_RAVEN: "RAVEN",
     Intent.BUILD_ENGINEERING_BAY: "ENGINEERINGBAY",
     Intent.BUILD_ARMORY: "ARMORY",
@@ -522,8 +525,12 @@ class MacroConfig:
     dug in within reach of them."""
     keep_posts: bool = False
     """Tanks stay dug in at their post while all that attacks a base flies."""
-    evacuate: bool = False
-    """SCVs leave a base that is being overrun, and come back afterwards."""
+    evacuate: float = 0.0
+    """SCVs leave a base for a while when at least this much enemy army is in
+    it and more than ours; 0 is never. Two Adepts are 4, a real attack 6."""
+    air_response: bool = False
+    """A second Starport as soon as big flyers can come, Reactors on them, and
+    Medivacs alongside the Vikings instead of after them."""
     """An attacking army does not run ahead of its Siege Tanks."""
     max_ravens: int = 0
     """Ravens to have with the army: they see what is cloaked or burrowed."""
@@ -1299,11 +1306,12 @@ class MacroPlanner:
             want(Intent.BUILD_FACTORY)
         if air and s.factories >= 1 and s.starports + s.starports_pending < cfg.starports:
             want(Intent.BUILD_STARPORT)
-        elif (
-            s.factories >= 1 and s.starports_pending == 0
-            and s.starports < min(cfg.max_starports, math.ceil(self.viking_target(s) / 4))
-        ):
-            want(Intent.BUILD_STARPORT)
+        elif s.factories >= 1 and s.starports_pending == 0:
+            ports = math.ceil(self.viking_target(s) / 4)
+            if cfg.air_response and s.enemy_viking_tech:
+                ports = max(ports, 2)
+            if s.starports < min(cfg.max_starports, ports):
+                want(Intent.BUILD_STARPORT)
         armories = int(upgrades_started and s.factories >= 1)
         if self.is_mech and s.factories >= 2:
             armories = 2 if s.bases >= 3 else 1
@@ -1352,12 +1360,35 @@ class MacroPlanner:
                 idle -= 1
             elif not s.starport_techlabs and s.starports_bare_idle and want(Intent.BUILD_STARPORT_TECHLAB):
                 idle -= 1
+        if self.cfg.air_response:
+            self._plan_air_response(s, want, idle)
+            return
         vikings = max(0, min(idle, self.viking_target(s) - s.vikings))
         for _ in range(vikings):
             want(Intent.TRAIN_VIKING)
         missing = self.medivac_target(s) - s.medivacs
         for _ in range(max(0, min(idle - vikings, missing))):
             want(Intent.TRAIN_MEDIVAC)
+
+    def _plan_air_response(self, s: MacroState, want, idle: int) -> None:
+        """Vikings first, but every third ship a Medivac: against a fleet that
+        keeps killing Vikings, "Vikings before Medivacs" meant no Medivac in
+        the whole game."""
+        vikings, medivacs = s.vikings, s.medivacs
+        to_come = max(0, self.viking_target(s) - vikings) + max(0, self.medivac_target(s) - medivacs)
+        in_need = s.enemy_composition.viking_prey >= 4.0 and vikings < 2
+        if to_come >= 4 and not in_need and s.starports_bare_idle and not s.starport_reactors_pending:
+            if want(Intent.BUILD_STARPORT_REACTOR):
+                idle -= 1
+        for _ in range(idle):
+            viking = vikings < self.viking_target(s)
+            medivac = medivacs < self.medivac_target(s)
+            if medivac and (not viking or medivacs < vikings // 2):
+                medivacs += 1
+                want(Intent.TRAIN_MEDIVAC)
+            elif viking:
+                vikings += 1
+                want(Intent.TRAIN_VIKING)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:
         """Marauders from Tech Labs up to a ratio, Marines from everything else.

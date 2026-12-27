@@ -41,8 +41,9 @@ from bot.macro.build_order import (
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
-from bot.macro.strategy import RULES, Strategist, StrategyNet
+from bot.macro.strategy import RULES, Strategist, StrategyNet, features
 from bot.macro.surrender import Surrender
+from bot.macro.winrate import WinRate
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -70,6 +71,7 @@ from bot.tactics.raven import MISSILE_LASTS, Foe, choose_spell
 from bot.tactics import battle
 from bot.tactics.siege import Assault, Dig, GUN_REACH, SiegeControl
 
+WIN_RATE_MODEL = Path(__file__).resolve().parents[1] / "models" / "winrate.npz"
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 """What the micro policy controls: the only units it was trained on."""
 
@@ -176,6 +178,11 @@ def _game_is_gone(exc: Exception) -> bool:
     )
 
 
+def big_flyers(enemies) -> list:
+    """What Marines have to run under to win: Carriers and the like."""
+    return [e for e in enemies if e.is_flying and e.name.upper() in VIKING_PREY]
+
+
 class TerranHybridBot(BotAI):
     NAME = "TerranHybrid"
     RACE = "Terran"
@@ -216,6 +223,7 @@ class TerranHybridBot(BotAI):
         self.siege = SiegeControl()
         self.assault = Assault(TANKS_TO_WAIT_FOR)
         self.battles: Optional[battle.BattleChoice] = None
+        self._battle_choice = battle.RULES
         self.raider = Raider(self)
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
@@ -233,6 +241,10 @@ class TerranHybridBot(BotAI):
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
+        self._main_distance = self.start_location.distance_to(self.enemy_start_locations[0])
+        if self.surrender is not None:
+            with self.guard("winrate"):
+                self.surrender.win_rate = WinRate.load(str(WIN_RATE_MODEL))
         if self._opening_wanted:
             # Not before the game starts: the enemy race is not known earlier.
             with self.guard("strategy"):
@@ -285,7 +297,7 @@ class TerranHybridBot(BotAI):
             await self._run_macro()
         with self.guard("chores"):
             if self.planner.cfg.evacuate:
-                self.executor.evacuate()
+                self.executor.evacuate(self.planner.cfg.evacuate)
             if iteration % CHORES_EVERY_N_STEPS == 0:
                 await self.distribute_workers()
                 await self.executor.mine()
@@ -297,7 +309,10 @@ class TerranHybridBot(BotAI):
         """Leave a lost game with a ``gg``. True once we have left."""
         state = self._state
         word = self.surrender.update(
-            float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known)
+            float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known,
+            features(state, self.planner, self.enemy_race.name, self._main_distance)
+            if self.surrender.win_rate is not None else None,
+        )
         if word == "gg":
             print(f"SURRENDER: at {self.time_formatted}")
             await self.chat_send("gg")
@@ -373,7 +388,6 @@ class TerranHybridBot(BotAI):
             return
         strategist = Strategist(
             StrategyNet.load(path), explore=bool(os.environ.get("STRATEGY_RECORD")))
-        self._main_distance = self.start_location.distance_to(self.enemy_start_locations[0])
         if self.opening_name == "auto":
             opening = strategist.open(
                 MacroState(), self.planner, self.enemy_race.name, self._main_distance)
@@ -496,9 +510,10 @@ class TerranHybridBot(BotAI):
             if self._engagement_start is None:
                 self._engagement_start = float(self.time)
             guns = [e for e in enemies if e.type_id == UnitTypeId.SIEGETANKSIEGED]
-            choice = battle.RULES
+            choice = self._battle_choice = battle.RULES
             if self.battles is not None:
                 choice = self._choose_battle(units, in_battle, enemies, guns, state)
+                self._battle_choice = choice
             storming = bool(guns) and stance is Intent.ATTACK
             hold = choice == battle.SET_UP or (
                 choice == battle.RULES and storming and not self._assault(units, xy, guns)
@@ -510,6 +525,9 @@ class TerranHybridBot(BotAI):
                 for unit in in_battle:
                     if unit.type_id != UnitTypeId.SIEGETANKSIEGED:
                         self._march(unit, rally, attack=False)
+                vehicles = []
+            elif choice == battle.DIVE:
+                self._dive(in_battle, enemies, state.stimpack_done)
                 vehicles = []
             elif fighters and guns and (storming or choice == battle.CHARGE):
                 self._storm(fighters, guns, state.stimpack_done)
@@ -527,6 +545,7 @@ class TerranHybridBot(BotAI):
                 self._marching.pop(unit.tag, None)
         else:
             self._engagement_start = None
+            self._battle_choice = battle.RULES
 
         dug_in = self._dig_tanks(units, xy, threats, enemy_xy, at_home, rally)
         if vehicles:
@@ -623,6 +642,9 @@ class TerranHybridBot(BotAI):
             supply_used=state.supply_used,
             seconds=now,
             battle_seconds=now - (self._engagement_start or now),
+            flyers=army_supply(big_flyers(enemies)),
+            flyer_distance=closest(walking, big_flyers(enemies)),
+            vikings=self.units.of_type(UnitTypeId.VIKINGFIGHTER).closer_than(20.0, centre).amount,
         ), at_home=from_home < HOME_RADIUS, now=now)
 
     def _load_battle_model(self) -> None:
@@ -651,6 +673,17 @@ class TerranHybridBot(BotAI):
             sum(getattr(s, f"lost_{money}_{what}") for money in ("minerals", "vespene")
                 for what in ("army", "economy", "technology")),
         )
+
+    def _dive(self, units, enemies, can_stim: bool) -> None:
+        """Marines go for the big flyers themselves, whatever is in between."""
+        flyers = big_flyers(enemies)
+        marines = [u for u in units if u.type_id == UnitTypeId.MARINE]
+        if flyers and marines:
+            self._storm(marines, flyers, can_stim)
+        for unit in units:
+            if unit.type_id not in (UnitTypeId.MARINE, UnitTypeId.SIEGETANKSIEGED):
+                target = min(enemies, key=lambda e: unit.distance_to(e))
+                self._march(unit, target.position, attack=True, arrived=0.0)
 
     def _assault(self, units, xy, guns) -> bool:
         """May the army run at these dug-in Tanks now?"""
@@ -728,7 +761,8 @@ class TerranHybridBot(BotAI):
         prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible]
         for viking in self.units.of_type(UnitTypeId.VIKINGFIGHTER):
             target = min(prey, key=lambda e: viking.distance_to(e), default=None)
-            if viking.health_percentage < MEDIVAC_RETREAT_HEALTH:
+            spared = self._battle_choice == battle.SPARE_VIKINGS
+            if spared or viking.health_percentage < MEDIVAC_RETREAT_HEALTH:
                 self._march(viking, home, attack=False)
             elif target is not None and viking.distance_to(target) < VIKING_REACH:
                 viking.attack(target)
