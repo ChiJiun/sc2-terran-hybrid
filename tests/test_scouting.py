@@ -202,6 +202,25 @@ def test_an_old_read_does_not_hold_the_build_back_for_ever():
     assert not p.rush_alert(early(enemy_opening=Opening.RUSH, game_seconds=360.0))
 
 
+def test_a_guessed_proxy_is_dropped_once_their_second_base_is_found():
+    p = MacroPlanner()
+    p.plan(early(enemy_opening=Opening.PROXY, game_seconds=76.0))
+    assert p.rush_alert(early(enemy_opening=Opening.UNKNOWN, game_seconds=80.0))
+    assert not p.rush_alert(early(enemy_opening=Opening.ECONOMIC, game_seconds=81.0))
+    assert not p.rush_alert(early(enemy_opening=Opening.UNKNOWN, game_seconds=90.0))
+
+
+@pytest.mark.parametrize("sign", [
+    dict(enemy_opening=Opening.PROXY, proxies=1),
+    dict(enemy_opening=Opening.RUSH),
+    dict(enemy_opening=Opening.PROXY, enemy_in_our_base=True, base_threat_supply=4.0),
+])
+def test_what_was_really_seen_keeps_the_alert_up_whatever_they_build_at_home(sign):
+    p = MacroPlanner()
+    p.plan(early(game_seconds=76.0, **sign))
+    assert p.rush_alert(early(enemy_opening=Opening.ECONOMIC, game_seconds=81.0))
+
+
 def test_scvs_go_for_buildings_next_to_us_until_a_gun_is_finished():
     p = MacroPlanner()
     assert p.militia_wanted(early(proxies=1)) == 6
