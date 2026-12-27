@@ -18,7 +18,7 @@ SEATS = 8
 MIN_MARINES_LEFT = 8
 """So many stay with the army, or the drop is not worth weakening it."""
 SHIP_MIN_HEALTH = 0.8
-GATHER_RADIUS = 40.0
+GATHER_RADIUS = 25.0
 """Marines further from the ships than this are not called back for a drop."""
 PAUSE_SECONDS = 75.0
 """Between the end of one drop and the start of the next."""
@@ -192,10 +192,12 @@ class Raider:
                 marine.smart(ship)
         if not ground:
             return
+        # Ships meet them in the middle and then stand still to be boarded.
+        middle = Point2((
+            sum(m.position.x for m in ground) / len(ground), sum(m.position.y for m in ground) / len(ground)))
         for ship in ships:
-            nearest = min(ground, key=ship.distance_to)
-            if ship.cargo_left and ship.distance_to(nearest) > 5:
-                ship.move(nearest.position)
+            if ship.cargo_left and ship.distance_to(middle) > 4:
+                ship.move(middle)
             elif not ship.is_idle:
                 ship.stop()
 

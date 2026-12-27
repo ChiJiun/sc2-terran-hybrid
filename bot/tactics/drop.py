@@ -17,13 +17,13 @@ Point = tuple[float, float]
 EDGE_INSET = 3.0
 """How far inside the playable area the ships fly."""
 
-LOAD_SECONDS = 20.0
+LOAD_SECONDS = 25.0
 FLY_SECONDS = 110.0
 RAID_SECONDS = 60.0
 PICKUP_SECONDS = 9.0
 """How long each part may take at most. Who has not boarded by then stays."""
 
-MIN_ABOARD = 0.7
+MIN_ABOARD = 0.6
 """Share of the team that must be aboard for the drop to set off."""
 
 STRONGER = 1.1
