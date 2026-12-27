@@ -96,6 +96,8 @@ def test_the_offline_modules_really_do_import_without_sc2():
     import bot.macro.build_order  # noqa: F401
     import bot.macro.placement  # noqa: F401
     import bot.macro.scouting  # noqa: F401
+    import bot.macro.strategy  # noqa: F401
+    import bot.macro.winrate  # noqa: F401
     import bot.micro.actions  # noqa: F401
     import bot.micro.encoder  # noqa: F401
     import bot.micro.rl_policy  # noqa: F401

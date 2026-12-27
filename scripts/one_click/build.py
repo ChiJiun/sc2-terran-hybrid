@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "dist" / "sc2-terran-ai.zip"
-BOT = ["run.py", "bot", "models/policy.onnx"]
+BOT = ["run.py", "bot", "models/policy.onnx", "models/winrate.npz"]
 LAUNCHER = ["play.bat", "play.ps1", "play.sh", "requirements-play.txt", "README.md"]
 
 

@@ -4,9 +4,12 @@ import asyncio
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from bot.macro.strategy import FEATURES
 from bot.macro.surrender import FROM_SECONDS, GG_SECONDS, LASTING_SECONDS, Surrender, hopeless
+from bot.macro.winrate import WinRate
 
 
 def test_a_small_army_early_on_or_a_big_one_far_behind_is_not_the_end():
@@ -14,6 +17,11 @@ def test_a_small_army_early_on_or_a_big_one_far_behind_is_not_the_end():
     assert not hopeless(900, 150, 10, 100), "an economy that can rebuild"
     assert not hopeless(900, 70, 30, 100), "still an army"
     assert not hopeless(900, 70, 0, 10), "no enemy army known that could end it"
+
+
+def test_an_even_fight_is_not_given_up():
+    assert not hopeless(900, 30, 12, 20)
+    assert hopeless(900, 30, 10, 20)
 
 
 def test_the_bigger_army_never_gives_up():
@@ -114,3 +122,38 @@ def test_no_replay_is_no_reason_to_stay(leave, tmp_path):
     client = leave(_Client(broken=True))
     asyncio.run(client.save_replay(str(tmp_path / "game.SC2Replay")))
     assert not list(tmp_path.iterdir())
+
+
+def test_only_a_game_that_asks_for_it_can_be_given_up():
+    """The ladder and the measurements build the bot without the option."""
+    pytest.importorskip("sc2")
+    from bot.hybrid_bot import TerranHybridBot
+
+    assert TerranHybridBot(micro_mode="scripted").surrender is None
+    assert TerranHybridBot(micro_mode="scripted", surrenders=True).surrender is not None
+
+
+def told(chance: float, limit: float = 0.05):
+    n = len(FEATURES)
+    odds = np.log(chance / (1 - chance))
+    return WinRate({"w1": np.zeros((n, 1)), "b1": np.zeros(1), "w2": np.zeros((1, 1)), "b2": np.array([odds])}, limit)
+
+
+def test_the_win_rate_decides_when_there_is_a_model():
+    x = np.zeros(len(FEATURES))
+    sure = Surrender(told(0.01))
+    assert [sure.update(900 + t, 150, 20, 60, x) for t in (0, LASTING_SECONDS)] == [None, "gg"]
+    hope = Surrender(told(0.2))
+    assert [hope.update(900 + t, 20, 0, 60, x) for t in (0, LASTING_SECONDS)] == [None, None]
+
+
+def test_the_model_does_not_give_up_early_or_with_an_army_near_theirs():
+    x = np.zeros(len(FEATURES))
+    s = Surrender(told(0.01))
+    assert [s.update(t, 20, 0, 60, x) for t in (FROM_SECONDS - 99, FROM_SECONDS - 1)] == [None, None]
+    assert [s.update(900 + t, 90, 40, 60, x) for t in (0, LASTING_SECONDS)] == [None, None]
+
+
+def test_the_shipped_model_loads():
+    model = WinRate.load(str(Path(__file__).resolve().parents[1] / "models" / "winrate.npz"))
+    assert 0.0 < model.give_up_below <= 0.05
