@@ -502,6 +502,11 @@ class MacroConfig:
     """Built on sight of the tech alone. Waiting for the first Colossus means
     meeting three of them without a Viking."""
     max_starports: int = 4
+    repairs: bool = False
+    """SCVs repair vehicles and buildings near our bases."""
+    repair_crew: int = 0
+    """SCVs that go along with the vehicles to repair them in the field."""
+
     min_vikings: int = 0
     """Built against an enemy that shows nothing in the air too, once there are
     two Factories: whoever rules the air sees what the Siege Tanks shoot at."""
@@ -612,6 +617,16 @@ OPENINGS["mech_air"] = replace(OPENINGS["mech"], min_vikings=4)
 AGAINST: dict[str, str] = {"Terran": "mech"}
 """What ``auto`` plays against each race, where measurements told two ways to
 play apart (docs/reports/macro.md); the standard game against the others."""
+
+
+def with_changes(cfg: MacroConfig, text: str) -> MacroConfig:
+    """``cfg`` with some settings changed, such as ``repairs=1,repair_crew=3``:
+    how one way to play is compared with another."""
+    changes = {}
+    for part in filter(None, (p.strip() for p in text.split(","))):
+        name, value = part.split("=")
+        changes[name] = type(getattr(cfg, name))(float(value))
+    return replace(cfg, **changes)
 
 
 def choose_opening(name: str, enemy_race: str) -> str:

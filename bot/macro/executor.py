@@ -24,6 +24,7 @@ from sc2.position import Point2
 from bot.macro import placement
 from bot.macro.bases import Site, rank_sites
 from bot.macro.build_order import Intent, MacroState
+from bot.macro.repair import Damaged, assign
 from bot.macro.scouting import (
     Composition,
     EnemyMemory,
@@ -76,6 +77,20 @@ _VEHICLE_KIND = {
     U.SIEGETANK: "tanks", U.SIEGETANKSIEGED: "tanks", U.HELLION: "hellions",
     U.HELLIONTANK: "hellions", U.THOR: "thors", U.THORAP: "thors",
 }
+_MECHANICAL = {
+    *VEHICLES, U.CYCLONE, U.MEDIVAC, U.VIKINGFIGHTER, U.VIKINGASSAULT, U.RAVEN, U.BANSHEE,
+    U.LIBERATOR, U.LIBERATORAG, U.BATTLECRUISER,
+}
+_REPAIRERS_AT_HOME = 8
+_REPAIR_REACH = 25.0
+_REPAIR_HOME = 16.0
+"""What stands this near one of our bases is repaired by SCVs from there."""
+_REPAIR_ENEMY_NEAR = 11.0
+_CREW_FROM_WORKERS = 45
+_CREW_FROM_SUPPLY = 9.0
+"""SCVs go along with the vehicles once there are these many of both."""
+_CREW_REACH = 9.0
+_CREW_RECRUIT_SECONDS = 15.0
 _DEPOTS = {U.SUPPLYDEPOT, U.SUPPLYDEPOTLOWERED, U.SUPPLYDEPOTDROP}
 _ADDONS = {
     U.BARRACKSTECHLAB, U.BARRACKSREACTOR, U.FACTORYTECHLAB, U.FACTORYREACTOR,
@@ -220,6 +235,11 @@ class MacroExecutor:
         self.proxy_site: Optional[Point2] = None
         self.proxy_builders_wanted = 0
         self._proxy_builders: list[int] = []
+        self.repairs = False
+        self.crew_wanted = 0
+        self._repairing: dict[int, int] = {}
+        self._crew: set[int] = set()
+        self._crew_called = -1e9
         self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
         self._addon_blocked: set[int] = set()
@@ -1105,7 +1125,7 @@ class MacroExecutor:
         halls = b.townhalls.ready
         if not halls or not b.mineral_field:
             return
-        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
+        busy = self._busy()
         home = {
             m.tag: th for th in halls for m in b.mineral_field.closer_than(10.0, th)
         }
@@ -1238,9 +1258,16 @@ class MacroExecutor:
             and self.bot.in_pathing_grid(Point2(p))
         )
 
+    def _busy(self) -> set[int]:
+        """SCVs with an errand, which are not to be sent mining."""
+        return (
+            set(self._walkers) | set(self._followers) | set(self._militia)
+            | set(self._proxy_builders) | set(self._repairing) | self._crew
+        )
+
     def _free_worker(self, near: Point2):
         """A worker that is mining, not carrying anything if there is one."""
-        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
+        busy = self._busy()
         free = [
             w for w in self.bot.workers
             if w.tag not in busy and not w.is_constructing_scv and (w.is_gathering or w.is_idle)
@@ -1347,6 +1374,7 @@ class MacroExecutor:
                     if w.tag not in self._militia
                     and w.tag not in self._walkers
                     and w.tag not in self._followers
+                    and w.tag not in self._crew
                     and not w.is_constructing_scv
                     and w.health >= _MILITIA_JOIN_HEALTH
                 ),
@@ -1424,6 +1452,74 @@ class MacroExecutor:
     # ------------------------------------------------------------------
     # upkeep -- mechanical chores with no decision in them
     # ------------------------------------------------------------------
+
+    def repair(self) -> None:
+        """SCVs repair what is damaged near our bases, and a few of them go
+        along with the vehicles. Off unless ``repairs`` or ``crew_wanted``."""
+        if not self.repairs and self.crew_wanted <= 0:
+            return
+        b = self.bot
+        workers = {w.tag: w for w in b.workers}
+        self._crew &= set(workers)
+        if b.minerals < 50:
+            return
+        halls = b.townhalls.ready
+        armed = [e for e in b.enemy_units if not e.is_structure and e.type_id not in _ENEMY_WORKERS]
+        home, field = [], []
+        for u in [*b.units.of_type(_MECHANICAL), *b.structures.ready]:
+            if u.health >= u.health_max:
+                continue
+            d = Damaged(
+                u.tag, u.type_id.name, u.position.x, u.position.y, 1.0 - u.health_percentage,
+                building=u.is_structure,
+                enemies_near=any(e.distance_to(u) < _REPAIR_ENEMY_NEAR for e in armed),
+            )
+            if any(u.distance_to(h) < _REPAIR_HOME for h in halls):
+                home.append(d)
+            elif not u.is_structure:
+                field.append(d)
+        jobs: dict[int, int] = {}
+        if self.repairs:
+            taken = self._busy() - set(self._repairing)
+            at_home = {
+                t: tuple(w.position) for t, w in workers.items()
+                if t not in taken and not w.is_constructing_scv
+            }
+            now = {w: t for w, t in self._repairing.items() if w not in self._crew}
+            jobs.update(assign(home, at_home, now, limit=_REPAIRERS_AT_HOME, reach=_REPAIR_REACH))
+        anchor = self._call_crew(workers)
+        crew = {t: tuple(workers[t].position) for t in self._crew}
+        now = {w: t for w, t in self._repairing.items() if w in self._crew}
+        jobs.update(assign([*field, *home], crew, now, limit=len(crew), reach=_CREW_REACH))
+        targets = {u.tag: u for u in [*b.units, *b.structures]}
+        for tag, target in jobs.items():
+            if workers[tag].order_target != target:
+                workers[tag].repair(targets[target])
+        self._stand_down(workers, [t for t in self._repairing if t not in jobs and t not in self._crew])
+        self._repairing = jobs
+        for tag in self._crew - set(jobs):
+            if anchor is not None and workers[tag].order_target != anchor.tag:
+                workers[tag].move(anchor)
+
+    def _call_crew(self, workers: dict):
+        """Keep the crew up to strength; the vehicle they walk behind, if any."""
+        b = self.bot
+        vehicles = b.units.of_type(set(VEHICLES))
+        enough = (
+            sum(VEHICLES[v.type_id] for v in vehicles) >= _CREW_FROM_SUPPLY
+            and len(workers) >= _CREW_FROM_WORKERS
+        )
+        if not enough or self.crew_wanted <= 0:
+            if self._crew:
+                self._stand_down(workers, list(self._crew))
+                self._crew = set()
+            return None
+        if len(self._crew) < self.crew_wanted and b.time - self._crew_called >= _CREW_RECRUIT_SECONDS:
+            worker = self._free_worker(b.townhalls.center if b.townhalls else b.start_location)
+            if worker is not None:
+                self._crew.add(worker.tag)
+                self._crew_called = b.time
+        return vehicles.closest_to(vehicles.center)
 
     def upkeep(self) -> None:
         """Lower Depots and resume abandoned construction.

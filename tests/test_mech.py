@@ -230,3 +230,11 @@ def test_greedy_takes_the_third_base_earlier_and_never_the_second():
     early = state(bases=2, barracks=2, workers=30, game_seconds=200.0)
     assert greedy.should_expand(early) and not standard.should_expand(early)
     assert greedy.cfg.expand_at_supply == standard.cfg.expand_at_supply
+
+
+def test_settings_can_be_changed_by_name_to_compare_ways_to_play():
+    from bot.macro.build_order import MacroConfig, with_changes
+
+    cfg = with_changes(MacroConfig(), "repairs=1, repair_crew=3")
+    assert cfg.repairs is True and cfg.repair_crew == 3
+    assert with_changes(MacroConfig(), "") == MacroConfig()

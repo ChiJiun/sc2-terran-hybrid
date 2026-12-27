@@ -35,6 +35,7 @@ from bot.macro.build_order import (
     MacroPlanner,
     MacroState,
     choose_opening,
+    with_changes,
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
@@ -212,8 +213,9 @@ class TerranHybridBot(BotAI):
             with self.guard("strategy"):
                 self._load_strategist()
             self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
-            self.planner = MacroPlanner(replace(OPENINGS[self.opening_name]))
-            print(f"OPENING: {self.opening_name} against {self.enemy_race.name}")
+            changes = os.environ.get("MACRO_CHANGES", "")
+            self.planner = MacroPlanner(with_changes(replace(OPENINGS[self.opening_name]), changes))
+            print(f"OPENING: {self.opening_name} against {self.enemy_race.name} {changes}")
         self.executor = MacroExecutor(self)
         self.dispatcher = MicroDispatcher(self)
         # The expansion list is computed on first use and takes over 100 ms;
@@ -258,9 +260,12 @@ class TerranHybridBot(BotAI):
                 await self.executor.mine()
             elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
                 self.executor.upkeep()
+                self.executor.repair()
 
     async def _run_macro(self) -> None:
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
+        self.executor.repairs = self.planner.cfg.repairs
+        self.executor.crew_wanted = self.planner.cfg.repair_crew
         state = self.executor.snapshot()
         self._state = state
         if self.strategist is not None:
