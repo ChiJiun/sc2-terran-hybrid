@@ -24,6 +24,8 @@ PAUSE_SECONDS = 75.0
 """Between the end of one drop and the start of the next."""
 
 AT_GOAL = 6.0
+LAND_WITHIN = 18.0
+"""Ships in trouble this near to the goal put the team down where they are."""
 WAYPOINT_REACHED = 4.0
 BOOST_WITHIN = 45.0
 BOOST_EVERY = 15.0
@@ -40,6 +42,7 @@ HALLS = frozenset({
 GUNS = frozenset({
     UnitTypeId.PHOTONCANNON, UnitTypeId.SPINECRAWLER, UnitTypeId.BUNKER, UnitTypeId.PLANETARYFORTRESS,
 })
+AIR_GUNS = frozenset({UnitTypeId.PHOTONCANNON, UnitTypeId.SPORECRAWLER, UnitTypeId.MISSILETURRET})
 GUN_SUPPLY = 4.0
 """What a building that shoots counts for when judging the defence."""
 
@@ -88,6 +91,8 @@ class Raider:
         ]
         if len(near) < SHIPS * SEATS:
             return None
+        if self._around(ships)[1] > 0:
+            return None  # not out of a battle
         near.sort(key=lambda m: m.distance_to(ships[0]))
         return ships, near[:SHIPS * SEATS]
 
@@ -107,7 +112,9 @@ class Raider:
             (sum(u.position.x for u in army) / len(army), sum(u.position.y for u in army) / len(army))
             if army else tuple(bot.start_location)
         )
-        hall = pick_hall([(h.x, h.y) for h in halls], front)
+        guns = [s for s in bot.enemy_structures if s.type_id in AIR_GUNS]
+        hall = pick_hall(
+            [(h.x, h.y) for h in halls], [sum(g.distance_to(h) < 11 for g in guns) for h in halls], front)
         minerals = [(m.position.x, m.position.y) for m in bot.mineral_field if m.distance_to(Point2(hall)) < 10]
         self._goal = Point2(landing(hall, minerals))
         self._set_route(ships[0].position, self._goal)
@@ -145,6 +152,8 @@ class Raider:
             now, ships=len(ships), aboard=aboard, on_ground=len(ground),
             ship_health=min((s.health_percentage for s in ships), default=0.0),
             at_goal=any(s.distance_to(self._goal) < AT_GOAL for s in ships),
+            can_land=any(
+                s.distance_to(self._goal) < LAND_WITHIN and bot.in_pathing_grid(s.position) for s in ships),
             at_home=any(s.distance_to(home) < AT_GOAL for s in ships),
             team_supply=float(len(ground) + aboard), defenders=armed, prey=bool(near),
         )
@@ -230,7 +239,8 @@ class Raider:
         fighters = [e for e in near if e.type_id not in WORKERS and not e.is_structure]
         for ship in ships:
             if ship.has_cargo:
-                ship(AbilityId.UNLOADALLAT_MEDIVAC, self._goal)
+                here = ship.distance_to(self._goal) < LAND_WITHIN and self.bot.in_pathing_grid(ship.position)
+                ship(AbilityId.UNLOADALLAT_MEDIVAC, ship.position if here else self._goal)
             elif ground:
                 ship.attack(min(ground, key=ship.distance_to).position)
         for marine in ground:

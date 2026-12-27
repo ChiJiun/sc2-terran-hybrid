@@ -34,6 +34,9 @@ QUIET_SECONDS = 6.0
 
 SHIP_RETREAT_HEALTH = 0.45
 
+GUN_DETOUR = 25.0
+"""A base may be this much nearer to our army for each gun less it has."""
+
 
 class Phase(Enum):
     LOAD = auto()
@@ -86,9 +89,11 @@ def landing(hall: Point, minerals: list[Point]) -> Point:
     return hall[0] + mx / far * 4.5, hall[1] + my / far * 4.5
 
 
-def pick_hall(halls: list[Point], army: Point) -> Point:
-    """The enemy base his army is least likely to be at: furthest from ours."""
-    return max(halls, key=lambda h: math.hypot(h[0] - army[0], h[1] - army[1]))
+def pick_hall(halls: list[Point], guns: list[int], army: Point) -> Point:
+    """The enemy base his army is least likely to be at, which is the one furthest
+    from ours, unless ``guns`` that shoot flyers are known to stand there."""
+    scored = zip(halls, guns)
+    return max(scored, key=lambda h: math.hypot(h[0][0] - army[0], h[0][1] - army[1]) - GUN_DETOUR * h[1])[0]
 
 
 class DropPlan:
@@ -106,10 +111,11 @@ class DropPlan:
 
     def update(
         self, now: float, *, ships: int, aboard: int, on_ground: int, ship_health: float,
-        at_goal: bool, at_home: bool, team_supply: float, defenders: float, prey: bool,
+        at_goal: bool, can_land: bool, at_home: bool, team_supply: float, defenders: float, prey: bool,
     ) -> Phase:
-        """``defenders`` is the supply of the armed enemies near the team, and
-        ``prey`` whether there is anything there to shoot at."""
+        """``defenders`` is the supply of the armed enemies near the team, ``prey``
+        whether there is anything there to shoot at, and ``can_land`` whether the
+        ships are over open ground in the enemy base."""
         spent = now - self._since
         if ships == 0 or aboard + on_ground == 0:
             # Nobody to fly, or nobody to fly for.
@@ -120,6 +126,9 @@ class DropPlan:
                 self._go(Phase.FLY if enough else Phase.HOME, now)
         elif self.phase is Phase.FLY:
             if at_goal:
+                self._go(Phase.RAID, now)
+            elif ship_health < SHIP_RETREAT_HEALTH and can_land:
+                # Past the guns already: flying back means passing them again.
                 self._go(Phase.RAID, now)
             elif ship_health < SHIP_RETREAT_HEALTH or spent > FLY_SECONDS:
                 self._go(Phase.HOME, now)

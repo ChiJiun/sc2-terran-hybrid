@@ -15,7 +15,7 @@ AREA = (10.0, 20.0, 150.0, 140.0)
 
 
 def report(**changes):
-    usual = dict(ships=2, aboard=16, on_ground=0, ship_health=1.0, at_goal=False, at_home=False,
+    usual = dict(ships=2, aboard=16, on_ground=0, ship_health=1.0, at_goal=False, can_land=False, at_home=False,
                  team_supply=16.0, defenders=0.0, prey=True)
     return {**usual, **changes}
 
@@ -49,7 +49,8 @@ def test_two_bases_on_the_same_edge_need_no_corner():
 
 
 def test_it_lands_among_the_workers_of_the_base_far_from_our_army():
-    assert pick_hall([(100, 100), (140, 60)], (90, 110)) == (140, 60)
+    assert pick_hall([(100, 100), (140, 60)], [0, 0], (90, 110)) == (140, 60)
+    assert pick_hall([(100, 100), (140, 60)], [0, 3], (90, 110)) == (100, 100)
     x, y = landing((100, 100), [(107, 100), (107, 103), (107, 97)])
     assert x == pytest.approx(104.5) and y == pytest.approx(100)
     assert landing((100, 100), []) == (100, 100)
@@ -67,6 +68,12 @@ def test_ships_shot_up_on_the_way_turn_back():
     plan = DropPlan(16, 0.0)
     plan.update(5.0, **report())
     assert plan.update(20.0, **report(ship_health=0.3)) is Phase.HOME
+
+
+def test_ships_shot_up_over_the_enemy_base_put_the_team_down():
+    plan = DropPlan(16, 0.0)
+    plan.update(5.0, **report())
+    assert plan.update(40.0, **report(ship_health=0.3, can_land=True)) is Phase.RAID
 
 
 def test_it_leaves_when_the_defenders_are_too_many_but_not_for_a_few():
