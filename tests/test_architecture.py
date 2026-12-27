@@ -22,7 +22,9 @@ BOT_ROOT = PROJECT_ROOT / "bot"
 # Modules that legitimately need the sc2 API. Everything else under bot/ must be
 # importable without a StarCraft II installation, which is what lets the encoder,
 # the action space and the scripted micro be tested locally.
-SC2_DEPENDENT = {"bot/micro/dispatcher.py", "bot/macro/executor.py", "bot/hybrid_bot.py"}
+SC2_DEPENDENT = {
+    "bot/micro/dispatcher.py", "bot/macro/executor.py", "bot/hybrid_bot.py", "bot/raider.py",
+}
 
 FORBIDDEN_IMPORTS = {"torch", "torchvision", "tensorboard", "gymnasium", "onnx"}
 """``onnx`` is the export-side library; the bot only needs ``onnxruntime``."""
@@ -103,6 +105,7 @@ def test_the_offline_modules_really_do_import_without_sc2():
     import bot.micro.scripted  # noqa: F401
     import bot.tactics.army  # noqa: F401
     import bot.tactics.dodge  # noqa: F401
+    import bot.tactics.drop  # noqa: F401
 
 
 def test_the_encoder_and_action_space_are_shared_not_duplicated():

@@ -43,6 +43,7 @@ from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
 from bot.micro.scripted import ScriptedMicro
+from bot.raider import Raider
 from bot.tactics.army import (
     Guns,
     Hunt,
@@ -181,6 +182,7 @@ class TerranHybridBot(BotAI):
         self.guns = Guns()
         self.sweep = Sweep()
         self.siege = SiegeControl()
+        self.raider = Raider(self)
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
@@ -259,6 +261,8 @@ class TerranHybridBot(BotAI):
                     state, self.planner, self.enemy_race.name, self._main_distance)
                 if orders is not None:
                     self.planner.orders = orders
+                    if orders.trick == "drop":
+                        self.raider.start()
         intents = self.planner.plan(state)
         self._stance = intents[-1]
         await self.executor.execute(intents, state)
@@ -310,6 +314,8 @@ class TerranHybridBot(BotAI):
     # ------------------------------------------------------------------
 
     def _run_micro(self, state) -> None:
+        with self.guard("raid"):
+            self.raider.step()
         self._fight(state)
         # Last, so that it replaces whatever else a unit was told to do.
         self._dodge()
@@ -349,6 +355,8 @@ class TerranHybridBot(BotAI):
         that situation). The rest are moved by the rules in ``bot/tactics``.
         """
         army = self.units.of_type(ARMY_UNITS).ready
+        if self.raider.active:
+            army = army.tags_not_in(self.raider.marines)
         if not army:
             self._engagement_start = None
             self.squads.reset()
@@ -493,7 +501,7 @@ class TerranHybridBot(BotAI):
         """Keep the Medivacs with the infantry. They are moved by this rule and
         never handed to micro, whose policy has only ever seen Marines and
         Marauders. An attack-move makes a Medivac heal what it passes."""
-        medivacs = self.units.of_type(UnitTypeId.MEDIVAC)
+        medivacs = self.units.of_type(UnitTypeId.MEDIVAC).tags_not_in(self.raider.ships)
         if not medivacs:
             return
         home = self._rally_point()

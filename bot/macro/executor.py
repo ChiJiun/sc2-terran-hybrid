@@ -346,6 +346,9 @@ class MacroExecutor:
                 army.append(u)
             elif kind_id == U.MEDIVAC:
                 medivacs += 1
+                for p in u.passengers:
+                    marines += p.type_id == U.MARINE
+                    marauders += p.type_id == U.MARAUDER
             elif kind_id in (U.VIKINGFIGHTER, U.VIKINGASSAULT):
                 vikings += 1
             elif kind_id in VEHICLES:
@@ -438,6 +441,7 @@ class MacroExecutor:
             starports=ready[U.STARPORT],
             starports_pending=self._pending(U.STARPORT),
             starports_idle=starports_idle,
+            can_drop=b.raider.can_start(),
             medivacs=medivacs,
             vikings=vikings,
             army_value_lost=score.lost_minerals_army + score.lost_vespene_army,

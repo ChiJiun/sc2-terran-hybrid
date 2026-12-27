@@ -27,8 +27,10 @@ HEADS: dict[str, tuple[str, ...]] = {
     "army": (RULES, "standard", "tanks", "mech"),
     "growth": (RULES, "expand", "barracks", "army"),
     "stance": (RULES, "attack", "hold"),
+    "trick": (RULES, "drop"),
 }
-"""``growth`` is where spare money goes: a base, a Barracks, or only units."""
+"""``growth`` is where spare money goes: a base, a Barracks, or only units.
+New heads and options go at the end, so that a model from before them can go on."""
 SIZES = [len(options) for options in HEADS.values()]
 
 DECIDE_EVERY_SECONDS = 30.0
@@ -72,6 +74,7 @@ class Orders:
     army: str = RULES
     growth: str = RULES
     stance: str = RULES
+    trick: str = RULES
 
 
 def features(s: "MacroState", planner: "MacroPlanner", race: str, distance: float) -> np.ndarray:
@@ -94,7 +97,7 @@ def legal(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[np.n
     masks = [np.zeros(n, dtype=bool) for n in SIZES]
     for mask in masks:
         mask[0] = True
-    opening, army, growth, stance = masks
+    opening, army, growth, stance, trick = masks
     if start:
         opening[:] = True
         return masks
@@ -109,6 +112,7 @@ def legal(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[np.n
     if calm:
         stance[1] = s.army_supply > cfg.retreat_army_supply
         stance[2] = s.supply_used < cfg.max_out_supply
+        trick[1] = s.can_drop
     return masks
 
 
@@ -132,9 +136,15 @@ class StrategyNet:
     @classmethod
     def load(cls, path: str) -> "StrategyNet":
         with np.load(path, allow_pickle=False) as data:
-            if tuple(data["features"]) != FEATURES or list(data["sizes"]) != SIZES:
+            sizes = [int(n) for n in data["sizes"]]
+            if tuple(data["features"]) != FEATURES or sizes != SIZES[:len(sizes)]:
                 raise ValueError(f"{path} was made for other features or options")
-            return cls({k: data[k] for k in ("w1", "b1", "w2", "b2")})
+            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2")}
+        for n in SIZES[len(sizes):]:
+            # Heads added since: as in a fresh model, mostly the rules.
+            weights["w2"] = np.pad(weights["w2"], ((0, 0), (0, n)))
+            weights["b2"] = np.append(weights["b2"], np.float32([RULES_BIAS] + [0.0] * (n - 1)))
+        return cls(weights)
 
     def save(self, path: str) -> None:
         np.savez(path, features=np.array(FEATURES), sizes=np.array(SIZES), **self.weights)
@@ -174,7 +184,7 @@ class Strategist:
             return None
         self._next = s.game_seconds + DECIDE_EVERY_SECONDS
         picked = self._ask(s, planner, race, distance, start=False)
-        return Orders(picked["army"], picked["growth"], picked["stance"])
+        return Orders(picked["army"], picked["growth"], picked["stance"], picked["trick"])
 
     def _ask(self, s, planner, race, distance, *, start: bool) -> dict[str, str]:
         x = features(s, planner, race, distance)

@@ -154,6 +154,8 @@ class MacroState:
     """Minerals and gas of all army units lost so far, and of all we killed."""
     value_killed: float = 0.0
     medivacs: int = 0
+    can_drop: bool = False
+    """Whether Medivacs and Marines stand ready for a drop."""
     """Medivacs alive plus those in production."""
 
     engineering_bays: int = 0

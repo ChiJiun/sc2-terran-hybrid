@@ -196,3 +196,27 @@ def test_an_army_plan_stands_for_a_while_and_the_other_orders_do_not_wait_for_it
     for (_, before, _), (_, after, free) in zip(seen, seen[1:]):
         assert free or after == before
     assert len({army for _, army, _ in seen}) > 1, "it does change its mind when asked"
+
+
+def test_a_model_from_before_a_new_option_goes_on_as_it_was(tmp_path):
+    net = StrategyNet.fresh(3)
+    net.weights["w2"] += np.random.default_rng(3).normal(size=net.weights["w2"].shape).astype(np.float32)
+    old = sum(SIZES[:-1])
+    path = str(tmp_path / "old.npz")
+    np.savez(path, features=np.array(FEATURES), sizes=np.array(SIZES[:-1]), w1=net.weights["w1"],
+             b1=net.weights["b1"], w2=net.weights["w2"][:, :old], b2=net.weights["b2"][:old])
+    s, planner = state(game_seconds=400.0, army_supply=30.0, can_drop=True), MacroPlanner()
+    x, masks = features(s, planner, "Zerg", 1.0), legal(s, planner, start=False)
+    was, now = net.probabilities(x, masks), StrategyNet.load(path).probabilities(x, masks)
+    for a, b in zip(was[:-1], now[:-1]):
+        np.testing.assert_allclose(a, b, atol=1e-6)
+    assert now[-1][0] > 0.9 and now[-1][1] > 0.0
+
+
+def test_a_drop_can_only_be_asked_for_when_a_team_stands_ready():
+    planner = MacroPlanner()
+    ready = state(game_seconds=400.0, army_supply=30.0, can_drop=True)
+    assert legal(ready, planner, start=False)[-1].tolist() == [True, True]
+    for changes in (dict(can_drop=False), dict(can_drop=True, enemy_in_our_base=True)):
+        s = state(game_seconds=400.0, army_supply=30.0, **changes)
+        assert legal(s, planner, start=False)[-1].tolist() == [True, False]
