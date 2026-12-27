@@ -74,6 +74,7 @@ def test_ships_shot_up_over_the_enemy_base_put_the_team_down():
     plan = DropPlan(16, 0.0)
     plan.update(5.0, **report())
     assert plan.update(40.0, **report(ship_health=0.3, can_land=True)) is Phase.RAID
+    assert plan.update(41.0, **report(ship_health=0.3, aboard=8, on_ground=8)) is Phase.RAID
 
 
 def test_it_leaves_when_the_defenders_are_too_many_but_not_for_a_few():

@@ -137,7 +137,6 @@ class DropPlan:
                 self._busy = now
             if (
                 defenders > STRONGER * team_supply
-                or ship_health < SHIP_RETREAT_HEALTH
                 or now - self._busy > QUIET_SECONDS
                 or spent > RAID_SECONDS
             ):
