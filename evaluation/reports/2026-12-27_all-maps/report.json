@@ -1,13 +1,13 @@
 {
-  "name": "all-maps_bfae9d7",
-  "generated_at": "2026-12-26T23:34:26+00:00",
+  "name": "all-maps_7c3e154",
+  "generated_at": "2026-12-27T00:04:58+00:00",
   "config": {
-    "name": "all-maps_bfae9d7",
+    "name": "all-maps_7c3e154",
     "arms": [
       {
         "label": "auto",
         "micro_mode": "rl",
-        "model_path": "/home/user/sc2/eval_snapshots/bfae9d7/models/policy.onnx"
+        "model_path": "/home/user/sc2/eval_snapshots/7c3e154/models/policy.onnx"
       }
     ],
     "maps": [
@@ -49,13 +49,13 @@
       "win_rate": 1.0,
       "ci_low": 0.9035781695514236,
       "ci_high": 1.0,
-      "median_game_seconds": 710.625,
+      "median_game_seconds": 745.625,
       "results": [
         {
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 733.9285714285714,
+          "game_seconds": 720.1785714285714,
           "error": null,
           "result": "Victory",
           "map_name": "AutomatonLE",
@@ -68,7 +68,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 712.6785714285714,
+          "game_seconds": 853.9285714285714,
           "error": null,
           "result": "Victory",
           "map_name": "AutomatonLE",
@@ -81,7 +81,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 660.1785714285714,
+          "game_seconds": 851.7857142857143,
           "error": null,
           "result": "Victory",
           "map_name": "AutomatonLE",
@@ -94,7 +94,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 723.2142857142858,
+          "game_seconds": 762.1428571428572,
           "error": null,
           "result": "Victory",
           "map_name": "BlueshiftLE",
@@ -107,7 +107,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 860.5357142857143,
+          "game_seconds": 681.6071428571429,
           "error": null,
           "result": "Victory",
           "map_name": "BlueshiftLE",
@@ -120,7 +120,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 646.7857142857143,
+          "game_seconds": 720.0,
           "error": null,
           "result": "Victory",
           "map_name": "BlueshiftLE",
@@ -133,7 +133,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 760.0,
+          "game_seconds": 711.0714285714287,
           "error": null,
           "result": "Victory",
           "map_name": "CeruleanFallLE",
@@ -146,7 +146,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 1196.4285714285716,
+          "game_seconds": 721.4285714285714,
           "error": null,
           "result": "Victory",
           "map_name": "CeruleanFallLE",
@@ -159,7 +159,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 781.25,
+          "game_seconds": 830.8928571428572,
           "error": null,
           "result": "Victory",
           "map_name": "CeruleanFallLE",
@@ -172,7 +172,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 695.7142857142858,
+          "game_seconds": 725.7142857142858,
           "error": null,
           "result": "Victory",
           "map_name": "IncorporealAIE_v4",
@@ -185,7 +185,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 860.7142857142858,
+          "game_seconds": 867.8571428571429,
           "error": null,
           "result": "Victory",
           "map_name": "IncorporealAIE_v4",
@@ -198,7 +198,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 612.6785714285714,
+          "game_seconds": 642.6785714285714,
           "error": null,
           "result": "Victory",
           "map_name": "IncorporealAIE_v4",
@@ -211,7 +211,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 678.3928571428572,
+          "game_seconds": 706.0714285714287,
           "error": null,
           "result": "Victory",
           "map_name": "KairosJunctionLE",
@@ -224,7 +224,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 885.0,
+          "game_seconds": 756.4285714285714,
           "error": null,
           "result": "Victory",
           "map_name": "KairosJunctionLE",
@@ -237,7 +237,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 692.1428571428572,
+          "game_seconds": 603.2142857142858,
           "error": null,
           "result": "Victory",
           "map_name": "KairosJunctionLE",
@@ -250,7 +250,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 806.4285714285714,
+          "game_seconds": 799.4642857142858,
           "error": null,
           "result": "Victory",
           "map_name": "LeyLinesAIE_v3",
@@ -263,7 +263,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 1765.357142857143,
+          "game_seconds": 862.8571428571429,
           "error": null,
           "result": "Victory",
           "map_name": "LeyLinesAIE_v3",
@@ -276,7 +276,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 616.0714285714286,
+          "game_seconds": 1134.4642857142858,
           "error": null,
           "result": "Victory",
           "map_name": "LeyLinesAIE_v3",
@@ -289,7 +289,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 708.5714285714287,
+          "game_seconds": 755.7142857142858,
           "error": null,
           "result": "Victory",
           "map_name": "ParaSiteLE",
@@ -302,7 +302,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 1194.4642857142858,
+          "game_seconds": 936.7857142857143,
           "error": null,
           "result": "Victory",
           "map_name": "ParaSiteLE",
@@ -315,7 +315,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 701.4285714285714,
+          "game_seconds": 704.8214285714287,
           "error": null,
           "result": "Victory",
           "map_name": "ParaSiteLE",
@@ -328,7 +328,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 781.6071428571429,
+          "game_seconds": 706.4285714285714,
           "error": null,
           "result": "Victory",
           "map_name": "PersephoneAIE_v4",
@@ -341,7 +341,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 853.5714285714287,
+          "game_seconds": 855.1785714285714,
           "error": null,
           "result": "Victory",
           "map_name": "PersephoneAIE_v4",
@@ -354,7 +354,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 631.25,
+          "game_seconds": 618.9285714285714,
           "error": null,
           "result": "Victory",
           "map_name": "PersephoneAIE_v4",
@@ -367,7 +367,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 706.6071428571429,
+          "game_seconds": 693.2142857142858,
           "error": null,
           "result": "Victory",
           "map_name": "PortAleksanderLE",
@@ -380,7 +380,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 689.8214285714287,
+          "game_seconds": 807.5,
           "error": null,
           "result": "Victory",
           "map_name": "PortAleksanderLE",
@@ -393,7 +393,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 671.6071428571429,
+          "game_seconds": 940.0000000000001,
           "error": null,
           "result": "Victory",
           "map_name": "PortAleksanderLE",
@@ -406,7 +406,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 652.3214285714287,
+          "game_seconds": 846.6071428571429,
           "error": null,
           "result": "Victory",
           "map_name": "PylonAIE_v4",
@@ -419,7 +419,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 683.75,
+          "game_seconds": 711.6071428571429,
           "error": null,
           "result": "Victory",
           "map_name": "PylonAIE_v4",
@@ -432,7 +432,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 622.5,
+          "game_seconds": 640.8928571428572,
           "error": null,
           "result": "Victory",
           "map_name": "PylonAIE_v4",
@@ -445,7 +445,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 725.8928571428572,
+          "game_seconds": 705.3571428571429,
           "error": null,
           "result": "Victory",
           "map_name": "StasisLE",
@@ -458,7 +458,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 1406.607142857143,
+          "game_seconds": 1606.607142857143,
           "error": null,
           "result": "Victory",
           "map_name": "StasisLE",
@@ -471,7 +471,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 691.4285714285714,
+          "game_seconds": 712.5,
           "error": null,
           "result": "Victory",
           "map_name": "StasisLE",
@@ -484,7 +484,7 @@
           "opponent": "Protoss/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 1136.4285714285716,
+          "game_seconds": 813.2142857142858,
           "error": null,
           "result": "Victory",
           "map_name": "TorchesAIE_v4",
@@ -497,7 +497,7 @@
           "opponent": "Terran/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 718.75,
+          "game_seconds": 768.75,
           "error": null,
           "result": "Victory",
           "map_name": "TorchesAIE_v4",
@@ -510,7 +510,7 @@
           "opponent": "Zerg/VeryHard",
           "micro_mode": "rl",
           "won": true,
-          "game_seconds": 627.8571428571429,
+          "game_seconds": 735.5357142857143,
           "error": null,
           "result": "Victory",
           "map_name": "TorchesAIE_v4",
@@ -533,7 +533,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 733.9285714285714
+      "median_game_seconds": 720.1785714285714
     },
     {
       "cell": "AutomatonLE vs Terran/VeryHard",
@@ -545,7 +545,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 712.6785714285714
+      "median_game_seconds": 853.9285714285714
     },
     {
       "cell": "AutomatonLE vs Zerg/VeryHard",
@@ -557,7 +557,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 660.1785714285714
+      "median_game_seconds": 851.7857142857143
     },
     {
       "cell": "BlueshiftLE vs Protoss/VeryHard",
@@ -569,7 +569,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 723.2142857142858
+      "median_game_seconds": 762.1428571428572
     },
     {
       "cell": "BlueshiftLE vs Terran/VeryHard",
@@ -581,7 +581,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 860.5357142857143
+      "median_game_seconds": 681.6071428571429
     },
     {
       "cell": "BlueshiftLE vs Zerg/VeryHard",
@@ -593,7 +593,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 646.7857142857143
+      "median_game_seconds": 720.0
     },
     {
       "cell": "CeruleanFallLE vs Protoss/VeryHard",
@@ -605,7 +605,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 760.0
+      "median_game_seconds": 711.0714285714287
     },
     {
       "cell": "CeruleanFallLE vs Terran/VeryHard",
@@ -617,7 +617,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 1196.4285714285716
+      "median_game_seconds": 721.4285714285714
     },
     {
       "cell": "CeruleanFallLE vs Zerg/VeryHard",
@@ -629,7 +629,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 781.25
+      "median_game_seconds": 830.8928571428572
     },
     {
       "cell": "IncorporealAIE_v4 vs Protoss/VeryHard",
@@ -641,7 +641,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 695.7142857142858
+      "median_game_seconds": 725.7142857142858
     },
     {
       "cell": "IncorporealAIE_v4 vs Terran/VeryHard",
@@ -653,7 +653,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 860.7142857142858
+      "median_game_seconds": 867.8571428571429
     },
     {
       "cell": "IncorporealAIE_v4 vs Zerg/VeryHard",
@@ -665,7 +665,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 612.6785714285714
+      "median_game_seconds": 642.6785714285714
     },
     {
       "cell": "KairosJunctionLE vs Protoss/VeryHard",
@@ -677,7 +677,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 678.3928571428572
+      "median_game_seconds": 706.0714285714287
     },
     {
       "cell": "KairosJunctionLE vs Terran/VeryHard",
@@ -689,7 +689,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 885.0
+      "median_game_seconds": 756.4285714285714
     },
     {
       "cell": "KairosJunctionLE vs Zerg/VeryHard",
@@ -701,7 +701,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 692.1428571428572
+      "median_game_seconds": 603.2142857142858
     },
     {
       "cell": "LeyLinesAIE_v3 vs Protoss/VeryHard",
@@ -713,7 +713,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 806.4285714285714
+      "median_game_seconds": 799.4642857142858
     },
     {
       "cell": "LeyLinesAIE_v3 vs Terran/VeryHard",
@@ -725,7 +725,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 1765.357142857143
+      "median_game_seconds": 862.8571428571429
     },
     {
       "cell": "LeyLinesAIE_v3 vs Zerg/VeryHard",
@@ -737,7 +737,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 616.0714285714286
+      "median_game_seconds": 1134.4642857142858
     },
     {
       "cell": "ParaSiteLE vs Protoss/VeryHard",
@@ -749,7 +749,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 708.5714285714287
+      "median_game_seconds": 755.7142857142858
     },
     {
       "cell": "ParaSiteLE vs Terran/VeryHard",
@@ -761,7 +761,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 1194.4642857142858
+      "median_game_seconds": 936.7857142857143
     },
     {
       "cell": "ParaSiteLE vs Zerg/VeryHard",
@@ -773,7 +773,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 701.4285714285714
+      "median_game_seconds": 704.8214285714287
     },
     {
       "cell": "PersephoneAIE_v4 vs Protoss/VeryHard",
@@ -785,7 +785,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 781.6071428571429
+      "median_game_seconds": 706.4285714285714
     },
     {
       "cell": "PersephoneAIE_v4 vs Terran/VeryHard",
@@ -797,7 +797,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 853.5714285714287
+      "median_game_seconds": 855.1785714285714
     },
     {
       "cell": "PersephoneAIE_v4 vs Zerg/VeryHard",
@@ -809,7 +809,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 631.25
+      "median_game_seconds": 618.9285714285714
     },
     {
       "cell": "PortAleksanderLE vs Protoss/VeryHard",
@@ -821,7 +821,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 706.6071428571429
+      "median_game_seconds": 693.2142857142858
     },
     {
       "cell": "PortAleksanderLE vs Terran/VeryHard",
@@ -833,7 +833,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 689.8214285714287
+      "median_game_seconds": 807.5
     },
     {
       "cell": "PortAleksanderLE vs Zerg/VeryHard",
@@ -845,7 +845,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 671.6071428571429
+      "median_game_seconds": 940.0000000000001
     },
     {
       "cell": "PylonAIE_v4 vs Protoss/VeryHard",
@@ -857,7 +857,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 652.3214285714287
+      "median_game_seconds": 846.6071428571429
     },
     {
       "cell": "PylonAIE_v4 vs Terran/VeryHard",
@@ -869,7 +869,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 683.75
+      "median_game_seconds": 711.6071428571429
     },
     {
       "cell": "PylonAIE_v4 vs Zerg/VeryHard",
@@ -881,7 +881,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 622.5
+      "median_game_seconds": 640.8928571428572
     },
     {
       "cell": "StasisLE vs Protoss/VeryHard",
@@ -893,7 +893,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 725.8928571428572
+      "median_game_seconds": 705.3571428571429
     },
     {
       "cell": "StasisLE vs Terran/VeryHard",
@@ -905,7 +905,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 1406.607142857143
+      "median_game_seconds": 1606.607142857143
     },
     {
       "cell": "StasisLE vs Zerg/VeryHard",
@@ -917,7 +917,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 691.4285714285714
+      "median_game_seconds": 712.5
     },
     {
       "cell": "TorchesAIE_v4 vs Protoss/VeryHard",
@@ -929,7 +929,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 1136.4285714285716
+      "median_game_seconds": 813.2142857142858
     },
     {
       "cell": "TorchesAIE_v4 vs Terran/VeryHard",
@@ -941,7 +941,7 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 718.75
+      "median_game_seconds": 768.75
     },
     {
       "cell": "TorchesAIE_v4 vs Zerg/VeryHard",
@@ -953,20 +953,20 @@
       "win_rate": 1.0,
       "ci_low": 0.2065432914738929,
       "ci_high": 1.0,
-      "median_game_seconds": 627.8571428571429
+      "median_game_seconds": 735.5357142857143
     }
   ],
   "comparisons": [],
   "errors": [],
   "meta": {
     "code": {
-      "code_dir": "/home/user/sc2/eval_snapshots/bfae9d7",
-      "bot_hash": "1d27da2af7d0c66191af8d342afd40842a4fdc4baf1eecf931de1cfd9a1d0cac",
+      "code_dir": "/home/user/sc2/eval_snapshots/7c3e154",
+      "bot_hash": "8deb6951fd1b2e371f626ee4f48c76552d83001635f4a1db24ae7895562f5cc8",
       "commit": null
     },
     "models": {
       "auto": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
     },
-    "started_at": "2026-12-26T23:09:29+00:00"
+    "started_at": "2026-12-26T23:39:08+00:00"
   }
 }

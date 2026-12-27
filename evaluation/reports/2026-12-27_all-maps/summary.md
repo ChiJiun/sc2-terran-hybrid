@@ -1,6 +1,6 @@
-# Evaluation: all-maps_bfae9d7
+# Evaluation: all-maps_7c3e154
 
-Generated 2026-12-26T23:34:26+00:00. 36/36 planned games finished, 0 errored.
+Generated 2026-12-27T00:04:58+00:00. 36/36 planned games finished, 0 errored.
 
 ## Setup
 
@@ -8,9 +8,9 @@ Generated 2026-12-26T23:34:26+00:00. 36/36 planned games finished, 0 errored.
 - Maps: AutomatonLE, BlueshiftLE, CeruleanFallLE, KairosJunctionLE, ParaSiteLE, PortAleksanderLE, StasisLE, IncorporealAIE_v4, LeyLinesAIE_v3, PersephoneAIE_v4, PylonAIE_v4, TorchesAIE_v4
 - Games per (arm, map, race, difficulty) cell: 1
 - Game time limit: 1800 game seconds (reaching it is a Tie, which counts as a non-win)
-- Bot code: commit `None`, bot hash `1d27da2af7d0`, from `/home/user/sc2/eval_snapshots/bfae9d7`
+- Bot code: commit `None`, bot hash `8deb6951fd1b`, from `/home/user/sc2/eval_snapshots/7c3e154`
 - Arms:
-  - `auto`: micro=rl, model `/home/user/sc2/eval_snapshots/bfae9d7/models/policy.onnx` (sha256 `650521b8c073`)
+  - `auto`: micro=rl, model `/home/user/sc2/eval_snapshots/7c3e154/models/policy.onnx` (sha256 `650521b8c073`)
 
 ## Win rates
 
@@ -18,7 +18,7 @@ Errored games are excluded from the win rate and the interval; they are not loss
 
 | Arm | Wins / valid games | Win rate | 95% Wilson CI | Ties | Errored | Median length |
 |---|---|---|---|---|---|---|
-| `auto` | 36/36 | 100.0% | [90.4%, 100.0%] | 0 | 0 | 11.8 min |
+| `auto` | 36/36 | 100.0% | [90.4%, 100.0%] | 0 | 0 | 12.4 min |
 
 ## Per cell
 
