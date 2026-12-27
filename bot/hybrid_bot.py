@@ -36,6 +36,7 @@ from bot.macro.build_order import (
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
+from bot.macro.surrender import Surrender
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -164,8 +165,10 @@ class TerranHybridBot(BotAI):
         macro_config: Optional[MacroConfig] = None,
         model_path: Optional[str] = None,
         opening: Optional[str] = None,
+        surrenders: bool = False,
     ):
         super().__init__()
+        self.surrender = Surrender() if surrenders else None
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
         self._opening_wanted = macro_config is None
         self.guard = StepGuard(fatal=_game_is_gone)
@@ -233,6 +236,8 @@ class TerranHybridBot(BotAI):
     async def on_step(self, iteration: int) -> None:
         if self.executor is None or self.dispatcher is None:
             return
+        if self.surrender is not None and self._state is not None and await self._give_up():
+            return
 
         if iteration % MICRO_EVERY_N_STEPS == 1 and self._state is not None:
             # Micro step. It works from the macro state of the step before:
@@ -249,6 +254,18 @@ class TerranHybridBot(BotAI):
                 await self.executor.mine()
             elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
                 self.executor.upkeep()
+
+    async def _give_up(self) -> bool:
+        """Leave a lost game with a ``gg``. True once we have left."""
+        state = self._state
+        word = self.surrender.update(
+            float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known)
+        if word == "gg":
+            print(f"SURRENDER: at {self.time_formatted}")
+            await self.chat_send("gg")
+        elif word == "leave":
+            await self.client.leave()
+        return word == "leave"
 
     async def _run_macro(self) -> None:
         self.executor.proxy_builders_wanted = self.planner.cfg.proxy_barracks
