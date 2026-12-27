@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from bot.macro.strategy import FEATURES
+from bot.macro.strategy import FEATURES, known_features
 
 
 class WinRate:
@@ -18,9 +18,10 @@ class WinRate:
     @classmethod
     def load(cls, path: str) -> "WinRate":
         with np.load(path, allow_pickle=False) as data:
-            if tuple(data["features"]) != FEATURES:
-                raise ValueError(f"{path} was made for other features")
-            return cls({k: data[k] for k in ("w1", "b1", "w2", "b2")}, float(data["give_up_below"]))
+            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2")}
+            missing = len(FEATURES) - known_features(data["features"])
+            weights["w1"] = np.pad(weights["w1"], ((0, missing), (0, 0)))
+            return cls(weights, float(data["give_up_below"]))
 
     def save(self, path: str) -> None:
         np.savez(path, features=np.array(FEATURES), give_up_below=self.give_up_below, **self.weights)

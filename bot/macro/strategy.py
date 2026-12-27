@@ -5,9 +5,10 @@ one option for each head below: how to open, what army to build, where the money
 goes and whether to fight. ``MacroPlanner`` carries the choice out, and
 ``legal`` keeps out what cannot work, such as marching with nothing.
 
-Option 0 of every head is ``rules``: leave this one to the planner. A fresh
-model favours it, so training starts from the strength of the rules and learns
-where to depart from them.
+Option 0 of every head is ``rules``: leave this one to the planner. A model
+that ``decides`` is not offered it. It always names what to do, and what the
+rules would have done is only one of the things it reads (``rule_...``): advice
+that a fresh model mostly takes and that training is free to turn against.
 """
 
 from __future__ import annotations
@@ -28,7 +29,12 @@ HEADS: dict[str, tuple[str, ...]] = {
     "growth": (RULES, "expand", "barracks", "army"),
     "stance": (RULES, "attack", "hold"),
     "trick": (RULES, "drop"),
+    "air": (RULES, "none", "vikings", "fleet"),
+    "workers": (RULES, "stay", "leave"),
+    "energy": (RULES, "mules", "look"),
 }
+NOTHING_ELSE = frozenset({"trick"})
+"""Heads whose option 0 means "nothing special" and stays on offer."""
 """``growth`` is where spare money goes: a base, a Barracks, or only units.
 New heads and options go at the end, so that a model from before them can go on."""
 SIZES = [len(options) for options in HEADS.values()]
@@ -64,7 +70,9 @@ FEATURES: tuple[str, ...] = (
     *(f"reads_{o.lower()}" for o in _OPENINGS),
     *(f"against_{r.lower()}" for r in _RACES),
     "distance", "attacking", "rush_active", "makes_tanks", "makes_mech", "in_opening",
+    *(f"rule_{head}_{o}" for head, options in HEADS.items() if head not in NOTHING_ELSE for o in options[1:]),
 )
+"""New ones go at the end; models and games from before them can go on."""
 
 
 @dataclass(frozen=True)
@@ -75,9 +83,21 @@ class Orders:
     growth: str = RULES
     stance: str = RULES
     trick: str = RULES
+    air: str = RULES
+    workers: str = RULES
+    energy: str = RULES
 
 
-def features(s: "MacroState", planner: "MacroPlanner", race: str, distance: float) -> np.ndarray:
+def known_features(names) -> int:
+    """How many of ours a file with these ``names`` has, all from the start."""
+    if tuple(names) != FEATURES[:len(names)]:
+        raise ValueError("made for other features")
+    return len(names)
+
+
+def features(
+    s: "MacroState", planner: "MacroPlanner", race: str, distance: float, *, start: bool = False
+) -> np.ndarray:
     """The game as the model sees it. ``distance`` is between the two mains."""
     c = s.enemy_composition
     row = [float(getattr(s, name)) / scale for name, scale in _SCALES.items()]
@@ -89,21 +109,41 @@ def features(s: "MacroState", planner: "MacroPlanner", race: str, distance: floa
         float(planner.cfg.max_tanks > 0), float(planner.is_mech),
         float(planner.cfg.until_seconds < math.inf),
     ]
+    advice = planner.advice(s, race, start=start)
+    row += [
+        float(advice.get(head) == o)
+        for head, options in HEADS.items() if head not in NOTHING_ELSE for o in options[1:]
+    ]
     return np.clip(np.array(row, dtype=np.float32), 0.0, 3.0)
 
 
-def legal(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[np.ndarray]:
+def legal(
+    s: "MacroState", planner: "MacroPlanner", *, start: bool, decides: bool = False
+) -> list[np.ndarray]:
     """Which options of each head can be carried out now."""
+    masks = _possible(s, planner, start=start)
+    if decides:
+        for head, mask in zip(HEADS, masks):
+            if head not in NOTHING_ELSE and mask[1:].any():
+                mask[0] = False
+    return masks
+
+
+def _possible(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[np.ndarray]:
     masks = [np.zeros(n, dtype=bool) for n in SIZES]
     for mask in masks:
         mask[0] = True
-    opening, army, growth, stance, trick = masks
+    opening, army, growth, stance, trick, air, workers, energy = masks
     if start:
         opening[:] = True
         return masks
     cfg = planner.cfg
     if s.game_seconds >= ARMY_FROM_SECONDS and cfg.until_seconds == math.inf:
         army[:] = True
+        air[:] = True
+    if s.barracks >= 1:
+        workers[:] = True
+        energy[:] = True
     calm = not (s.enemy_in_our_base or s.proxies or planner.rush_active)
     if s.barracks >= 1 and calm:
         growth[1] = s.bases_pending == 0
@@ -119,8 +159,23 @@ def legal(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[np.n
 class StrategyNet:
     """A small network from the features to a probability per option."""
 
-    def __init__(self, weights: dict[str, np.ndarray]):
+    def __init__(self, weights: dict[str, np.ndarray], decides: bool = False):
         self.weights = weights
+        if "w3" not in weights:
+            weights["w3"] = np.zeros((len(FEATURES), sum(SIZES)), dtype=np.float32)
+        self.decides = decides
+
+    def deciding(self) -> "StrategyNet":
+        """This model without the option of leaving things to the rules. It
+        starts by taking their advice about as often as it left things to them."""
+        weights = {k: v.copy() for k, v in self.weights.items()}
+        at = 0
+        for head, options in HEADS.items():
+            if head not in NOTHING_ELSE:
+                for i, o in enumerate(options[1:], 1):
+                    weights["w3"][FEATURES.index(f"rule_{head}_{o}"), at + i] = RULES_BIAS
+            at += len(options)
+        return StrategyNet(weights, decides=True)
 
     @classmethod
     def fresh(cls, seed: int = 0, hidden: int = 64) -> "StrategyNet":
@@ -137,21 +192,29 @@ class StrategyNet:
     def load(cls, path: str) -> "StrategyNet":
         with np.load(path, allow_pickle=False) as data:
             sizes = [int(n) for n in data["sizes"]]
-            if tuple(data["features"]) != FEATURES or sizes != SIZES[:len(sizes)]:
-                raise ValueError(f"{path} was made for other features or options")
-            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2")}
+            known = known_features(data["features"])
+            if sizes != SIZES[:len(sizes)]:
+                raise ValueError(f"{path} was made for other options")
+            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2", "w3") if k in data}
+            decides = bool(data["decides"]) if "decides" in data else False
+        if "w3" not in weights:
+            weights["w3"] = np.zeros((known, sum(sizes)), dtype=np.float32)
+        for name in ("w1", "w3"):
+            weights[name] = np.pad(weights[name], ((0, len(FEATURES) - known), (0, 0)))
         for n in SIZES[len(sizes):]:
             # Heads added since: as in a fresh model, mostly the rules.
             weights["w2"] = np.pad(weights["w2"], ((0, 0), (0, n)))
+            weights["w3"] = np.pad(weights["w3"], ((0, 0), (0, n)))
             weights["b2"] = np.append(weights["b2"], np.float32([RULES_BIAS] + [0.0] * (n - 1)))
-        return cls(weights)
+        return cls(weights, decides)
 
     def save(self, path: str) -> None:
-        np.savez(path, features=np.array(FEATURES), sizes=np.array(SIZES), **self.weights)
+        np.savez(path, features=np.array(FEATURES), sizes=np.array(SIZES),
+                 decides=self.decides, **self.weights)
 
     def probabilities(self, x: np.ndarray, masks: list[np.ndarray]) -> list[np.ndarray]:
         w = self.weights
-        logits = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
+        logits = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"] + x @ w["w3"]
         out, at = [], 0
         for mask in masks:
             part = np.where(mask, logits[at:at + len(mask)], -np.inf)
@@ -184,11 +247,11 @@ class Strategist:
             return None
         self._next = s.game_seconds + DECIDE_EVERY_SECONDS
         picked = self._ask(s, planner, race, distance, start=False)
-        return Orders(picked["army"], picked["growth"], picked["stance"], picked["trick"])
+        return Orders(**{head: option for head, option in picked.items() if head != "opening"})
 
     def _ask(self, s, planner, race, distance, *, start: bool) -> dict[str, str]:
-        x = features(s, planner, race, distance)
-        masks = legal(s, planner, start=start)
+        x = features(s, planner, race, distance, start=start)
+        masks = legal(s, planner, start=start, decides=self.net.decides)
         army = masks[list(HEADS).index("army")]
         asked_army = bool(army[1:].any())
         if self._army is not None and s.game_seconds < self._army_until:

@@ -646,6 +646,11 @@ standard game; the others last the whole game."""
 # their army in the air when the enemy is Terran too.
 OPENINGS["mech_air"] = replace(OPENINGS["mech"], min_vikings=4)
 
+SOME_VIKINGS = 4
+LEAVE_FROM_SUPPLY = 4.0
+"""Two Adepts."""
+LOOK_AGAIN_SECONDS = 30.0
+
 AGAINST: dict[str, str] = {"Terran": "mech"}
 """What ``auto`` plays against each race, where measurements told two ways to
 play apart (docs/reports/macro.md); the standard game against the others."""
@@ -833,6 +838,37 @@ class MacroPlanner:
     # economy
     # ------------------------------------------------------------------
 
+    def advice(self, s: MacroState, race: str, *, start: bool = False) -> dict[str, str]:
+        """What the rules would pick for each head of the strategy model, for
+        it to read. Asking changes nothing."""
+        if start:
+            return {"opening": AGAINST.get(race, "standard")}
+        asked, self.orders = self.orders, Orders()
+        try:
+            vikings = self.viking_target(s)
+            return {
+                "army": "mech" if self.is_mech else "tanks" if self.cfg.max_tanks else "standard",
+                "growth": (
+                    "expand" if self.should_expand(s)
+                    else "barracks" if self.barracks_wanted(s) else "army"
+                ),
+                "stance": "attack" if self.attacking or self.ready_to_attack(s) else "hold",
+                "air": "none" if not vikings else "vikings" if vikings <= SOME_VIKINGS else "fleet",
+                "workers": "leave" if self.cfg.evacuate else "stay",
+                "energy": "look" if self._must_look(s) else "mules",
+            }
+        finally:
+            self.orders = asked
+
+    @property
+    def evacuate_from(self) -> float:
+        """Enemy supply in a base from which its SCVs leave; 0 is never."""
+        return {"stay": 0.0, "leave": LEAVE_FROM_SUPPLY}.get(self.orders.workers, self.cfg.evacuate)
+
+    @property
+    def air_response(self) -> bool:
+        return self.cfg.air_response or self.orders.air == "fleet"
+
     def change_army(self, s: MacroState) -> None:
         """Switch to other units when the game has gone past the ones we make.
 
@@ -907,7 +943,14 @@ class MacroPlanner:
             return 0
         self._scan_for_army = False
         if not s.hidden_threat:
-            if self._must_look(s) and self._looks < self.cfg.look_scans:
+            if self.orders.energy == "mules":
+                return 0
+            if self.orders.energy == "look":
+                if s.enemy_army_unseen_seconds < LOOK_AGAIN_SECONDS:
+                    return 0
+                self._scan_for_army = True
+                self._last_recon = s.game_seconds
+            elif self._must_look(s) and self._looks < self.cfg.look_scans:
                 self._scan_for_army = True
                 self._looks += 1
                 self._last_recon = s.game_seconds
@@ -942,6 +985,10 @@ class MacroPlanner:
         reserve = cfg.scan_reserve if s.cloak_tech_seen else 0
         now = s.game_seconds
         soon = now + cfg.recon_save_seconds
+        if self.orders.energy != RULES:
+            if self.orders.energy == "look" and s.enemy_army_unseen_seconds >= LOOK_AGAIN_SECONDS:
+                reserve = max(reserve, 1)
+            return max(0, s.orbital_energy_charges - scans - reserve)
         if not self.attacking and s.enemy_army_unseen_seconds >= cfg.look_unseen_seconds and (
             self._look_from is not None
             or soon >= max(cfg.recon_from_seconds, self._last_recon + cfg.recon_every_seconds)
@@ -1308,7 +1355,7 @@ class MacroPlanner:
             want(Intent.BUILD_STARPORT)
         elif s.factories >= 1 and s.starports_pending == 0:
             ports = math.ceil(self.viking_target(s) / 4)
-            if cfg.air_response and s.enemy_viking_tech:
+            if self.air_response and (s.enemy_viking_tech or self.orders.air == "fleet"):
                 ports = max(ports, 2)
             if s.starports < min(cfg.max_starports, ports):
                 want(Intent.BUILD_STARPORT)
@@ -1348,6 +1395,12 @@ class MacroPlanner:
     def viking_target(self, s: MacroState) -> int:
         prey = s.enemy_composition.viking_prey
         seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
+        if self.orders.air == "none":
+            return 0
+        if self.orders.air == "vikings":
+            return SOME_VIKINGS
+        if self.orders.air == "fleet":
+            return max(seen, 2 * SOME_VIKINGS)
         unasked = self.cfg.min_vikings if s.factories >= 2 else 0
         return max(seen, unasked, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
@@ -1360,7 +1413,7 @@ class MacroPlanner:
                 idle -= 1
             elif not s.starport_techlabs and s.starports_bare_idle and want(Intent.BUILD_STARPORT_TECHLAB):
                 idle -= 1
-        if self.cfg.air_response:
+        if self.air_response:
             self._plan_air_response(s, want, idle)
             return
         vikings = max(0, min(idle, self.viking_target(s) - s.vikings))

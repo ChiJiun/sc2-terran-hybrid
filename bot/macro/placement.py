@@ -34,8 +34,9 @@ MIN_POCKET = 3
 """Closed-off cells that are too few for a unit to stand in do no harm."""
 WORKER_ROOM = 0.4
 """Half an SCV, which walks beside whatever it passes."""
-TURRET_COVER = 6.0
-"""A Turret reaches 7."""
+TURRET_COVER = 9.0
+"""A Turret reaches 7. On some maps there is a cliff right behind the minerals,
+and the end of the line is the nearest place that is free."""
 TANK_BODY = 2
 """Cells a Siege Tank or Thor is wide."""
 

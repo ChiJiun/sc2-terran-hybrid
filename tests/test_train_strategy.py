@@ -9,7 +9,7 @@ pytest.importorskip("torch")
 import torch
 
 from bot.macro.build_order import MacroPlanner, MacroState
-from bot.macro.strategy import FEATURES, HEADS, Strategist, StrategyNet, features, legal
+from bot.macro.strategy import FEATURES, HEADS, SIZES, Strategist, StrategyNet, features, legal
 from tests.test_build_order import state
 from train.strategy import Games, Trainable, credit, expected_result, load_games, update
 
@@ -118,13 +118,16 @@ def test_attacking_earns_nothing_by_itself():
 
 def test_games_from_before_a_head_was_added_can_still_be_learned_from(tmp_path):
     net = StrategyNet.fresh()
+    last = list(HEADS)[-1]
+    at = sum(SIZES[:-1])
+    net.weights["b2"][at + 1:] = -99.0
     play(net, tmp_path / "g", 6, np.random.default_rng(4))
     for path in (tmp_path / "g").glob("*.npz"):
         with np.load(path) as d:
             old = {k: d[k] for k in d.files}
         # The last head had only the rules to pick in these games.
         assert (old["choice"][:, -1] == 0).all()
-        old["masks"], old["choice"] = old["masks"][:, :-len(HEADS["trick"])], old["choice"][:, :-1]
+        old["masks"], old["choice"] = old["masks"][:, :-len(HEADS[last])], old["choice"][:, :-1]
         np.savez(path, **old)
     g = load_games(tmp_path / "g")
     with torch.no_grad():

@@ -201,22 +201,92 @@ def test_an_army_plan_stands_for_a_while_and_the_other_orders_do_not_wait_for_it
 def test_a_model_from_before_a_new_option_goes_on_as_it_was(tmp_path):
     net = StrategyNet.fresh(3)
     net.weights["w2"] += np.random.default_rng(3).normal(size=net.weights["w2"].shape).astype(np.float32)
-    old = sum(SIZES[:-1])
+    heads = list(HEADS).index("trick")
+    old = sum(SIZES[:heads])
     path = str(tmp_path / "old.npz")
-    np.savez(path, features=np.array(FEATURES), sizes=np.array(SIZES[:-1]), w1=net.weights["w1"],
+    np.savez(path, features=np.array(FEATURES), sizes=np.array(SIZES[:heads]), w1=net.weights["w1"],
              b1=net.weights["b1"], w2=net.weights["w2"][:, :old], b2=net.weights["b2"][:old])
     s, planner = state(game_seconds=400.0, army_supply=30.0, can_drop=True), MacroPlanner()
     x, masks = features(s, planner, "Zerg", 1.0), legal(s, planner, start=False)
     was, now = net.probabilities(x, masks), StrategyNet.load(path).probabilities(x, masks)
-    for a, b in zip(was[:-1], now[:-1]):
+    for a, b in zip(was[:heads], now[:heads]):
         np.testing.assert_allclose(a, b, atol=1e-6)
-    assert now[-1][0] > 0.9 and now[-1][1] > 0.0
+    for p in now[heads:]:
+        assert p[0] > 0.8 and p[1] > 0.0
 
 
 def test_a_drop_can_only_be_asked_for_when_a_team_stands_ready():
-    planner = MacroPlanner()
+    planner, trick = MacroPlanner(), list(HEADS).index("trick")
     ready = state(game_seconds=400.0, army_supply=30.0, can_drop=True)
-    assert legal(ready, planner, start=False)[-1].tolist() == [True, True]
+    assert legal(ready, planner, start=False)[trick].tolist() == [True, True]
     for changes in (dict(can_drop=False), dict(can_drop=True, enemy_in_our_base=True)):
         s = state(game_seconds=400.0, army_supply=30.0, **changes)
-        assert legal(s, planner, start=False)[-1].tolist() == [True, False]
+        assert legal(s, planner, start=False)[trick].tolist() == [True, False]
+
+
+# -- a model that decides, with the rules as advice ---------------------------
+
+
+def test_a_deciding_model_never_leaves_it_to_the_rules_but_mostly_takes_their_advice():
+    net, planner = StrategyNet.fresh().deciding(), MacroPlanner()
+    s = state(game_seconds=600.0, army_supply=40.0, workers=60, ideal_workers=32, minerals=900)
+    advice = planner.advice(s, "Zerg")
+    masks = legal(s, planner, start=False, decides=True)
+    for (head, options), p in zip(HEADS.items(), net.probabilities(features(s, planner, "Zerg", 140.0), masks)):
+        if head in advice:
+            assert p[0] == 0.0 and options[int(p.argmax())] == advice[head]
+            assert (p[1:] > 0).all(), "the others are still tried"
+
+
+def test_a_deciding_model_opens_as_the_rules_advise_against_each_race():
+    for race, name in (("Terran", "mech"), ("Protoss", "standard")):
+        assert Strategist(StrategyNet.fresh().deciding(), seed=1).open(MacroState(), MacroPlanner(), race, 1.0) == name
+
+
+def test_advice_can_be_unlearned_and_asking_for_it_changes_nothing():
+    planner = ordered(growth="army", stance="hold", air="none")
+    s = state(workers=60, ideal_workers=32, minerals=900, army_supply=150.0, game_seconds=900.0)
+    before = planner.orders
+    assert planner.advice(s, "Zerg")["growth"] == "expand" and planner.advice(s, "Zerg")["stance"] == "attack"
+    assert planner.orders is before and not planner.attacking
+
+
+def test_a_deciding_model_stays_one_when_saved(tmp_path):
+    net, path = StrategyNet.fresh(2).deciding(), str(tmp_path / "d.npz")
+    net.save(path)
+    again = StrategyNet.load(path)
+    assert again.decides
+    np.testing.assert_allclose(again.weights["w3"], net.weights["w3"])
+
+
+def test_models_and_win_rates_from_before_the_advice_still_answer(tmp_path):
+    from bot.macro.winrate import WinRate
+
+    known = FEATURES.index("rule_opening_standard")
+    net, path = StrategyNet.fresh(3), str(tmp_path / "old.npz")
+    np.savez(path, features=np.array(FEATURES[:known]), sizes=np.array(SIZES), w1=net.weights["w1"][:known],
+             b1=net.weights["b1"], w2=net.weights["w2"], b2=net.weights["b2"])
+    assert StrategyNet.load(path).weights["w1"].shape == net.weights["w1"].shape
+    np.savez(path, features=np.array(FEATURES[:known]), give_up_below=0.04, w1=np.ones((known, 2)),
+             b1=np.zeros(2), w2=np.ones((2, 1)), b2=np.zeros(1))
+    assert 0 < float(WinRate.load(path).chance(np.zeros(len(FEATURES)))) < 1
+
+
+def test_the_air_order_sets_the_vikings():
+    fleet = state(enemy_viking_tech=True)
+    assert ordered(air="none").viking_target(fleet) == 0
+    assert ordered(air="vikings").viking_target(state()) == 4
+    assert ordered(air="fleet").viking_target(state()) == 8 and ordered(air="fleet").air_response
+
+
+def test_the_worker_order_decides_whether_scvs_leave():
+    assert MacroPlanner().evacuate_from == 0.0
+    assert ordered(workers="leave").evacuate_from > 0 == ordered(workers="stay").evacuate_from
+
+
+def test_the_energy_order_spends_it_on_mules_or_keeps_one_to_look():
+    s = state(orbital_energy_charges=1, enemy_army_unseen_seconds=99.0, game_seconds=600.0)
+    assert ordered(energy="mules").scans_wanted(s) == 0 and ordered(energy="mules").mules_wanted(s) == 1
+    look = ordered(energy="look")
+    assert look.scans_wanted(s) == 1 and look.mules_wanted(s, 1) == 0
+    assert ordered(energy="mules").scans_wanted(state(orbital_energy_charges=1, hidden_threat=True)) == 1

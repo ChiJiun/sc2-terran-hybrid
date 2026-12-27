@@ -296,8 +296,8 @@ class TerranHybridBot(BotAI):
         with self.guard("macro"):
             await self._run_macro()
         with self.guard("chores"):
-            if self.planner.cfg.evacuate:
-                self.executor.evacuate(self.planner.cfg.evacuate)
+            if self.planner.evacuate_from:
+                self.executor.evacuate(self.planner.evacuate_from)
             if iteration % CHORES_EVERY_N_STEPS == 0:
                 await self.distribute_workers()
                 await self.executor.mine()

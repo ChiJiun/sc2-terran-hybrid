@@ -21,7 +21,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from bot.macro.strategy import FEATURES, HEADS, SIZES, StrategyNet
+from bot.macro.strategy import FEATURES, HEADS, SIZES, StrategyNet, known_features
 
 
 @dataclass
@@ -42,15 +42,15 @@ def load_games(*folders: Path) -> Games:
     rows: dict[str, list] = {k: [] for k in ("x", "masks", "choice", "log_p", "won", "game")}
     for path in (p for folder in folders for p in sorted(folder.glob("*.npz"))):
         with np.load(path, allow_pickle=False) as d:
-            if tuple(d["features"]) != FEATURES:
-                raise ValueError(f"{path} was recorded with other features")
+            known = known_features(d["features"])
             n = len(d["x"])
+            x = np.pad(d["x"], ((0, 0), (0, len(FEATURES) - known)))
             masks, choice = d["masks"], d["choice"]
             for size in SIZES[choice.shape[1]:]:
                 # A head added since: there was only the rules to pick.
                 masks = np.hstack([masks, np.eye(1, size, dtype=bool).repeat(n, 0)])
                 choice = np.hstack([choice, np.zeros((n, 1), dtype=choice.dtype)])
-            for k, v in (("x", d["x"]), ("masks", masks), ("choice", choice), ("log_p", d["log_p"])):
+            for k, v in (("x", x), ("masks", masks), ("choice", choice), ("log_p", d["log_p"])):
                 rows[k].append(v)
             rows["won"].append(np.full(n, float(d["won"])))
             rows["game"].append(np.full(n, len(rows["game"])))
@@ -68,12 +68,13 @@ def load_games(*folders: Path) -> Games:
 class Trainable(nn.Module):
     def __init__(self, net: StrategyNet):
         super().__init__()
+        self.decides = net.decides
         for name, value in net.weights.items():
             self.register_parameter(name, nn.Parameter(torch.tensor(value, dtype=torch.float32)))
 
     def forward(self, x, masks, choice):
         """Log probability of each row's choices, and the entropy of the heads."""
-        logits = torch.tanh(x @ self.w1 + self.b1) @ self.w2 + self.b2
+        logits = torch.tanh(x @ self.w1 + self.b1) @ self.w2 + self.b2 + x @ self.w3
         logits = logits.masked_fill(~masks, -1e9)
         log_p, entropy = 0.0, 0.0
         for head, part in enumerate(logits.split(SIZES, dim=1)):
@@ -83,10 +84,11 @@ class Trainable(nn.Module):
         return log_p, entropy
 
     def export(self) -> StrategyNet:
-        return StrategyNet({k: v.detach().numpy().copy() for k, v in self.named_parameters()})
+        return StrategyNet({k: v.detach().numpy().copy() for k, v in self.named_parameters()}, self.decides)
 
 
-CHOSEN = ("attacking", "makes_tanks", "makes_mech", "in_opening")
+CHOSEN = ("attacking", "makes_tanks", "makes_mech", "in_opening",
+          *(name for name in FEATURES if name.startswith("rule_")))
 """Features a decision sets directly. Were positions judged by them, ordering
 an attack would earn points for attacking, whatever came of it."""
 TRACE = 0.7
@@ -167,6 +169,9 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     fresh = sub.add_parser("fresh", help="write an untrained model, which plays the rules")
     fresh.add_argument("out")
+    free = sub.add_parser("decide", help="make a model decide itself, with the rules as advice")
+    free.add_argument("model")
+    free.add_argument("out")
     step = sub.add_parser("update", help="improve a model from the games it played")
     step.add_argument("model")
     step.add_argument("out")
@@ -175,6 +180,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "fresh":
         StrategyNet.fresh().save(args.out)
+        return
+    if args.command == "decide":
+        StrategyNet.load(args.model).deciding().save(args.out)
         return
     games = load_games(*args.games)
     net, report = update(StrategyNet.load(args.model), games, load_games(*args.earlier) if args.earlier else None)

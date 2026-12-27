@@ -1681,14 +1681,20 @@ class MacroExecutor:
             return None
         hall_pos, resources, origin = self._main_geometry()
         paths = self._worker_paths()
-        candidates = [
-            Point2(p)
-            for p in placement.depot_sites((hall_pos.x, hall_pos.y), resources, origin)
-            if not self._site_taken(p) and not self._under_fire(Point2(p))
-            and not placement.blocks_mining(p, 1.0, paths)
-        ]
-        if candidates:
-            ok = await b.can_place(U.SUPPLYDEPOT, candidates)
+        rings = [((hall_pos.x, hall_pos.y), resources, origin)]
+        for hall in b.townhalls.ready:
+            # The main fills up; the API search below knows nothing of mining.
+            near = b.resources.closer_than(10.0, hall)
+            if near and hall.position != hall_pos:
+                away = hall.position.towards(near.center, -10.0)
+                rings.append((tuple(hall.position), tuple(near.center), tuple(away)))
+        for ring in rings:
+            candidates = [
+                Point2(p) for p in placement.depot_sites(*ring)
+                if not self._site_taken(p) and not self._under_fire(Point2(p))
+                and not placement.blocks_mining(p, 1.0, paths)
+            ]
+            ok = await b.can_place(U.SUPPLYDEPOT, candidates) if candidates else []
             for pos, good in zip(candidates, ok):
                 if good:
                     return pos
