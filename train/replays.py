@@ -32,7 +32,7 @@ import numpy as np
 from bot.macro.build_order import OPENINGS, MacroPlanner, MacroState
 from bot.macro.scouting import THREATENING, EnemyView, Opening, VIKING_PREY_TECH, composition, read_opening
 from bot.macro.strategy import (
-    ARMY_FROM_SECONDS, DECIDE_EVERY_SECONDS, FEATURES, HEADS, KEEP_ARMY_SECONDS, features, legal,
+    DECIDE_EVERY_SECONDS, FEATURES, HEADS, KEEP_ARMY_SECONDS, features, legal,
 )
 
 LOOPS_PER_SECOND = 22.4
@@ -341,14 +341,18 @@ class Side:
             0.0, features(start, planner, self.race, self.distance, start=True),
             np.concatenate(legal(start, planner, start=True, decides=True)), [LEFT_OUT] * len(HEADS),
         )]
-        plan, attacking = "standard", False
+        plan = "standard"
         for t in np.arange(DECIDE_EVERY_SECONDS, self.log.end - GROWTH_SECONDS, DECIDE_EVERY_SECONDS):
             t = float(t)
             s = self.state(t)
             if s.bases == 0:
                 break
+            # What the player is doing now, from what is over by now. The last
+            # choice will not do: it was read off what came after it, part of
+            # which is still ahead, and the model would be shown the answer.
+            plan = self.army(t - KEEP_ARMY_SECONDS) or plan
             planner.cfg = OPENINGS[plan]
-            planner.attacking = attacking
+            planner.attacking = self.stance(t - FIGHT_SECONDS) == "attack"
             planner.rush_active = s.enemy_opening in THREATENING and t < 300
             did = {"growth": self.growth(t), "stance": self.stance(t), "army": self.army(t), "air": self.air(t)}
             masks = legal(s, planner, start=False, decides=True)
@@ -357,9 +361,6 @@ class Side:
                 i = options.index(did[head]) if did.get(head) else LEFT_OUT
                 choice.append(i if i > 0 and mask[i] and mask.sum() > 1 else LEFT_OUT)
             rows.append((t, features(s, planner, self.race, self.distance), np.concatenate(masks), choice))
-            attacking = did["stance"] == "attack" if did["stance"] else attacking
-            if t >= ARMY_FROM_SECONDS and did["army"]:
-                plan = did["army"]
         times, x, masks, choice = zip(*rows)
         return {
             "t": np.array(times, "f4"), "x": np.array(x, "f4"), "masks": np.array(masks),

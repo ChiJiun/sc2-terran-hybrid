@@ -11,7 +11,9 @@ import torch
 from bot.macro.build_order import MacroPlanner, MacroState
 from bot.macro.strategy import FEATURES, HEADS, SIZES, Strategist, StrategyNet, features, legal
 from tests.test_build_order import state
-from train.strategy import Games, Trainable, credit, expected_result, load_games, update
+from train.strategy import (
+    Games, Lessons, Trainable, agreement, credit, expected_result, imitate, load_games, update,
+)
 
 MECH = HEADS["opening"].index("mech")
 PROXY = HEADS["opening"].index("proxy")
@@ -133,3 +135,33 @@ def test_games_from_before_a_head_was_added_can_still_be_learned_from(tmp_path):
     with torch.no_grad():
         log_p, _ = Trainable(net)(g.x, g.masks, g.choice)
     np.testing.assert_allclose(log_p.numpy(), g.log_p.numpy(), atol=1e-4)
+
+
+def test_it_learns_from_players_and_keeps_what_they_say_nothing_about():
+    """Players expand with money in hand and otherwise build units."""
+    rng = np.random.default_rng(0)
+    net, planner, rows, masks, choice = StrategyNet.fresh().deciding(), MacroPlanner(), [], [], []
+    growth = list(HEADS).index("growth")
+    start = MacroState()
+    for i in range(400):
+        money = float(rng.integers(0, 900))
+        s = state(minerals=money, game_seconds=300.0)
+        rows.append(features(s, planner, "Zerg", 140.0))
+        masks.append(np.concatenate(legal(s, planner, start=False, decides=True)))
+        told = [-1] * len(HEADS)
+        told[growth] = HEADS["growth"].index("expand" if money > 450 else "army")
+        choice.append(told)
+        if i % 10 == 0:
+            rows.append(features(start, planner, "Zerg", 140.0, start=True))
+            masks.append(np.concatenate(legal(start, planner, start=True, decides=True)))
+            choice.append([-1] * len(HEADS))
+    n = len(rows)
+    lessons = Lessons(torch.tensor(np.array(rows)), torch.tensor(np.array(masks)), torch.tensor(choice),
+                      torch.ones(n), torch.ones(n, dtype=torch.bool), torch.arange(n))
+    taught = imitate(net, lessons, steps=300, batch=256)
+    assert taught.decides
+    right = agreement(taught, lessons)["growth"]
+    assert right["expand"][0] > 0.85 and right["army"][0] > 0.85
+    x, m = features(start, planner, "Zerg", 140.0, start=True), legal(start, planner, start=True, decides=True)
+    np.testing.assert_allclose(net.probabilities(x, m)[0], taught.probabilities(x, m)[0], atol=0.05)
+
