@@ -12,15 +12,18 @@ HOPELESS_SUPPLY = 35.0
 OVERRUN_SUPPLY = 80.0
 OVERRUN_RATIO = 4.0
 OVERRUN_ENEMY = 25.0
-LASTING_SECONDS = 45.0
-"""Tried on 270 recorded games: held for 30 s these would have ended 95 of the
-98 lost ones, two minutes early at the median, and none of the 148 won ones."""
+LASTING_SECONDS = 60.0
+"""Tried on 378 recorded games: held for 60 s these would have ended 133 of the
+139 lost ones, a minute and a half early at the median, and none of the 213 won
+ones; held for 30 s, one of those too."""
 GG_SECONDS = 3.0
 
 
 def hopeless(seconds: float, supply_used: float, army: float, enemy_army: float) -> bool:
-    """Almost nothing left, or an army a fraction of the one we know of."""
-    if seconds < FROM_SECONDS:
+    """Almost nothing left, or an army a fraction of the one we know of. Never
+    with the bigger army: two players razing each other's bases both end up
+    with next to nothing, and one of them wins."""
+    if seconds < FROM_SECONDS or army > enemy_army:
         return False
     overrun = enemy_army >= OVERRUN_ENEMY and army * OVERRUN_RATIO < enemy_army
     return supply_used < HOPELESS_SUPPLY or (overrun and supply_used < OVERRUN_SUPPLY)

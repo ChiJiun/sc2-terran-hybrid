@@ -1,5 +1,11 @@
 """Giving up: only when it is over, and only after it has been for a while."""
 
+import asyncio
+import os
+from pathlib import Path
+
+import pytest
+
 from bot.macro.surrender import FROM_SECONDS, GG_SECONDS, LASTING_SECONDS, Surrender, hopeless
 
 
@@ -10,8 +16,14 @@ def test_a_small_army_early_on_or_a_big_one_far_behind_is_not_the_end():
     assert not hopeless(900, 70, 0, 10), "no enemy army known that could end it"
 
 
+def test_the_bigger_army_never_gives_up():
+    assert not hopeless(900, 30, 28, 0)
+    assert not hopeless(900, 30, 28, 20)
+
+
 def test_almost_nothing_left_or_overrun_is():
-    assert hopeless(900, 30, 20, 0)
+    assert hopeless(900, 30, 5, 20)
+    assert hopeless(900, 10, 0, 0), "nothing left, whoever did it is out of sight"
     assert hopeless(900, 70, 15, 100)
 
 
@@ -29,3 +41,61 @@ def test_a_recovery_starts_the_clock_again():
     s.update(900, 30, 5, 80)
     assert s.update(930, 60, 40, 80) is None
     assert s.update(900 + LASTING_SECONDS, 30, 5, 80) is None
+
+
+class _Client:
+    """The game as python-sc2 shows it: no replay for a player who has left."""
+
+    def __init__(self, broken=False):
+        self.left = False
+        self.broken = broken
+
+    async def save_replay(self, path):
+        from sc2.protocol import ProtocolError
+
+        if self.left or self.broken:
+            raise ProtocolError(["Not in a game"])
+        Path(path).write_bytes(b"up to the gg")
+
+    async def leave(self):
+        self.left = True
+
+
+@pytest.fixture
+def leave(monkeypatch):
+    pytest.importorskip("sc2")
+    from bot import hybrid_bot
+
+    monkeypatch.setattr(hybrid_bot, "LEAVE_SECONDS", 0.0)
+
+    def run(client):
+        bot = hybrid_bot.TerranHybridBot(micro_mode="scripted")
+        bot.client = client
+        asyncio.run(bot._leave_game())
+        assert client.left
+        return client
+
+    return run
+
+
+def test_the_replay_can_still_be_saved_after_giving_up(leave, tmp_path):
+    replay = tmp_path / "game.SC2Replay"
+    replay.write_bytes(b"an older game")
+    os.utime(replay, (1, 1))
+    client = leave(_Client())
+    asyncio.run(client.save_replay(str(replay)))  # what python-sc2 does next
+    assert replay.read_bytes() == b"up to the gg"
+
+
+def test_the_winners_replay_is_kept(leave, tmp_path):
+    replay = tmp_path / "game.SC2Replay"
+    client = leave(_Client())
+    replay.write_bytes(b"the whole game")
+    asyncio.run(client.save_replay(str(replay)))
+    assert replay.read_bytes() == b"the whole game"
+
+
+def test_no_replay_is_no_reason_to_stay(leave, tmp_path):
+    client = leave(_Client(broken=True))
+    asyncio.run(client.save_replay(str(tmp_path / "game.SC2Replay")))
+    assert not list(tmp_path.iterdir())
