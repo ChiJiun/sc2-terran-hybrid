@@ -27,6 +27,12 @@ def test_a_few_marines_are_not_worth_a_missile():
     assert choose_spell((0, 0), 100.0, marines(10)).name == "missile"
 
 
+def test_the_same_crowd_is_not_weakened_twice():
+    crowd = marines(10)
+    assert choose_spell((0, 0), 150.0, crowd, hit=[(5.0, 0.0)]) is None
+    assert choose_spell((0, 0), 150.0, crowd, hit=[(20.0, 0.0)]).name == "missile"
+
+
 def state(**kw):
     base = dict(
         minerals=5000, vespene=3000, supply_used=100, supply_cap=150, supply_left=50, workers=50,

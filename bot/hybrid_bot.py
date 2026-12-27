@@ -62,7 +62,7 @@ from bot.tactics.army import (
     unopposed,
 )
 from bot.tactics.dodge import escape
-from bot.tactics.raven import Foe, choose_spell
+from bot.tactics.raven import MISSILE_LASTS, Foe, choose_spell
 from bot.tactics.siege import Dig, SiegeControl
 
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
@@ -184,6 +184,7 @@ class TerranHybridBot(BotAI):
         self.guard = StepGuard(fatal=_game_is_gone)
         self.planner = MacroPlanner(macro_config or replace(OPENINGS["standard"]))
         self.scripted_micro = ScriptedMicro()
+        self._missiles: list = []
         self.micro_mode = (micro_mode or os.environ.get("MICRO_MODE", "rl")).lower()
         self.model_path = model_path or os.environ.get("MICRO_MODEL_PATH")
         self.policy = None
@@ -576,6 +577,8 @@ class TerranHybridBot(BotAI):
             Foe(e.tag, e.name.upper(), e.position.x, e.position.y, army_supply([e]))
             for e in self.enemy_units if e.is_visible and not e.is_structure and not e.is_hallucination
         ]
+        now = float(self.time)
+        self._missiles = [m for m in self._missiles if now - m[1] < MISSILE_LASTS]
         taken = set()
         for raven in self.units.of_type(UnitTypeId.RAVEN):
             if raven.orders and raven.orders[0].ability.exact_id in RAVEN_SPELLS.values():
@@ -583,11 +586,14 @@ class TerranHybridBot(BotAI):
             if raven.health_percentage < MEDIVAC_RETREAT_HEALTH:
                 self._march(raven, home, attack=False)
                 continue
-            spell = choose_spell(tuple(raven.position), raven.energy, foes, taken)
+            spell = choose_spell(tuple(raven.position), raven.energy, foes, taken, [m[0] for m in self._missiles])
             if spell is None:
                 self._march(raven, dest, attack=False, arrived=MEDIVAC_ARRIVED)
                 continue
-            raven(RAVEN_SPELLS[spell.name], self.enemy_units.by_tag(spell.target))
+            target = self.enemy_units.by_tag(spell.target)
+            raven(RAVEN_SPELLS[spell.name], target)
+            if spell.name == "missile":
+                self._missiles.append((tuple(target.position), now))
             self._marching.pop(raven.tag, None)
             taken.add(spell.target)
 

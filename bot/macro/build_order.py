@@ -1329,8 +1329,8 @@ class MacroPlanner:
 
     def _plan_starports(self, s: MacroState, want) -> None:
         idle = s.starports_idle
-        # Medivacs up to the minimum, and any Vikings, come before a Raven.
-        spare = s.medivacs >= min(self.cfg.min_medivacs, self.medivac_target(s))
+        # The first Medivac, and any Vikings, come before a Raven.
+        spare = self.is_mech or s.medivacs >= 1
         if s.ravens < self.cfg.max_ravens and spare and self.viking_target(s) <= s.vikings:
             if s.starports_techlab_idle and want(Intent.TRAIN_RAVEN):
                 idle -= 1

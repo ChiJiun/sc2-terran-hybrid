@@ -18,6 +18,8 @@ SPELL_REACH = 12.0
 MISSILE_RADIUS = 2.9
 MISSILE_MIN_SUPPLY = 8.0
 """Worth a missile: this much supply in one place."""
+MISSILE_LASTS = 15.0
+"""A second missile on the same crowd within this many seconds is wasted."""
 
 MATRIX_WORTH = {
     "BATTLECRUISER": 10, "CARRIER": 9, "TEMPEST": 8, "COLOSSUS": 8, "THOR": 7, "THORAP": 7,
@@ -44,9 +46,14 @@ class Spell:
 
 
 def choose_spell(
-    at: tuple[float, float], energy: float, foes: Sequence[Foe], taken: AbstractSet[int] = frozenset()
+    at: tuple[float, float],
+    energy: float,
+    foes: Sequence[Foe],
+    taken: AbstractSet[int] = frozenset(),
+    hit: Sequence[tuple[float, float]] = (),
 ) -> Optional[Spell]:
-    """The spell to cast now, if any. ``taken`` are targets another Raven has."""
+    """The spell to cast now, if any. ``taken`` are targets another Raven has,
+    ``hit`` where missiles have gone in the last ``MISSILE_LASTS`` seconds."""
     if energy < SPELL_ENERGY:
         return None
     near = [f for f in foes if math.dist(at, (f.x, f.y)) <= SPELL_REACH and f.tag not in taken]
@@ -58,7 +65,8 @@ def choose_spell(
     def crowd(f: Foe) -> float:
         return sum(g.supply for g in near if math.dist((f.x, f.y), (g.x, g.y)) <= MISSILE_RADIUS)
 
-    middle = max(near, key=lambda f: (crowd(f), f.tag), default=None)
+    fresh = [f for f in near if all(math.dist(p, (f.x, f.y)) > 2 * MISSILE_RADIUS for p in hit)]
+    middle = max(fresh, key=lambda f: (crowd(f), f.tag), default=None)
     if middle is not None and crowd(middle) >= MISSILE_MIN_SUPPLY:
         return Spell("missile", middle.tag)
     return Spell("matrix", best.tag) if best is not None else None
