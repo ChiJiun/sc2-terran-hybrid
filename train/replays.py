@@ -32,7 +32,7 @@ import numpy as np
 from bot.macro.build_order import OPENINGS, MacroPlanner, MacroState
 from bot.macro.scouting import THREATENING, EnemyView, Opening, VIKING_PREY_TECH, composition, read_opening
 from bot.macro.strategy import (
-    DECIDE_EVERY_SECONDS, FEATURES, HEADS, KEEP_ARMY_SECONDS, features, legal,
+    DECIDE_EVERY_SECONDS, FEATURES, HEADS, KEEP_ARMY_SECONDS, NOTHING_ELSE, RULES, features, legal,
 )
 
 LOOPS_PER_SECOND = 22.4
@@ -41,6 +41,10 @@ GROWTH_SECONDS = 60.0
 FIGHT_SECONDS = 60.0
 LAST_SECONDS = 1500.0
 LEFT_OUT = -1
+DROP_SHIPS = 2
+DROP_MARINES = 24
+"""What our own bot wants for one, and so when it has the choice (``bot/raider.py``)."""
+RAID_RADIUS = 14.0
 
 SUPPLY: dict[str, float] = {
     "Marine": 1, "Marauder": 2, "Reaper": 1, "Ghost": 2, "Hellion": 2, "HellionTank": 2, "WidowMine": 2,
@@ -161,11 +165,20 @@ def read_replay(raw: bytes) -> Optional[Log]:
         races={p["PlayerID"]: RACES.get(p["AssignedRace"], "") for p in players},
         winner=next((p["PlayerID"] for p in players if p.get("Result") == "Win"), None),
     )
-    reader, loop = _Reader(archive.read_file("replay.tracker.events")), 0
-    alive: dict[int, Unit] = {}
-    while reader.at < len(reader.data):
+    _follow(log, _events(archive.read_file("replay.tracker.events")))
+    return log
+
+
+def _events(data: bytes) -> Iterator[tuple[float, int, dict]]:
+    reader, loop = _Reader(data), 0
+    while reader.at < len(data):
         loop += reader.value()
-        kind, e, t = reader.value(), reader.value(), loop / LOOPS_PER_SECOND
+        yield loop / LOOPS_PER_SECOND, reader.value(), reader.value()
+
+
+def _follow(log: Log, events) -> None:
+    alive: dict[int, Unit] = {}
+    for t, kind, e in events:
         if kind == 0 and e[0] in log.stats:
             log.stats[e[0]].append((t, [e[1][i] for i in range(31)]))
         elif kind in (1, 6):  # born, or a building or warp-in begun
@@ -185,8 +198,8 @@ def read_replay(raw: bytes) -> Optional[Log]:
             for step, x, y in zip(e[1][::3], e[1][1::3], e[1][2::3]):
                 index += step
                 if index in alive and alive[index].name in SUPPLY:
-                    log.fighting.append((t, alive[index], (x * 4, y * 4)))
-    return log
+                    # In map cells, like the places of birth and death.
+                    log.fighting.append((t, alive[index], (x, y)))
 
 
 def replays(path: Path) -> Iterator[bytes]:
@@ -273,6 +286,7 @@ class Side:
             engineering_bays=have["EngineeringBay"], armories=have["Armory"], bunkers=have["Bunker"],
             marines=have["Marine"], marauders=have["Marauder"], medivacs=have["Medivac"],
             tanks=have["SiegeTank"], hellions=have["Hellion"] + have["HellionTank"], thors=have["Thor"],
+            can_drop=have["Medivac"] >= DROP_SHIPS and have["Marine"] >= DROP_MARINES,
             vikings=have["VikingFighter"], ravens=have["Raven"], army_supply=float(ground),
             stimpack_done="Stimpack" in upgrades, combat_shield_done="ShieldWall" in upgrades,
             infantry_weapons_level=level("TerranInfantryWeapons"),
@@ -325,6 +339,20 @@ class Side:
             return "attack"
         return "hold" if sum(far.values()) <= 0.1 * army else None  # a raid is neither
 
+    def trick(self, t: float) -> str:
+        """A drop: a small part of the infantry at work next to an enemy base,
+        however the rest of the army is busy."""
+        halls = [u.at for u in self.theirs if u.name in TOWNHALLS and u.ready <= t + FIGHT_SECONDS and u.died > t]
+        foot = sum(SUPPLY[u.name] for u in self.mine if u.name in ("Marine", "Marauder") and u.ready <= t < u.died)
+        there: dict[int, float] = {}
+        for when, u, at in self.log.fighting:
+            if (
+                t < when <= t + FIGHT_SECONDS and u.owner == self.player and u.name in ("Marine", "Marauder")
+                and any(math.dist(at, h) < RAID_RADIUS for h in halls)
+            ):
+                there[id(u)] = SUPPLY[u.name]
+        return "drop" if 4 <= sum(there.values()) <= 0.4 * foot else RULES
+
     def air(self, t: float) -> str:
         fleet = max(
             sum(u.name == "VikingFighter" and u.ready <= at < u.died for u in self.mine)
@@ -354,12 +382,14 @@ class Side:
             planner.cfg = OPENINGS[plan]
             planner.attacking = self.stance(t - FIGHT_SECONDS) == "attack"
             planner.rush_active = s.enemy_opening in THREATENING and t < 300
-            did = {"growth": self.growth(t), "stance": self.stance(t), "army": self.army(t), "air": self.air(t)}
+            did = {"growth": self.growth(t), "stance": self.stance(t), "army": self.army(t),
+                   "trick": self.trick(t), "air": self.air(t)}
             masks = legal(s, planner, start=False, decides=True)
             choice = []
             for (head, options), mask in zip(HEADS.items(), masks):
                 i = options.index(did[head]) if did.get(head) else LEFT_OUT
-                choice.append(i if i > 0 and mask[i] and mask.sum() > 1 else LEFT_OUT)
+                told = i > 0 or (i == 0 and head in NOTHING_ELSE)
+                choice.append(i if told and mask[i] and mask.sum() > 1 else LEFT_OUT)
             rows.append((t, features(s, planner, self.race, self.distance), np.concatenate(masks), choice))
         times, x, masks, choice = zip(*rows)
         return {

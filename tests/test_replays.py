@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 
 from bot.macro.strategy import FEATURES, HEADS, SIZES
-from train.replays import LEFT_OUT, Log, Side, Unit, _Reader, one_replay
+from train.replays import LEFT_OUT, Log, Side, Unit, _follow, _Reader, one_replay
 
 HOME, FOE = (20.0, 20.0), (120.0, 120.0)
-GROWTH, ARMY, STANCE, AIR = (list(HEADS).index(h) for h in ("growth", "army", "stance", "air"))
+GROWTH, ARMY, STANCE, TRICK, AIR = (list(HEADS).index(h) for h in ("growth", "army", "stance", "trick", "air"))
 
 
 def stat(**changes) -> list[int]:
@@ -47,6 +47,20 @@ def test_numbers_are_read_as_the_replay_stores_them():
         _Reader(bytes([2, 20, 1])).value()
 
 
+def test_units_are_followed_from_birth_to_death_and_fight_where_they_stand():
+    log = Log(races={1: "Terran", 2: "Zerg"}, winner=1)
+    _follow(log, [
+        (10.0, 1, [7, 1, b"Marine", 1, 1, 50, 60]), (12.0, 6, [9, 1, b"Barracks", 1, 1, 40, 44]),
+        (13.0, 1, [11, 1, b"Egg", 2, 2, 90, 90]), (20.0, 4, [11, 1, b"Zergling"]),
+        (58.0, 7, [9, 1]), (60.0, 8, [7, [0, 52, 61, 4, 53, 62]]), (61.0, 2, [7, 1, 2, 53, 61]),
+        (70.0, 5, [1, b"Stimpack", 1]),
+    ])
+    marine, barracks, ling = log.units
+    assert (marine.at, marine.died) == ((50, 60), 61.0) and (barracks.born, barracks.ready) == (12.0, 58.0)
+    assert ling.name == "Zergling" and log.upgrades[1] == {"Stimpack": 70.0}
+    assert [(u.name, at) for _, u, at in log.fighting] == [("Marine", (52, 61)), ("Zergling", (53, 62))]
+
+
 def test_a_base_begun_soon_after_is_the_choice_to_expand_and_not_before_or_once_begun():
     rows = Side(game(Unit(1, "CommandCenter", 200.0, (30.0, 50.0), 271.0)), 1).examples()
     assert picked(rows, 180.0, GROWTH) == "expand"
@@ -71,6 +85,16 @@ def test_most_of_the_army_fighting_at_their_place_is_an_attack_and_a_few_are_not
     assert picked(Side(game(*army, fighting=raid), 1).examples(), 480.0, STANCE) is None
     at_home = [(520.0, u, (30.0, 30.0)) for u in army]
     assert picked(Side(game(*army, fighting=at_home), 1).examples(), 480.0, STANCE) == "hold"
+
+
+def test_a_few_marines_in_their_mineral_line_are_a_drop_when_there_were_ships_for_it():
+    marines, ships = made("Marine", 40, 100.0), made("Medivac", 2, 350.0)
+    few = [(520.0, u, (118.0, 116.0)) for u in marines[:12]]
+    all_of_them = [(520.0, u, (118.0, 116.0)) for u in marines]
+    at = lambda units, fighting: picked(Side(game(*units, fighting=fighting), 1).examples(), 480.0, TRICK)
+    assert at(marines + ships, few) == "drop"
+    assert at(marines + ships, all_of_them) == "rules" == at(marines + ships, [])
+    assert at(marines, few) is None, "our bot could not have dropped"
 
 
 def test_vikings_are_counted_and_the_enemy_is_seen_late():
