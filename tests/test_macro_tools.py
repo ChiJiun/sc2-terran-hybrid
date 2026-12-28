@@ -83,3 +83,32 @@ def test_macro_tool_net_respects_legal_mask(tmp_path: Path):
     assert probs.shape == (len(TOOL_NAMES),)
     assert np.isclose(probs[0], 1.0)
     assert np.all(probs[1:] == 0.0)
+
+
+def test_macro_tools_rl_update_and_export(tmp_path: Path):
+    from train.macro_tools import load_games, update
+
+    planner = MacroPlanner(OPENINGS["standard"])
+    state = _sample_state()
+    rule_intents = [Intent.CALL_MULE, Intent.TRAIN_WORKER, Intent.TRAIN_MARINE, Intent.DEFEND]
+
+    base = MacroToolNet.fresh(seed=2)
+    rec_dir = tmp_path / "rl_rec"
+    rec_dir.mkdir()
+    for i, won in enumerate((1.0, 0.0)):
+        picker = ToolPicker(base, record=True, greedy=False, seed=i)
+        for _ in range(3):
+            picker.plan(state, planner, "Zerg", 120.0, rule_intents)
+        picker.save_game(str(rec_dir / f"g{i}.npz"), won=won, race="Zerg")
+
+    x, masks, actions, log_p, won = load_games(str(rec_dir))
+    updated, report = update(base, x, masks, actions, log_p, won, epochs=3, lr=1e-3)
+    assert report["rows"] == len(actions)
+    onnx_path = tmp_path / "rl_tools.onnx"
+    export_macro_tools(updated, onnx_path)
+    loaded = MacroToolNet.load(str(onnx_path))
+    assert np.allclose(
+        updated.probabilities(x[0], masks[0]),
+        loaded.probabilities(x[0], masks[0]),
+        atol=1e-5,
+    )

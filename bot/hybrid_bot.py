@@ -79,6 +79,18 @@ WIN_RATE_MODEL = (
     if (_MODELS_DIR / "winrate.onnx").exists()
     else _MODELS_DIR / "winrate.npz"
 )
+_DISABLE_VALUES = frozenset({"0", "off", "none", "false"})
+
+
+def _resolve_model(env_var: str, default_name: str) -> Optional[str]:
+    """Resolve an ONNX model path from env override or shipped ``models/<default_name>``."""
+    raw = os.environ.get(env_var)
+    if raw is not None:
+        if raw.strip().lower() in _DISABLE_VALUES or not raw.strip():
+            return None
+        return raw
+    candidate = _MODELS_DIR / default_name
+    return str(candidate) if candidate.exists() else None
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 """What the micro policy controls: the only units it was trained on."""
 
@@ -440,10 +452,10 @@ class TerranHybridBot(BotAI):
             self._take_notes(state, intents)
 
     def _load_strategist(self) -> None:
-        """With STRATEGY_MODEL set, a model takes the strategic decisions.
-        STRATEGY_RECORD names a folder to keep them in, which also makes the
-        model try things out, as training needs."""
-        path = os.environ.get("STRATEGY_MODEL")
+        """With STRATEGY_MODEL set (or shipped models/strategy.onnx), a model
+        takes the strategic decisions. STRATEGY_RECORD names a folder to keep
+        them in, which also makes the model try things out, as training needs."""
+        path = _resolve_model("STRATEGY_MODEL", "strategy.onnx")
         if not path:
             return
         strategist = Strategist(
@@ -467,11 +479,12 @@ class TerranHybridBot(BotAI):
             won=won, race=self.enemy_race.name)
 
     def _load_tool_picker(self) -> None:
-        path = os.environ.get("MACRO_TOOLS_MODEL")
+        path = _resolve_model("MACRO_TOOLS_MODEL", "macro_tools.onnx")
         folder = os.environ.get("MACRO_TOOLS_RECORD")
+        explore = bool(os.environ.get("MACRO_TOOLS_EXPLORE"))
         if path or folder:
             net = MacroToolNet.load(path) if path else None
-            self.tool_picker = ToolPicker(net, record=bool(folder))
+            self.tool_picker = ToolPicker(net, record=bool(folder), greedy=not explore)
             print(f"MACRO_TOOLS: {'model loaded' if path else 'recording rules'}")
 
     def _save_tool_picks(self, result) -> None:
@@ -728,10 +741,10 @@ class TerranHybridBot(BotAI):
         ), at_home=from_home < HOME_RADIUS, now=now)
 
     def _load_battle_model(self) -> None:
-        """With BATTLE_MODEL set, a model chooses how to take a battle. With
-        BATTLE_RECORD set the choices are kept in that folder and partly made
-        at random (without a model, all of them), which training needs."""
-        path, folder = os.environ.get("BATTLE_MODEL"), os.environ.get("BATTLE_RECORD")
+        """With BATTLE_MODEL set (or shipped models/battle.onnx), a model chooses
+        how to take a battle. With BATTLE_RECORD set the choices are kept in that
+        folder and partly made at random (without a model, all of them)."""
+        path, folder = _resolve_model("BATTLE_MODEL", "battle.onnx"), os.environ.get("BATTLE_RECORD")
         if path or folder:
             net = battle.BattleNet.load(path) if path else None
             self.battles = battle.BattleChoice(net, explore=bool(folder))

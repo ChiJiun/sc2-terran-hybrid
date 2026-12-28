@@ -92,16 +92,134 @@ def fit(
     return net, {"rows": float(n), "loss": loss_val, "agreement": agreement}
 
 
+def load_games(*folders: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Load recorded games including log_p and per-game outcome ``won``."""
+    xs, masks, acts, log_ps, wons = [], [], [], [], []
+    for folder in folders:
+        for path in sorted(Path(folder).rglob("*.npz")):
+            with np.load(path, allow_pickle=False) as data:
+                if tuple(data["features"]) != TOOL_FEATURES or tuple(data["tools"]) != TOOL_NAMES:
+                    continue
+                n = len(data["actions"])
+                if n == 0:
+                    continue
+                xs.append(data["x"].astype(np.float32))
+                masks.append(data["masks"].astype(bool))
+                acts.append(data["actions"].astype(np.int64))
+                lp = data["log_p"].astype(np.float32) if "log_p" in data else np.zeros(n, dtype=np.float32)
+                log_ps.append(lp)
+                wons.append(np.full(n, float(data["won"]), dtype=np.float32))
+    if not xs:
+        raise ValueError("no compatible macro-tool recordings found")
+    return (
+        np.concatenate(xs),
+        np.concatenate(masks),
+        np.concatenate(acts),
+        np.concatenate(log_ps),
+        np.concatenate(wons),
+    )
+
+
+def update(
+    base: MacroToolNet,
+    x: np.ndarray,
+    masks: np.ndarray,
+    actions: np.ndarray,
+    old_log_p: np.ndarray,
+    won: np.ndarray,
+    *,
+    epochs: int = 8,
+    lr: float = 5e-4,
+    clip: float = 0.15,
+    max_kl: float = 0.05,
+    batch_size: int = 1024,
+    seed: int = 0,
+) -> tuple[MacroToolNet, dict[str, float]]:
+    """PPO-clipped advantage update from real game outcomes with KL early stop."""
+    torch.manual_seed(seed)
+    w1 = nn.Parameter(torch.tensor(base.weights["w1"], dtype=torch.float32))
+    b1 = nn.Parameter(torch.tensor(base.weights["b1"], dtype=torch.float32))
+    w2 = nn.Parameter(torch.tensor(base.weights["w2"], dtype=torch.float32))
+    b2 = nn.Parameter(torch.tensor(base.weights["b2"], dtype=torch.float32))
+    w3 = nn.Parameter(torch.tensor(base.weights["w3"], dtype=torch.float32))
+    opt = torch.optim.Adam([w1, b1, w2, b2, w3], lr=lr, weight_decay=1e-4)
+
+    tx = torch.tensor(x, dtype=torch.float32)
+    tmask = torch.tensor(masks, dtype=torch.bool)
+    tact = torch.tensor(actions, dtype=torch.long)
+    told = torch.tensor(old_log_p, dtype=torch.float32)
+    adv = torch.tensor(won - float(won.mean()), dtype=torch.float32)
+    adv = adv / (adv.std() + 1e-6)
+
+    n = len(actions)
+    rng = np.random.default_rng(seed)
+    kl_val = 0.0
+    ran_epochs = 0
+    for _ in range(epochs):
+        order = rng.permutation(n)
+        for start in range(0, n, batch_size):
+            idx = order[start:start + batch_size]
+            bx, bm, ba, bo, badv = tx[idx], tmask[idx], tact[idx], told[idx], adv[idx]
+            logits = torch.tanh(bx @ w1 + b1) @ w2 + b2 + bx @ w3
+            logits = logits.masked_fill(~bm, -1e9)
+            log_probs = torch.log_softmax(logits, dim=-1)
+            new_lp = log_probs.gather(1, ba.unsqueeze(1)).squeeze(1)
+            ratio = torch.exp(torch.clamp(new_lp - bo, -5.0, 5.0))
+            surr1 = ratio * badv
+            surr2 = torch.clamp(ratio, 1.0 - clip, 1.0 + clip) * badv
+            loss = -torch.minimum(surr1, surr2).mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+        ran_epochs += 1
+        with torch.no_grad():
+            all_logits = torch.tanh(tx @ w1 + b1) @ w2 + b2 + tx @ w3
+            all_logits = all_logits.masked_fill(~tmask, -1e9)
+            new_all = torch.log_softmax(all_logits, dim=-1).gather(1, tact.unsqueeze(1)).squeeze(1)
+            kl_val = float((told - new_all).mean().abs().item())
+            if kl_val > max_kl:
+                break
+
+    net = MacroToolNet({
+        "w1": w1.detach().numpy(),
+        "b1": b1.detach().numpy(),
+        "w2": w2.detach().numpy(),
+        "b2": b2.detach().numpy(),
+        "w3": w3.detach().numpy(),
+    })
+    return net, {"rows": float(n), "won": float(won.mean()), "epochs": float(ran_epochs), "kl": kl_val}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train macro tool picker and export to ONNX")
     parser.add_argument("folders", nargs="+", help="Folders of recorded .npz macro-tool games")
     parser.add_argument("--out", required=True, help="Output .onnx (or .npz) path")
+    parser.add_argument("--save-npz", help="Optional .npz checkpoint path for continued RL updates")
+    parser.add_argument("--rl-from", help="Starting .npz checkpoint for PPO-clipped RL update")
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--lr", type=float, default=3e-3)
     args = parser.parse_args()
 
+    if args.rl_from:
+        base = MacroToolNet.load(args.rl_from)
+        x, masks, actions, log_p, won = load_games(*args.folders)
+        net, report = update(base, x, masks, actions, log_p, won, epochs=args.epochs, lr=args.lr)
+        if args.save_npz:
+            net.save(args.save_npz)
+        if args.out.lower().endswith(".onnx"):
+            export_macro_tools(net, args.out)
+        else:
+            net.save(args.out)
+        print(
+            f"rl rows={int(report['rows'])} won={report['won']:.3f} "
+            f"epochs={int(report['epochs'])} kl={report['kl']:.4f} -> {args.out}"
+        )
+        return
+
     x, masks, actions = load_dataset(*args.folders)
     net, report = fit(x, masks, actions, epochs=args.epochs, lr=args.lr)
+    if args.save_npz:
+        net.save(args.save_npz)
     if args.out.lower().endswith(".onnx"):
         export_macro_tools(net, args.out)
     else:
