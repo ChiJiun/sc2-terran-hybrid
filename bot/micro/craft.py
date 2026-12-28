@@ -39,9 +39,9 @@ CRAFT: dict[str, Craft] = {
     "VIKINGFIGHTER": Craft(0, 9, 20, 8, "armored", kites=True),
 }
 
-PROVEN = frozenset({"HELLION", "HELLIONTANK", "SIEGETANK", "VIKINGFIGHTER"})
-"""Lost less than on a plain attack-move, in the same small fights. A Thor did
-worse and is left to the game."""
+PROVEN = frozenset({"HELLION", "VIKINGFIGHTER"})
+"""Lost far less than on a plain attack-move, in the same small fights. Tanks
+and Hellbats did no better and Thors worse, so those are left to the game."""
 
 LIGHT = frozenset({
     "ZEALOT", "SENTRY", "ADEPT", "HIGHTEMPLAR", "DARKTEMPLAR", "OBSERVER", "PHOENIX", "INTERCEPTOR", "PROBE",
