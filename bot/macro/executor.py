@@ -1244,8 +1244,14 @@ class MacroExecutor:
             return
         edges = self._mining_edges(halls)
         busy = self._busy()
+        home_minerals = [m for _, m in edges.values()]
         for w in b.workers:
-            if len(w.orders) != 1 or w.tag in busy:
+            if w.tag in busy:
+                continue
+            if w.is_idle and home_minerals:
+                w.gather(min(home_minerals, key=lambda m: w.distance_to(m)))
+                continue
+            if len(w.orders) != 1:
                 continue
             at = (w.position.x, w.position.y)
             if w.is_carrying_minerals and w.is_returning:
