@@ -17,7 +17,7 @@ Coordinates are plain ``(x, y)`` tuples in game units.
 from __future__ import annotations
 
 import math
-from typing import Callable
+from typing import Callable, Sequence
 
 Point = tuple[float, float]
 
@@ -32,6 +32,11 @@ POCKET_REACH = 12
 is taken to be open."""
 MIN_POCKET = 3
 """Closed-off cells that are too few for a unit to stand in do no harm."""
+WORKER_ROOM = 0.4
+"""Half an SCV, which walks beside whatever it passes."""
+TURRET_COVER = 9.0
+"""A Turret reaches 7. On some maps there is a cliff right behind the minerals,
+and the end of the line is the nearest place that is free."""
 TANK_BODY = 2
 """Cells a Siege Tank or Thor is wide."""
 
@@ -66,6 +71,37 @@ def in_mineral_line(p: Point, townhall: Point, resources: Point, *, half_width: 
     # Anything on the resource side of the townhall, out to just past the
     # minerals themselves, is traffic.
     return 1.0 < along < length + 3.0 and across < half_width
+
+
+def blocks_mining(p: Point, half: float, paths: Sequence[tuple[Point, Point]]) -> bool:
+    """Would a building ``2 * half`` wide at ``p`` stand in the way of SCVs?
+    ``paths`` are (townhall, resource) pairs, for every base: the strip of
+    ``in_mineral_line`` is only drawn for one."""
+    for (ax, ay), (bx, by) in paths:
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        if not length:
+            continue
+        f = min(1.0, max(0.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / length))
+        off = max(abs(p[0] - ax - f * dx), abs(p[1] - ay - f * dy))
+        if off < half + WORKER_ROOM:
+            return True
+    return False
+
+
+def turret_sites(near: Point, townhall: Point, paths: Sequence[tuple[Point, Point]]) -> list[Point]:
+    """Places for a Missile Turret that cover the mineral line at ``near``
+    without standing in it, closest first."""
+    base = snap_2x2(near)
+    sites = [(base[0] + i, base[1] + j) for i in range(-9, 10) for j in range(-9, 10)]
+    return sorted(
+        (
+            s for s in sites
+            if math.dist(s, near) <= TURRET_COVER and math.dist(s, townhall) <= 11.0
+            and not blocks_mining(s, 1.0, paths)
+        ),
+        key=lambda s: (math.dist(s, near), s),
+    )
 
 
 def production_sites(origin: Point, *, cols: int = 5, rows: int = 5) -> list[Point]:

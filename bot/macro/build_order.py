@@ -76,6 +76,7 @@ class Intent(Enum):
     TRAIN_MARAUDER = auto()
     TRAIN_MEDIVAC = auto()
     TRAIN_VIKING = auto()
+    BUILD_STARPORT_REACTOR = auto()
     BUILD_FACTORY_TECHLAB = auto()
     BUILD_FACTORY_REACTOR = auto()
     TRAIN_TANK = auto()
@@ -148,6 +149,9 @@ class MacroState:
     starports: int = 0
     starports_pending: int = 0
     starports_idle: int = 0
+    """Free production slots: two for a Starport with a Reactor."""
+    starports_bare_idle: int = 0
+    starport_reactors_pending: int = 0
     vikings: int = 0
     army_value_lost: float = 0.0
     """Minerals and gas of all army units lost so far, and of all we killed."""
@@ -283,6 +287,7 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.BUILD_STARPORT: "STARPORT",
     Intent.TRAIN_MEDIVAC: "MEDIVAC",
     Intent.TRAIN_VIKING: "VIKINGFIGHTER",
+    Intent.BUILD_STARPORT_REACTOR: "REACTOR",
     Intent.BUILD_ENGINEERING_BAY: "ENGINEERINGBAY",
     Intent.BUILD_ARMORY: "ARMORY",
     Intent.BUILD_BUNKER: "BUNKER",
@@ -499,6 +504,9 @@ class MacroConfig:
     """Built on sight of the tech alone. Waiting for the first Colossus means
     meeting three of them without a Viking."""
     max_starports: int = 4
+    air_response: bool = True
+    """A second Starport as soon as big flyers can come, Reactors on them, and
+    Medivacs alongside the Vikings instead of after them."""
 
     scan_cooldown_seconds: float = 9.0
     """A scan lasts about twelve seconds; do not stack them."""
@@ -668,6 +676,7 @@ class MacroPlanner:
         # So does the rush alert: it outlives the sighting that raised it.
         self.rush_active = False
         self._rush_until = -1.0
+        self._guess_until = -1.0
         self._last_scan = -1e9
 
     # ------------------------------------------------------------------
@@ -802,6 +811,9 @@ class MacroPlanner:
         Raised by enemy army units at our base, or by a large army seen
         anywhere, before an economic opening could have produced them. It then
         holds for a while: the first wave dying is not the end of a rush.
+
+        An empty main read as "building next to us" is only a guess, and it is
+        dropped once their second base is found: the money went there.
         """
         cfg = self.cfg
         now = s.game_seconds
@@ -809,11 +821,16 @@ class MacroPlanner:
             at_home = s.enemy_in_our_base and s.base_threat_supply >= cfg.rush_threat_supply
             scouted = now < cfg.rush_scout_seconds and s.enemy_army_supply_known >= cfg.rush_army_supply
             read = now < cfg.rush_read_until_seconds and s.enemy_opening in THREATENING
-            if at_home or scouted or read:
+            guess = read and s.enemy_opening is Opening.PROXY
+            if at_home or scouted or (read and not guess):
                 self._rush_until = now + cfg.rush_hold_seconds
+            if guess:
+                self._guess_until = now + cfg.rush_hold_seconds
+        if s.enemy_opening is Opening.ECONOMIC:
+            self._guess_until = -1.0
         if s.proxies and now < cfg.proxy_until_seconds:
             self._rush_until = now + cfg.rush_hold_seconds
-        return now <= self._rush_until
+        return now <= max(self._rush_until, self._guess_until)
 
     def bunkers_wanted(self, s: MacroState) -> int:
         """1 when a Bunker should be started now, else 0."""
@@ -1228,11 +1245,12 @@ class MacroPlanner:
             want(Intent.BUILD_FACTORY)
         if air and s.factories >= 1 and s.starports + s.starports_pending < cfg.starports:
             want(Intent.BUILD_STARPORT)
-        elif (
-            s.factories >= 1 and s.starports_pending == 0
-            and s.starports < min(cfg.max_starports, math.ceil(self.viking_target(s) / 4))
-        ):
-            want(Intent.BUILD_STARPORT)
+        elif s.factories >= 1 and s.starports_pending == 0:
+            ports = math.ceil(self.viking_target(s) / 4)
+            if cfg.air_response and s.enemy_viking_tech:
+                ports = max(ports, 2)
+            if s.starports < min(cfg.max_starports, ports):
+                want(Intent.BUILD_STARPORT)
         armories = int(upgrades_started and s.factories >= 1)
         if self.is_mech and s.factories >= 2:
             armories = 2 if s.bases >= 3 else 1
@@ -1272,12 +1290,35 @@ class MacroPlanner:
         return max(seen, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
     def _plan_starports(self, s: MacroState, want) -> None:
+        if self.cfg.air_response:
+            self._plan_air_response(s, want)
+            return
         vikings = max(0, min(s.starports_idle, self.viking_target(s) - s.vikings))
         for _ in range(vikings):
             want(Intent.TRAIN_VIKING)
         missing = self.medivac_target(s) - s.medivacs
         for _ in range(max(0, min(s.starports_idle - vikings, missing))):
             want(Intent.TRAIN_MEDIVAC)
+
+    def _plan_air_response(self, s: MacroState, want) -> None:
+        """Vikings first, but every third ship a Medivac: against a fleet that
+        keeps killing Vikings, "Vikings before Medivacs" meant no Medivac in
+        the whole game."""
+        idle, vikings, medivacs = s.starports_idle, s.vikings, s.medivacs
+        to_come = max(0, self.viking_target(s) - vikings) + max(0, self.medivac_target(s) - medivacs)
+        in_need = s.enemy_composition.viking_prey >= 4.0 and vikings < 2
+        if to_come >= 4 and not in_need and s.starports_bare_idle and not s.starport_reactors_pending:
+            if want(Intent.BUILD_STARPORT_REACTOR):
+                idle -= 1
+        for _ in range(idle):
+            viking = vikings < self.viking_target(s)
+            medivac = medivacs < self.medivac_target(s)
+            if medivac and (not viking or medivacs < vikings // 2):
+                medivacs += 1
+                want(Intent.TRAIN_MEDIVAC)
+            elif viking:
+                vikings += 1
+                want(Intent.TRAIN_VIKING)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:
         """Marauders from Tech Labs up to a ratio, Marines from everything else.

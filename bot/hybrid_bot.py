@@ -40,7 +40,9 @@ from bot.macro.build_order import (
 )
 from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
+from bot.macro.strategy import features
 from bot.macro.surrender import Surrender
+from bot.macro.winrate import WinRate
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -63,6 +65,7 @@ from bot.tactics.army import (
 from bot.tactics.dodge import escape
 from bot.tactics.siege import Dig, SiegeControl
 
+WIN_RATE_MODEL = Path(__file__).resolve().parents[1] / "models" / "winrate.npz"
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 """What the micro policy controls: the only units it was trained on."""
 
@@ -206,10 +209,15 @@ class TerranHybridBot(BotAI):
         self._read_opening = Opening.UNKNOWN
         self._reads: list[str] = []
         self._look_times = [75.0, 100.0, 135.0]
+        self._main_distance = 0.0
 
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
+        self._main_distance = self.start_location.distance_to(self.enemy_start_locations[0])
+        if self.surrender is not None:
+            with self.guard("winrate"):
+                self.surrender.win_rate = WinRate.load(str(WIN_RATE_MODEL))
         if self._opening_wanted:
             # Not before the game starts: the enemy race is not known earlier.
             self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
@@ -266,7 +274,10 @@ class TerranHybridBot(BotAI):
         """Leave a lost game with a ``gg``. True once we have left."""
         state = self._state
         word = self.surrender.update(
-            float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known)
+            float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known,
+            features(state, self.planner, self.enemy_race.name, self._main_distance)
+            if self.surrender.win_rate is not None else None,
+        )
         if word == "gg":
             print(f"SURRENDER: at {self.time_formatted}")
             await self.chat_send("gg")
@@ -592,6 +603,8 @@ class TerranHybridBot(BotAI):
 
         if stance is not Intent.ATTACK:
             self.regroup.reset()
+            if stance is Intent.RALLY:
+                self._broke_in = False  # thrown out again: the next attack is a new one
             for i, unit in enumerate(units):
                 if fighting[i]:
                     continue

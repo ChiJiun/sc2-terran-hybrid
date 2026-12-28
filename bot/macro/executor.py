@@ -239,6 +239,8 @@ class MacroExecutor:
         self._rax_kind: dict[int, str] = {}
         self._factory_free: dict[int, int] = {}
         self._factory_kind: dict[int, str] = {}
+        self._port_free: dict[int, int] = {}
+        self._port_kind: dict[int, str] = {}
         self._build_orders: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
@@ -299,7 +301,8 @@ class MacroExecutor:
         addon_ready: set[int] = set()
         barracks_ready = []
         factories_ready = []
-        techlabs_idle = engineering_bays_idle = starports_idle = armories_idle = 0
+        ports_ready = []
+        techlabs_idle = engineering_bays_idle = armories_idle = 0
         medivacs = vikings = 0
         research_orders: set = set()
         for s in b.structures:
@@ -314,13 +317,12 @@ class MacroExecutor:
             elif kind_id == U.FACTORY:
                 factories_ready.append(s)
             elif kind_id == U.STARPORT:
-                if s.is_idle:
-                    starports_idle += 1
-                else:
+                ports_ready.append(s)
+                if not s.is_idle:
                     for o in s.orders:
                         if o.ability.exact_id == AbilityId.STARPORTTRAIN_VIKINGFIGHTER:
                             vikings += 1
-                        else:
+                        elif o.ability.exact_id == AbilityId.STARPORTTRAIN_MEDIVAC:
                             medivacs += 1
             elif kind_id in _RESEARCH_BUILDINGS:
                 if s.is_idle:
@@ -391,6 +393,15 @@ class MacroExecutor:
             slots += free
 
         factory_mix = self._read_factories(factories_ready, addon_ready, vehicles)
+        self._port_free, self._port_kind = {}, {}
+        ports_bare_idle = port_reactors_pending = 0
+        for port in ports_ready:
+            unfinished = bool(port.add_on_tag) and port.add_on_tag not in addon_ready
+            kind = "building_addon" if unfinished else "reactor" if port.has_reactor else "bare"
+            free = 0 if unfinished else max(0, (2 if kind == "reactor" else 1) - len(port.orders))
+            self._port_kind[port.tag], self._port_free[port.tag] = kind, free
+            port_reactors_pending += unfinished
+            ports_bare_idle += bool(kind == "bare" and free and port.tag not in self._addon_blocked)
         townhalls_ready = b.townhalls.ready
         weapons_level = sum(1 for u in _WEAPONS if u in b.state.upgrades)
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
@@ -444,7 +455,9 @@ class MacroExecutor:
             thors=vehicles["thors"],
             starports=ready[U.STARPORT],
             starports_pending=self._pending(U.STARPORT),
-            starports_idle=starports_idle,
+            starports_idle=sum(self._port_free.values()),
+            starports_bare_idle=ports_bare_idle,
+            starport_reactors_pending=port_reactors_pending,
             medivacs=medivacs,
             vikings=vikings,
             army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
@@ -978,13 +991,11 @@ class MacroExecutor:
             unit = U.HELLIONTANK if state.armories else U.HELLION
             self._train_from_factory(unit, ("reactor", "bare"))
 
+        elif intent is Intent.BUILD_STARPORT_REACTOR:
+            self._build_addon(U.STARPORT, U.STARPORTREACTOR, self._port_kind, self._port_free)
         elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING):
             unit = U.VIKINGFIGHTER if intent is Intent.TRAIN_VIKING else U.MEDIVAC
-            for port in b.structures(U.STARPORT).ready.idle:
-                if port.tag not in self._claimed and b.can_afford(unit):
-                    port.train(unit)
-                    self._claimed.add(port.tag)
-                    return
+            self._train_from(U.STARPORT, unit, ("reactor", "bare"), self._port_kind, self._port_free)
 
         elif intent is Intent.TRAIN_MARAUDER:
             self._train_from_barracks(U.MARAUDER, ("techlab",))
@@ -1510,17 +1521,33 @@ class MacroExecutor:
         if not b.townhalls:
             return None
         hall_pos, resources, origin = self._main_geometry()
-        candidates = [
-            Point2(p)
-            for p in placement.depot_sites((hall_pos.x, hall_pos.y), resources, origin)
-            if not self._site_taken(p) and not self._under_fire(Point2(p))
-        ]
-        if candidates:
-            ok = await b.can_place(U.SUPPLYDEPOT, candidates)
+        paths = self._worker_paths()
+        rings = [((hall_pos.x, hall_pos.y), resources, origin)]
+        for hall in b.townhalls.ready:
+            # The main fills up; the API search below knows nothing of mining.
+            near = b.resources.closer_than(10.0, hall)
+            if near and hall.position != hall_pos:
+                away = hall.position.towards(near.center, -10.0)
+                rings.append((tuple(hall.position), tuple(near.center), tuple(away)))
+        for ring in rings:
+            candidates = [
+                Point2(p) for p in placement.depot_sites(*ring)
+                if not self._site_taken(p) and not self._under_fire(Point2(p))
+                and not placement.blocks_mining(p, 1.0, paths)
+            ]
+            ok = await b.can_place(U.SUPPLYDEPOT, candidates) if candidates else []
             for pos, good in zip(candidates, ok):
                 if good:
                     return pos
         return await b.find_placement(U.SUPPLYDEPOT, Point2(origin), placement_step=2)
+
+    def _worker_paths(self) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+        """What SCVs walk between at every base we have: hall and resource."""
+        b = self.bot
+        return [
+            ((th.position.x, th.position.y), (r.position.x, r.position.y))
+            for th in b.townhalls for r in b.resources.closer_than(10.0, th)
+        ]
 
     async def _bunker_site(self) -> Optional[Point2]:
         """In front of the base nearest the enemy; on one base, at the top of
@@ -1566,6 +1593,18 @@ class MacroExecutor:
                 continue
             res = b.resources.closer_than(10.0, hall)
             near = hall.position.towards(res.center, 4.0) if res else hall.position
+            if res:
+                # Beside or behind the minerals: between them and the hall it
+                # stands in the way of every SCV for the rest of the game.
+                sites = [
+                    Point2(p) for p in placement.turret_sites(
+                        (near.x, near.y), (hall.position.x, hall.position.y), self._worker_paths())
+                    if not self._site_taken(p)
+                ]
+                ok = await b.can_place(U.MISSILETURRET, sites) if sites else []
+                for pos, good in zip(sites, ok):
+                    if good:
+                        return pos
             return await b.find_placement(U.MISSILETURRET, near, max_distance=5, placement_step=1)
         return None
 
@@ -1589,6 +1628,7 @@ class MacroExecutor:
         # The lattice first; when it is full or the terrain is awkward, any
         # spot near it. Only when neither leaves a way out for Siege Tanks do
         # we settle for one that Marines fit through.
+        paths = self._worker_paths()
         lattice, nearby = placement.production_sites(origin), placement.nearby_sites(origin)
         for sites, body in (
             (lattice, placement.TANK_BODY), (nearby, placement.TANK_BODY), (lattice, 1), (nearby, 1)
@@ -1598,6 +1638,8 @@ class MacroExecutor:
                 for p in sites
                 if not self._site_taken(p) and not self._under_fire(Point2(p))
                 and not placement.in_mineral_line(p, hall, resources)
+                and not placement.blocks_mining(p, 1.5, paths)
+                and not placement.blocks_mining(placement.addon_site(p), 1.0, paths)
                 and not any(placement.footprints_clash(p, q) for q in existing)
             ]
             if candidates:
@@ -1612,7 +1654,15 @@ class MacroExecutor:
                 for pos, good in zip(candidates, ok):
                     if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell, body):
                         return pos
-        # Nothing suitable: let the API search.
-        return await b.find_placement(
-            building, Point2(origin), max_distance=30, placement_step=4, addon_place=True
-        )
+        # Nothing suitable: let the API search. It knows nothing of mining, so
+        # look around every other base too before settling for such a spot.
+        spot = None
+        for near in [Point2(origin)] + [
+            th.position.towards(b.game_info.map_center, 9.0) for th in b.townhalls.ready
+        ]:
+            spot = await b.find_placement(
+                building, near, max_distance=30, placement_step=4, addon_place=True
+            )
+            if spot is not None and not placement.blocks_mining((spot.x, spot.y), 1.5, paths):
+                return spot
+        return spot
