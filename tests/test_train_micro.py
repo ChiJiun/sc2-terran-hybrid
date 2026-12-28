@@ -128,6 +128,29 @@ def test_the_default_decision_interval_is_the_ladder_bots():
     assert build_parser().parse_args([]).decision_frames == 8
 
 
+def test_a_shorter_interval_looks_as_far_ahead_and_costs_as_much_per_second():
+    from train.train_micro import interval_settings
+
+    usual, penalty = interval_settings(8)
+    assert usual == {"gamma": 0.99, "gae_lambda": 0.95}
+    each, small = interval_settings(1)
+    assert each["gamma"] ** 8 == pytest.approx(usual["gamma"])
+    assert each["gae_lambda"] ** 8 == pytest.approx(usual["gae_lambda"])
+    assert small * 8 == pytest.approx(penalty)
+
+
+def test_a_softened_policy_prefers_the_same_actions_less_strongly():
+    from train.train_micro import soften
+
+    agent = MAPPO(MAPPOConfig())
+    obs = torch.randn(32, agent.cfg.obs_dim)
+    with torch.no_grad():
+        before = agent.actor.net(obs)
+        soften(agent.actor, 4.0)
+        after = agent.actor.net(obs)
+    assert torch.allclose(after * 4, before, atol=1e-5)
+
+
 def test_epochs_and_minibatch_are_overridable():
     args = build_parser().parse_args(["--epochs", "5", "--minibatch-size", "2048"])
     assert config_overrides(args) == {"epochs_per_update": 5, "minibatch_size": 2048}
