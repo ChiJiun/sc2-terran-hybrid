@@ -139,12 +139,23 @@ def told(chance: float, limit: float = 0.05):
     return WinRate({"w1": np.zeros((n, 1)), "b1": np.zeros(1), "w2": np.zeros((1, 1)), "b2": np.array([odds])}, limit)
 
 
-def test_the_win_rate_decides_when_there_is_a_model():
+def test_the_win_rate_and_the_rule_have_to_agree():
     x = np.zeros(len(FEATURES))
-    sure = Surrender(told(0.01))
-    assert [sure.update(900 + t, 150, 20, 60, x) for t in (0, LASTING_SECONDS)] == [None, "gg"]
+    both = Surrender(told(0.01))
+    assert [both.update(900 + t, 20, 0, 60, x) for t in (0, LASTING_SECONDS)] == [None, "gg"]
     hope = Surrender(told(0.2))
     assert [hope.update(900 + t, 20, 0, 60, x) for t in (0, LASTING_SECONDS)] == [None, None]
+    much_left = Surrender(told(0.01))
+    assert [much_left.update(900 + t, 150, 20, 60, x) for t in (0, LASTING_SECONDS)] == [None, None]
+
+
+@pytest.mark.parametrize("weights", [{"w2": np.zeros((3, 1))}, {"b2": np.array([np.nan])}])
+def test_a_broken_model_fails_when_it_is_loaded(weights, tmp_path):
+    model = told(0.5)
+    model.weights.update(weights)
+    model.save(str(tmp_path / "broken.npz"))
+    with pytest.raises(ValueError):
+        WinRate.load(str(tmp_path / "broken.npz"))
 
 
 def test_the_model_does_not_give_up_early_or_with_an_army_near_theirs():

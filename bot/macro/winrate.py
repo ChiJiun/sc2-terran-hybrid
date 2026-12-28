@@ -21,7 +21,11 @@ class WinRate:
             weights = {k: data[k] for k in ("w1", "b1", "w2", "b2")}
             missing = len(FEATURES) - known_features(data["features"])
             weights["w1"] = np.pad(weights["w1"], ((0, missing), (0, 0)))
-            return cls(weights, float(data["give_up_below"]))
+            model = cls(weights, float(data["give_up_below"]))
+        # A file with weights of the wrong shape must fail here, not in a game.
+        if not np.isfinite(float(model.chance(np.zeros(len(FEATURES))))):
+            raise ValueError(f"{path} does not give a win rate")
+        return model
 
     def save(self, path: str) -> None:
         np.savez(path, features=np.array(FEATURES), give_up_below=self.give_up_below, **self.weights)

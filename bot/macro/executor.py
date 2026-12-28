@@ -1815,7 +1815,7 @@ class MacroExecutor:
                         return pos
         # Nothing suitable: let the API search. It knows nothing of mining, so
         # look around every other base too before settling for such a spot.
-        spot = None
+        fallback = None
         for near in [Point2(origin)] + [
             th.position.towards(b.game_info.map_center, 9.0) for th in b.townhalls.ready
         ]:
@@ -1824,4 +1824,5 @@ class MacroExecutor:
             )
             if spot is not None and not placement.blocks_mining((spot.x, spot.y), 1.5, paths):
                 return spot
-        return spot
+            fallback = fallback or spot
+        return fallback

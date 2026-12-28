@@ -37,18 +37,14 @@ def hopeless(seconds: float, supply_used: float, army: float, enemy_army: float)
     return supply_used < HOPELESS_SUPPLY or (overrun and supply_used < OVERRUN_SUPPLY)
 
 
-def outmatched(seconds: float, army: float, enemy_army: float) -> bool:
-    """Whether to give up at all: not early, and not with an army near theirs."""
-    return seconds >= FROM_SECONDS and army * EVEN_RATIO <= enemy_army
-
-
 class Surrender:
     """Says ``"gg"`` once the game has been hopeless for a while, and
     ``"leave"`` a moment later."""
 
     def __init__(self, win_rate: Optional[WinRate] = None) -> None:
         self.win_rate = win_rate
-        """Decides when it is there; ``hopeless`` is for when it is not."""
+        """Has to agree when it is there: by itself it gave up a game in 237 that
+        was still won, 8 minutes later."""
         self._since: float | None = None
         self._said: float | None = None
 
@@ -59,11 +55,9 @@ class Surrender:
         """``position``: the game as ``strategy.features`` describes it."""
         if self._said is not None:
             return "leave" if seconds >= self._said + GG_SECONDS else None
-        if self.win_rate is not None and position is not None:
-            over = outmatched(seconds, army, enemy_army) and (
-                float(self.win_rate.chance(position)) < self.win_rate.give_up_below)
-        else:
-            over = hopeless(seconds, supply_used, army, enemy_army)
+        over = hopeless(seconds, supply_used, army, enemy_army)
+        if over and self.win_rate is not None and position is not None:
+            over = float(self.win_rate.chance(position)) < self.win_rate.give_up_below
         if not over:
             self._since = None
             return None

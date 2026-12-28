@@ -4,10 +4,11 @@
 
 Reads the games that ``STRATEGY_RECORD`` keeps: the situation every 30 seconds
 and who won. Every game is judged by a network that has not seen it, and the
-report compares giving up by that with the fixed rule (``bot/macro/surrender``).
+report compares the fixed rule (``bot/macro/surrender``) with giving up only
+when the network agrees, as the bot does.
 Giving up a game that would have been won is the costly mistake, so the limit
 is at most half of the lowest chance that any won game came back from while
-outmatched. Drawn games do not count: they are ones nobody could finish.
+the rule called it hopeless. Drawn games do not count: they are ones nobody could finish.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import torch
 from torch import nn
 
 from bot.macro.strategy import _SCALES, FEATURES
-from bot.macro.surrender import FROM_SECONDS, LASTING_SECONDS, hopeless, outmatched
+from bot.macro.surrender import FROM_SECONDS, LASTING_SECONDS, hopeless
 from bot.macro.winrate import WinRate
 from train.strategy import CHOSEN, load_games
 
@@ -75,7 +76,7 @@ def main() -> None:
     column = {n: x[:, i] * _SCALES.get(n, 1.0) for i, n in enumerate(FEATURES)}
     t, army, enemy = column["game_seconds"], column["army_supply"], column["enemy_army_supply_known"]
     late = t >= FROM_SECONDS
-    weak = np.array([outmatched(*row) for row in zip(t, army, enemy)])
+    ruled = np.array([hopeless(*row) for row in zip(t, column["supply_used"], army, enemy)])
     chance = unseen_chance(x, won, game)
     outcome = {int(k): float(won[game == k][0]) for k in np.unique(game)}
     lost = [k for k, w in outcome.items() if w == 0.0]
@@ -88,12 +89,11 @@ def main() -> None:
 
     def worst(k: int) -> float:
         """The lowest chance this game stayed under for ``LASTING_SECONDS``."""
-        c = np.where(weak, chance, 1.0)[game == k]
+        c = np.where(ruled, chance, 1.0)[game == k]
         return min((c[i:i + ROWS].max() for i in range(len(c) - ROWS + 1)), default=1.0)
 
     limit = min(HIGHEST_LIMIT, 0.5 * min(worst(k) for k, w in outcome.items() if w == 1.0))
-    ruled = np.array([hopeless(*row) for row in zip(t, column["supply_used"], army, enemy)])
-    for name, bad in (("rule", ruled), (f"model below {limit:.3f}", weak & (chance < limit))):
+    for name, bad in (("rule", ruled), (f"and below {limit:.3f}", ruled & (chance < limit))):
         ends = lasting(bad, game)
         early = [t[game == k][-1] - t[i] for k, i in ends.items() if outcome[k] == 0.0]
         print(f"{name:20} gives up {len(early)} of {len(lost)} lost games, "
