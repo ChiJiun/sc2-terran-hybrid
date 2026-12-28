@@ -274,14 +274,24 @@ class TerranHybridBot(BotAI):
         self.strategist: Optional[Strategist] = None
         self.tool_picker: Optional[ToolPicker] = None
         self._main_distance = 0.0
+        raw_chat = os.environ.get("SHOW_WINRATE_CHAT", "").strip()
+        if raw_chat:
+            self._winrate_chat_every = 10.0 if raw_chat == "1" else max(0.0, float(raw_chat))
+        else:
+            # Against a human (one-click zip / --human), report ONNX win rate every 30s.
+            self._winrate_chat_every = 30.0 if surrenders else 0.0
+        self._next_winrate_chat = self._winrate_chat_every
+        self._winrate_model: Optional[WinRate] = None
 
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
         self._main_distance = self.start_location.distance_to(self.enemy_start_locations[0])
-        if self.surrender is not None:
+        if self.surrender is not None or self._winrate_chat_every > 0:
             with self.guard("winrate"):
-                self.surrender.win_rate = WinRate.load(str(WIN_RATE_MODEL))
+                self._winrate_model = WinRate.load(str(WIN_RATE_MODEL))
+                if self.surrender is not None:
+                    self.surrender.win_rate = self._winrate_model
         if self._opening_wanted:
             # Not before the game starts: the enemy race is not known earlier.
             with self.guard("strategy"):
@@ -342,6 +352,18 @@ class TerranHybridBot(BotAI):
     async def _step(self, iteration: int) -> None:
         if self.surrender is not None and self._state is not None and await self._give_up():
             return
+        if (
+            self._winrate_chat_every > 0
+            and self._winrate_model is not None
+            and self._state is not None
+            and float(self.time) >= self._next_winrate_chat
+        ):
+            self._next_winrate_chat = float(self.time) + self._winrate_chat_every
+            with self.guard("winrate_chat"):
+                p = float(self._winrate_model.chance(
+                    features(self._state, self.planner, self.enemy_race.name, self._main_distance)
+                ))
+                await self.chat_send(f"WinRate(ONNX): {p * 100:.1f}%")
 
         with self.guard("mining"):
             # First, so that whatever else an SCV is told this step replaces it.
