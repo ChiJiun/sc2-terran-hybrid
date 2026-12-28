@@ -26,16 +26,22 @@ class Craft(NamedTuple):
     """``bonus`` is added against "light" or "armored" units."""
     kites: bool = False
     """Backs off while it reloads from whoever has the shorter range."""
+    flame: float = 0.0
+    """Half the angle, in degrees, in which a shot hits everyone in range."""
 
 
 CRAFT: dict[str, Craft] = {
-    "HELLION": Craft(5, 0, 8, 6, "light", kites=True),
-    "HELLIONTANK": Craft(2, 0, 18, 0, "light"),
+    "HELLION": Craft(5, 0, 8, 6, "light", kites=True, flame=3),
+    "HELLIONTANK": Craft(2, 0, 18, 0, "light", flame=22),
     "SIEGETANK": Craft(7, 0, 15, 10, "armored", kites=True),
     "THOR": Craft(7, 10, 60),
     "THORAP": Craft(7, 11, 60),
     "VIKINGFIGHTER": Craft(0, 9, 20, 8, "armored", kites=True),
 }
+
+PROVEN = frozenset({"HELLION", "HELLIONTANK", "SIEGETANK", "VIKINGFIGHTER"})
+"""Lost less than on a plain attack-move, in the same small fights. A Thor did
+worse and is left to the game."""
 
 LIGHT = frozenset({
     "ZEALOT", "SENTRY", "ADEPT", "HIGHTEMPLAR", "DARKTEMPLAR", "OBSERVER", "PHOENIX", "INTERCEPTOR", "PROBE",
@@ -102,7 +108,25 @@ def order(
     near = [e for e in (enemies if prey is None else prey) if 0.0 < reach(craft, e) and _gap(unit, e) <= reach(craft, e)]
     if not near:
         return Order()
-    return Order(target=max(near, key=lambda e: (worth(craft, e), -_gap(unit, e), -e.tag)))
+    for e in near:
+        if e.tag == unit.order_target:
+            return Order(target=e)  # aiming takes time, and a new target starts it over
+    return Order(target=max(near, key=lambda e: (_burns(unit, craft, e, near), -_gap(unit, e), -e.tag)))
+
+
+def _burns(unit, craft: Craft, target, near: list) -> float:
+    """What a shot at ``target`` destroys, with all that stand in its flame."""
+    if not craft.flame:
+        return worth(craft, target)
+    x, y = unit.position
+    aim = math.atan2(target.position[1] - y, target.position[0] - x)
+    total = 0.0
+    for e in near:
+        off = math.remainder(math.atan2(e.position[1] - y, e.position[0] - x) - aim, math.tau)
+        wide = math.radians(craft.flame) + math.atan2(float(e.radius), max(0.1, math.dist((x, y), tuple(e.position))))
+        if e is target or abs(off) <= wide:
+            total += worth(craft, e)
+    return total
 
 
 def _back_off(unit, craft: Craft, enemies: list, walkable) -> Optional[Point]:

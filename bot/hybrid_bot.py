@@ -232,9 +232,8 @@ class TerranHybridBot(BotAI):
         self._battle_choice = battle.RULES
         self.raider = Raider(self)
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
-        self.crafts = False
-        """Whether each kind of unit fights in its own way, see ``craft``. Off
-        until it is shown to win fights."""
+        self.crafts = craft.PROVEN
+        """The kinds of units that fight in their own way, see ``craft``."""
         self._crafting: set[int] = set()
         self.fight_frames = STEP_FRAMES
         """How often, in frames, a unit in a fight is asked what to do."""
@@ -775,10 +774,11 @@ class TerranHybridBot(BotAI):
         for unit in vehicles:
             if unit.tag in dug_in:
                 continue
-            if not self.crafts or not self._work_craft(unit, enemies):
+            own_way = unit.name.upper() in self.crafts
+            if not own_way or not self._work_craft(unit, enemies):
                 target = min(enemies, key=lambda e: unit.distance_to(e))
                 self._march(unit, target.position, attack=True, arrived=0.0)
-            if self.crafts:
+            if own_way:
                 self._crafting.add(unit.tag)
 
     def _work_craft(self, unit, enemies, prey=None) -> bool:
@@ -842,10 +842,11 @@ class TerranHybridBot(BotAI):
                 self._march(viking, home, attack=False)
             elif target is not None and viking.distance_to(target) < VIKING_REACH:
                 near = [e for e in threats if viking.distance_to(e) < CRAFT_SIGHT]
-                if not self.crafts or not self._work_craft(viking, near, prey):
+                own_way = "VIKINGFIGHTER" in self.crafts
+                if not own_way or not self._work_craft(viking, near, prey):
                     viking.attack(target)
                     self._marching.pop(viking.tag, None)
-                if self.crafts:
+                if own_way:
                     self._crafting.add(viking.tag)
             else:
                 self._march(viking, dest, attack=True, arrived=MEDIVAC_ARRIVED)
