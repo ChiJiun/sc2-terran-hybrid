@@ -81,8 +81,9 @@ SETUP_GAME_STEP = 32
 
 SETUP_TIMEOUT_SECONDS = 400.0
 SPAWN_WAIT_STEPS = 12
-REATTACK_EVERY = 12
-"""Decisions between re-issuing the enemy's attack-move (about 4 s). One order
+REATTACK_FRAMES = 96
+"""Game frames between re-issuing the enemy's attack-move (about 4 s), whatever
+the decision interval, so that intervals can be compared. One order
 at spawn is not enough: a group that reaches its destination without finding
 anyone goes idle, and a kiting policy would then be rewarded for being lost."""
 
@@ -417,7 +418,7 @@ class ScenarioBot(BotAI):
         rally = Point2((self._centre.x + rx, self._centre.y + ry))
         self.dispatcher.dispatch(ally_list, list(actions), enemy_list, rally_point=rally)
 
-        if spec.enemy_attacks and self._decisions % REATTACK_EVERY == 0:
+        if spec.enemy_attacks and self._decisions % max(1, REATTACK_FRAMES // self.decision_frames) == 0:
             target = allies.center
             for foe in enemy_list:
                 foe.attack(target)
