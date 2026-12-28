@@ -263,6 +263,14 @@ PROTOSS_ARMIES: dict[str, Scenario] = {
     )
 }
 
+ZERG_ARMIES: dict[str, Scenario] = {
+    s.name: s
+    for s in (
+        _army("army_vs_ling_roach", ZERGLING=20, ROACH=8),
+        _army("army_vs_ravagers", ROACH=9, RAVAGER=4),
+    )
+}
+
 # Never trained on: whether what was learned carries over to armies not seen.
 UNSEEN_ARMIES: dict[str, Scenario] = {
     s.name: s
@@ -278,7 +286,7 @@ MELEE_MATCHUPS = ("vs_zerglings", "vs_banelings", "vs_zealots")
 
 def all_scenarios() -> dict[str, Scenario]:
     """Every scenario that can be asked for by name."""
-    return {**SCENARIOS, **DRILLS, **MATCHUPS, **PROTOSS_ARMIES, **UNSEEN_ARMIES}
+    return {**SCENARIOS, **DRILLS, **MATCHUPS, **PROTOSS_ARMIES, **ZERG_ARMIES, **UNSEEN_ARMIES}
 
 
 def stages_by_name(names) -> tuple[Scenario, ...]:

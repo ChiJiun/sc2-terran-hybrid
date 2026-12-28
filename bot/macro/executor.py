@@ -9,6 +9,7 @@ tested without a game.
 
 from __future__ import annotations
 
+import math
 import traceback
 from collections import Counter
 from typing import Optional
@@ -22,9 +23,11 @@ from sc2.ids.unit_typeid import UnitTypeId
 from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 
-from bot.macro import placement
+from bot.macro import mining, placement
 from bot.macro.bases import Site, rank_sites
 from bot.macro.build_order import Intent, MacroState
+from bot.macro.evacuate import Evacuation
+from bot.macro.repair import Damaged, assign
 from bot.macro.scouting import (
     Composition,
     EnemyMemory,
@@ -84,6 +87,20 @@ _VEHICLE_KIND = {
     U.SIEGETANK: "tanks", U.SIEGETANKSIEGED: "tanks", U.HELLION: "hellions",
     U.HELLIONTANK: "hellions", U.THOR: "thors", U.THORAP: "thors",
 }
+_MECHANICAL = {
+    *VEHICLES, U.CYCLONE, U.MEDIVAC, U.VIKINGFIGHTER, U.VIKINGASSAULT, U.RAVEN, U.BANSHEE,
+    U.LIBERATOR, U.LIBERATORAG, U.BATTLECRUISER,
+}
+_REPAIRERS_AT_HOME = 8
+_REPAIR_REACH = 25.0
+_REPAIR_HOME = 16.0
+"""What stands this near one of our bases is repaired by SCVs from there."""
+_REPAIR_ENEMY_NEAR = 11.0
+_CREW_FROM_WORKERS = 45
+_CREW_FROM_SUPPLY = 9.0
+"""SCVs go along with the vehicles once there are these many of both."""
+_CREW_REACH = 14.0
+_CREW_RECRUIT_SECONDS = 15.0
 _DEPOTS = {U.SUPPLYDEPOT, U.SUPPLYDEPOTLOWERED, U.SUPPLYDEPOTDROP}
 _ADDONS = {
     U.BARRACKSTECHLAB, U.BARRACKSREACTOR, U.FACTORYTECHLAB, U.FACTORYREACTOR,
@@ -124,6 +141,8 @@ _HARMLESS_CLOAKED = {U.OBSERVER, U.OBSERVERSIEGEMODE}
 _STIM_BUFFS = {BuffId.STIMPACK, BuffId.STIMPACKMARAUDER}
 
 _CLOAK_NEAR_ARMY = 12.0
+_BASE_UNDER_FIRE = 14.0
+_MINING_RADIUS = 12.0
 _CLOAK_NEAR_BASE = 20.0
 _ATTACKER_RANGE = 14.0
 """A unit that lost health with no targetable enemy within this distance was
@@ -163,6 +182,15 @@ _FOLLOW_UNTIL = 270.0
 _FOLLOW_WITHIN = 34.0
 _FOLLOW_AFTER = 2.0
 _FOLLOWERS_MAX = 2
+_SCV_REACH = 0.4
+_ON_MINERALS_FIRST = 10
+_FIGHTER_SECONDS = 10.0
+_AGAINST_A_FIGHTER = 3
+_FIGHTERS_WITHIN = 14.0
+_AGAINST_FIGHTERS_MAX = 6
+"""An enemy worker that hits our SCVs is met by three at once, for as long as it
+stays near the townhall. One at a time they lost: thirteen SCVs to a few Probes
+in the first three minutes of a ladder game, five to a single SCV in another."""
 _GUN_REACHES_BASE = 14.0  # range 7 and the mineral line 7 from the townhall
 _PROXY_WALK_SECONDS = 18.0
 """When the builders of a proxy set out: they arrive as the money does."""
@@ -185,6 +213,8 @@ class MacroExecutor:
 
         self.threat_melee = 0.0
         """The part of ``base_threat`` that walks, i.e. that SCVs can hit."""
+        self.threat_flies = False
+        """Is all of ``base_threat`` in the air?"""
 
         self._proxy_bunkers = 0
         self._militia: dict[int, float] = {}
@@ -224,10 +254,22 @@ class MacroExecutor:
         self._followers: dict[int, int] = {}
         """SCVs walking behind an enemy worker in our base, and which one."""
         self._visitors: dict[int, float] = {}
+        self.fast_mining = True
+        self._edges: dict = {}
+        self._edges_for: object = None
+        self._fighters: dict[int, float] = {}
+        """Enemy workers that hit ours, and when they last did."""
+        self._worker_health: dict[int, float] = {}
 
         self.proxy_site: Optional[Point2] = None
         self.proxy_builders_wanted = 0
         self._proxy_builders: list[int] = []
+        self.repairs = False
+        self.crew_wanted = 0
+        self._repairing: dict[int, int] = {}
+        self._crew: set[int] = set()
+        self._evacuation = Evacuation()
+        self._crew_called = -1e9
         self._recon_scans = 0
         self._addon_attempts: Counter = Counter()
         self._addon_blocked: set[int] = set()
@@ -301,9 +343,9 @@ class MacroExecutor:
         addon_ready: set[int] = set()
         barracks_ready = []
         factories_ready = []
-        ports_ready = []
         techlabs_idle = engineering_bays_idle = armories_idle = 0
-        medivacs = vikings = 0
+        medivacs = vikings = ravens = 0
+        ports_ready = []
         research_orders: set = set()
         for s in b.structures:
             if not s.is_ready:
@@ -322,6 +364,8 @@ class MacroExecutor:
                     for o in s.orders:
                         if o.ability.exact_id == AbilityId.STARPORTTRAIN_VIKINGFIGHTER:
                             vikings += 1
+                        elif o.ability.exact_id == AbilityId.STARPORTTRAIN_RAVEN:
+                            ravens += 1
                         elif o.ability.exact_id == AbilityId.STARPORTTRAIN_MEDIVAC:
                             medivacs += 1
             elif kind_id in _RESEARCH_BUILDINGS:
@@ -355,8 +399,13 @@ class MacroExecutor:
                 army.append(u)
             elif kind_id == U.MEDIVAC:
                 medivacs += 1
+                for p in u.passengers:
+                    marines += p.type_id == U.MARINE
+                    marauders += p.type_id == U.MARAUDER
             elif kind_id in (U.VIKINGFIGHTER, U.VIKINGASSAULT):
                 vikings += 1
+            elif kind_id == U.RAVEN:
+                ravens += 1
             elif kind_id in VEHICLES:
                 vehicles[_VEHICLE_KIND[kind_id]] += 1
                 vehicle_supply += VEHICLES[kind_id]
@@ -394,14 +443,21 @@ class MacroExecutor:
 
         factory_mix = self._read_factories(factories_ready, addon_ready, vehicles)
         self._port_free, self._port_kind = {}, {}
-        ports_bare_idle = port_reactors_pending = 0
+        port_techlabs = port_reactors_pending = 0
         for port in ports_ready:
-            unfinished = bool(port.add_on_tag) and port.add_on_tag not in addon_ready
-            kind = "building_addon" if unfinished else "reactor" if port.has_reactor else "bare"
-            free = 0 if unfinished else max(0, (2 if kind == "reactor" else 1) - len(port.orders))
-            self._port_kind[port.tag], self._port_free[port.tag] = kind, free
-            port_reactors_pending += unfinished
-            ports_bare_idle += bool(kind == "bare" and free and port.tag not in self._addon_blocked)
+            lab = port.has_techlab
+            port_techlabs += lab
+            unfinished = port.add_on_tag and port.add_on_tag not in addon_ready
+            self._port_kind[port.tag] = (
+                "building_addon" if unfinished else "techlab" if lab else "reactor" if port.has_reactor else "bare"
+            )
+            port_reactors_pending += bool(unfinished and port.has_reactor)
+            slots_here = 2 if self._port_kind[port.tag] == "reactor" else 1
+            self._port_free[port.tag] = 0 if unfinished else max(0, slots_here - len(port.orders))
+        port_slots = Counter(
+            kind for tag, kind in self._port_kind.items()
+            if self._port_free[tag] and not (kind == "bare" and tag in self._addon_blocked)
+        )
         townhalls_ready = b.townhalls.ready
         weapons_level = sum(1 for u in _WEAPONS if u in b.state.upgrades)
         armor_level = sum(1 for u in _ARMOR if u in b.state.upgrades)
@@ -456,8 +512,12 @@ class MacroExecutor:
             starports=ready[U.STARPORT],
             starports_pending=self._pending(U.STARPORT),
             starports_idle=sum(self._port_free.values()),
-            starports_bare_idle=ports_bare_idle,
             starport_reactors_pending=port_reactors_pending,
+            starport_techlabs=port_techlabs,
+            starports_bare_idle=port_slots["bare"],
+            starports_techlab_idle=port_slots["techlab"],
+            ravens=ravens,
+            can_drop=b.raider.can_start(),
             medivacs=medivacs,
             vikings=vikings,
             army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
@@ -756,12 +816,13 @@ class MacroExecutor:
         b = self.bot
         self.threat_position = None
         self.threat_melee = 0.0
+        self.threat_flies = False
         if not b.townhalls or not b.enemy_units:
             return 0.0
         halls = [th.position for th in b.townhalls]
         total = melee = 0.0
         sx = sy = 0.0
-        n = 0
+        n = on_foot = 0
         workers = []
         for e in b.enemy_units:
             if e.is_snapshot or not e.can_attack:
@@ -778,6 +839,7 @@ class MacroExecutor:
             sx += e.position.x
             sy += e.position.y
             n += 1
+            on_foot += not e.is_flying
         if len(workers) >= _WORKER_RUSH_COUNT:
             for e in workers:
                 total += 1.0
@@ -787,6 +849,7 @@ class MacroExecutor:
                 n += 1
         if n:
             self.threat_position = Point2((sx / n, sy / n))
+            self.threat_flies = not on_foot and len(workers) < _WORKER_RUSH_COUNT
         self.threat_melee = melee
         return total
 
@@ -991,11 +1054,15 @@ class MacroExecutor:
             unit = U.HELLIONTANK if state.armories else U.HELLION
             self._train_from_factory(unit, ("reactor", "bare"))
 
+        elif intent is Intent.BUILD_STARPORT_TECHLAB:
+            self._build_addon(U.STARPORT, U.STARPORTTECHLAB, self._port_kind, self._port_free)
         elif intent is Intent.BUILD_STARPORT_REACTOR:
             self._build_addon(U.STARPORT, U.STARPORTREACTOR, self._port_kind, self._port_free)
+        elif intent is Intent.TRAIN_RAVEN:
+            self._train_from(U.STARPORT, U.RAVEN, ("techlab",), self._port_kind, self._port_free)
         elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING):
             unit = U.VIKINGFIGHTER if intent is Intent.TRAIN_VIKING else U.MEDIVAC
-            self._train_from(U.STARPORT, unit, ("reactor", "bare"), self._port_kind, self._port_free)
+            self._train_from(U.STARPORT, unit, ("reactor", "bare", "techlab"), self._port_kind, self._port_free)
 
         elif intent is Intent.TRAIN_MARAUDER:
             self._train_from_barracks(U.MARAUDER, ("techlab",))
@@ -1114,7 +1181,7 @@ class MacroExecutor:
         halls = b.townhalls.ready
         if not halls or not b.mineral_field:
             return
-        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
+        busy = self._busy()
         home = {
             m.tag: th for th in halls for m in b.mineral_field.closer_than(10.0, th)
         }
@@ -1140,6 +1207,107 @@ class MacroExecutor:
         patches = b.mineral_field.closer_than(10.0, Point2((sites[0].x, sites[0].y)))
         for i, worker in enumerate(idle):
             worker.gather(patches[i % patches.amount])
+
+    def fill_refineries(self) -> None:
+        """Three SCVs in every refinery.
+
+        ``distribute_workers`` only sends the ones a townhall has too many of,
+        and an SCV on a move order (see ``hurry_miners``) does not count as
+        mining, so with hurried miners there never are too many.
+        """
+        b = self.bot
+        busy = self._busy()
+        fields = {m.tag for m in b.mineral_field}
+        miners = [
+            w for w in b.workers
+            if w.tag not in busy and w.order_target in fields and not w.is_carrying_resource
+        ]
+        spare = b.workers.amount - sum(g.assigned_harvesters for g in b.gas_buildings) - _ON_MINERALS_FIRST
+        for g in b.gas_buildings.ready:
+            if not g.has_vespene:
+                continue
+            for _ in range(min(-g.surplus_harvesters, spare, len(miners))):
+                worker = min(miners, key=lambda w: (w.distance_to(g), w.tag))
+                miners.remove(worker)
+                spare -= 1
+                worker.gather(g)
+
+    def hurry_miners(self) -> None:
+        """Keep SCVs from braking on the last steps to minerals and townhall.
+
+        Minerals only: an SCV told to walk with gas in its hands does not go
+        back to its refinery afterwards.
+        """
+        b = self.bot
+        halls = [((th.position.x, th.position.y), th) for th in b.townhalls.ready]
+        if not halls or not self.fast_mining:
+            return
+        edges = self._mining_edges(halls)
+        busy = self._busy()
+        for w in b.workers:
+            if len(w.orders) != 1 or w.tag in busy:
+                continue
+            at = (w.position.x, w.position.y)
+            if w.is_carrying_minerals and w.is_returning:
+                where, goal = min(halls, key=lambda h: math.dist(at, h[0]))
+                spot = mining.to_hall(at, where, goal.radius, w.radius)
+            elif w.order_target in edges and w.is_gathering:
+                edge, goal = edges[w.order_target]
+                spot = mining.run_to(at, edge)
+            else:
+                continue
+            if spot is not None:
+                w.move(Point2(spot))
+                w.smart(goal, queue=True)
+
+    def _mining_edges(self, halls: list) -> dict:
+        """For each mineral field at a base of ours, where to run and the field.
+        Worked out again only when a field or a townhall comes or goes."""
+        fields = self.bot.mineral_field
+        key = (frozenset(m.tag for m in fields), frozenset(th.tag for _, th in halls))
+        if key != self._edges_for:
+            spots = {m.tag: (m.position.x, m.position.y) for m in fields}
+            self._edges = {}
+            for m in fields:
+                at = spots[m.tag]
+                hall = min((where for where, _ in halls), key=lambda where: math.dist(at, where))
+                if math.dist(at, hall) < 10.0:
+                    around = [p for p in spots.values() if math.dist(at, p) < 3.0]
+                    self._edges[m.tag] = (mining.field_edge(at, hall, around), m)
+            self._edges_for = key
+        return self._edges
+
+    def evacuate(self, danger: float) -> None:
+        """Take the SCVs out of a base that is being overrun. Every step, as
+        ``distribute_workers`` knows no better than to send them back."""
+        b = self.bot
+        halls = {th.tag: th for th in b.townhalls.ready}
+        if len(halls) < 2:
+            return
+        foes = [
+            e for e in b.enemy_units
+            if e.can_attack_ground and not e.is_snapshot and e.type_id not in _ENEMY_WORKERS
+        ]
+        army = [u for u in b.units if u.can_attack and u.type_id != U.SCV] if foes else []
+        at = lambda units, th: sum(
+            self._supply_cost(u) for u in units if u.distance_to(th) < _BASE_UNDER_FIRE
+        )
+        lost = self._evacuation.update(
+            {tag: (at(foes, th), at(army, th)) for tag, th in halls.items()}, float(b.time), danger
+        )
+        if not lost:
+            return
+        safe = [th for tag, th in halls.items() if tag not in lost]
+        patches = [m for th in safe for m in b.mineral_field.closer_than(10.0, th)]
+        if not patches:
+            return
+        there = {m.tag for m in patches}
+        busy = self._busy()
+        for worker in b.workers:
+            if worker.tag in busy or worker.order_target in there:
+                continue
+            if any(worker.distance_to(halls[tag]) < _MINING_RADIUS for tag in lost):
+                worker.gather(min(patches, key=lambda m: (worker.distance_to(m), m.tag)))
 
     def _call_mule(self) -> None:
         b = self.bot
@@ -1247,12 +1415,20 @@ class MacroExecutor:
             and self.bot.in_pathing_grid(Point2(p))
         )
 
-    def _free_worker(self, near: Point2):
+    def _busy(self) -> set[int]:
+        """SCVs with an errand, which are not to be sent mining."""
+        return (
+            set(self._walkers) | set(self._followers) | set(self._militia)
+            | set(self._proxy_builders) | set(self._repairing) | self._crew
+        )
+
+    def _free_worker(self, near: Point2, health: float = 0.0):
         """A worker that is mining, not carrying anything if there is one."""
-        busy = set(self._walkers) | set(self._followers) | set(self._militia) | set(self._proxy_builders)
+        busy = self._busy()
         free = [
             w for w in self.bot.workers
             if w.tag not in busy and not w.is_constructing_scv and (w.is_gathering or w.is_idle)
+            and w.health >= health
         ]
         if not free:
             return None
@@ -1356,6 +1532,7 @@ class MacroExecutor:
                     if w.tag not in self._militia
                     and w.tag not in self._walkers
                     and w.tag not in self._followers
+                    and w.tag not in self._crew
                     and not w.is_constructing_scv
                     and w.health >= _MILITIA_JOIN_HEALTH
                 ),
@@ -1379,43 +1556,89 @@ class MacroExecutor:
             [(g.x, g.y) if isinstance(g, Point2) else tuple(g.position) for g in goals],
             _SCVS_PER_PROXY,
         )
+        rushing = [
+            e for e in b.enemy_units
+            if not e.is_snapshot and e.type_id in _SCVS_CAN_FIGHT | _ENEMY_WORKERS and e.distance_to(target) < 15.0
+        ] if self.threat_melee > 0.0 else []
         for tag, last in self._militia.items():
             worker = workers[tag]
-            if worker.is_idle or now - last >= _MILITIA_REORDER_SECONDS:
+            prey = self._weakest_in_reach(worker, rushing)
+            if prey is not None:
+                if worker.order_target != prey.tag:
+                    worker.attack(prey)
+                self._militia[tag] = -_MILITIA_REORDER_SECONDS  # on with the rest once it is dead
+            elif worker.is_idle or now - last >= _MILITIA_REORDER_SECONDS:
                 worker.attack(chase[tag] if tag in chase else goals[share[tag]])
                 self._militia[tag] = now
 
     def _follow_visitors(self) -> None:
-        """Put one SCV behind each Protoss Probe that stays in our base early.
+        """Put one SCV behind each Protoss Probe that stays in our base early,
+        and three on any enemy worker that fights ours.
 
-        What it builds is then seen as it is placed. A Photon Cannon takes 29
-        seconds and the SCVs need most of that, so it is the first ten that
+        What a Probe builds is then seen as it is placed. A Photon Cannon takes
+        29 seconds and the SCVs need most of that, so it is the first ten that
         decide.
         """
         b = self.bot
         now = float(b.time)
-        probes = {} if now > _FOLLOW_UNTIL else {
-            e.tag: e for e in b.enemy_units.of_type(U.PROBE)
-            if not e.is_snapshot and e.distance_to(b.start_location) < _FOLLOW_WITHIN
-        }
-        for tag in probes:
-            self._visitors.setdefault(tag, now)
         workers = {w.tag: w for w in b.workers}
-        gone = [t for t, e in self._followers.items() if t not in workers or e not in probes]
+        early = [] if now > _FOLLOW_UNTIL else [
+            e for e in b.enemy_units.of_type(_ENEMY_WORKERS)
+            if not e.is_snapshot and e.distance_to(b.start_location) < _FOLLOW_WITHIN
+        ]
+        self._note_fighters(early, workers, now)
+        fighting = {
+            e.tag for e in early
+            if now - self._fighters.get(e.tag, float("-inf")) < _FIGHTER_SECONDS
+            and any(e.distance_to(th) < _FIGHTERS_WITHIN for th in b.townhalls)
+        }
+        visitors = {e.tag: e for e in early if e.type_id is U.PROBE or e.tag in fighting}
+        for tag in visitors:
+            self._visitors.setdefault(tag, now)
+        gone = [
+            t for t, e in self._followers.items()
+            if t not in workers or e not in visitors or workers[t].health < _MILITIA_LEAVE_HEALTH
+        ]
         self._stand_down(workers, [t for t in gone if t in workers])
         for t in gone:
             del self._followers[t]
-        for tag, probe in probes.items():
-            if (
-                tag not in self._followers.values() and now - self._visitors[tag] >= _FOLLOW_AFTER
-                and len(self._followers) < _FOLLOWERS_MAX
-            ):
-                worker = self._free_worker(probe.position)
-                if worker is not None:
-                    self._followers[worker.tag] = tag
+        for tag, visitor in sorted(visitors.items(), key=lambda v: v[0] not in fighting):
+            if tag in fighting:
+                wanted, most = _AGAINST_A_FIGHTER, _AGAINST_FIGHTERS_MAX
+            else:
+                wanted, most = int(now - self._visitors[tag] >= _FOLLOW_AFTER), _FOLLOWERS_MAX
+            on_it = [t for t, e in self._followers.items() if e == tag]
+            if tag not in fighting and len(on_it) > 1:
+                # It ran: one goes on watching it.
+                self._stand_down(workers, on_it[1:])
+                for t in on_it[1:]:
+                    del self._followers[t]
+            for _ in range(min(wanted - len(on_it), most - len(self._followers))):
+                worker = self._free_worker(visitor.position, _MILITIA_JOIN_HEALTH)
+                if worker is None:
+                    break
+                self._followers[worker.tag] = tag
+        brawlers = [e for e in early if e.tag in fighting]
         for t, e in self._followers.items():
-            if e in probes:
-                workers[t].attack(probes[e])
+            scv = workers[t]
+            prey = self._weakest_in_reach(scv, brawlers) or visitors[e]
+            if scv.order_target != prey.tag:
+                scv.attack(prey)
+
+    @staticmethod
+    def _weakest_in_reach(scv, enemies: list):
+        """Whom ``scv`` can hit without taking a step, the closest to death."""
+        near = [e for e in enemies if scv.distance_to(e) - scv.radius - e.radius < _SCV_REACH]
+        return min(near, key=lambda e: (e.health + e.shield, e.tag)) if near else None
+
+    def _note_fighters(self, enemies: list, workers: dict, now: float) -> None:
+        """An enemy worker next to an SCV that just lost health is hitting it."""
+        for tag, w in workers.items():
+            if enemies and w.health < self._worker_health.get(tag, 0.0):
+                at = min(enemies, key=w.distance_to)
+                if w.distance_to(at) < 2.0:
+                    self._fighters[at.tag] = now
+        self._worker_health = {tag: w.health for tag, w in workers.items()}
 
     def _stand_down(self, workers: dict, tags: list[int]) -> None:
         b = self.bot
@@ -1433,6 +1656,74 @@ class MacroExecutor:
     # ------------------------------------------------------------------
     # upkeep -- mechanical chores with no decision in them
     # ------------------------------------------------------------------
+
+    def repair(self) -> None:
+        """SCVs repair what is damaged near our bases, and a few of them go
+        along with the vehicles. Off unless ``repairs`` or ``crew_wanted``."""
+        if not self.repairs and self.crew_wanted <= 0:
+            return
+        b = self.bot
+        workers = {w.tag: w for w in b.workers}
+        self._crew &= set(workers)
+        if b.minerals < 25:
+            return
+        halls = b.townhalls.ready
+        armed = [e for e in b.enemy_units if not e.is_structure and e.type_id not in _ENEMY_WORKERS]
+        home, field = [], []
+        for u in [*b.units.of_type(_MECHANICAL), *b.structures.ready]:
+            if u.health >= u.health_max:
+                continue
+            d = Damaged(
+                u.tag, u.type_id.name, u.position.x, u.position.y, 1.0 - u.health_percentage,
+                building=u.is_structure,
+                enemies_near=any(e.distance_to(u) < _REPAIR_ENEMY_NEAR for e in armed),
+            )
+            if any(u.distance_to(h) < _REPAIR_HOME for h in halls):
+                home.append(d)
+            elif not u.is_structure:
+                field.append(d)
+        jobs: dict[int, int] = {}
+        if self.repairs:
+            taken = self._busy() - set(self._repairing)
+            at_home = {
+                t: tuple(w.position) for t, w in workers.items()
+                if t not in taken and not w.is_constructing_scv
+            }
+            now = {w: t for w, t in self._repairing.items() if w not in self._crew}
+            jobs.update(assign(home, at_home, now, limit=_REPAIRERS_AT_HOME, reach=_REPAIR_REACH))
+        anchor = self._call_crew(workers)
+        crew = {t: tuple(workers[t].position) for t in self._crew}
+        now = {w: t for w, t in self._repairing.items() if w in self._crew}
+        jobs.update(assign([*field, *home], crew, now, limit=len(crew), reach=_CREW_REACH))
+        targets = {u.tag: u for u in [*b.units, *b.structures]}
+        for tag, target in jobs.items():
+            if workers[tag].order_target != target:
+                workers[tag].repair(targets[target])
+        self._stand_down(workers, [t for t in self._repairing if t not in jobs and t not in self._crew])
+        self._repairing = jobs
+        for tag in self._crew - set(jobs):
+            if anchor is not None and workers[tag].order_target != anchor.tag:
+                workers[tag].move(anchor)
+
+    def _call_crew(self, workers: dict):
+        """Keep the crew up to strength; the vehicle they walk behind, if any."""
+        b = self.bot
+        vehicles = b.units.of_type(set(VEHICLES))
+        enough = (
+            sum(VEHICLES[v.type_id] for v in vehicles) >= _CREW_FROM_SUPPLY
+            and len(workers) >= _CREW_FROM_WORKERS
+        )
+        if not enough or self.crew_wanted <= 0:
+            if self._crew:
+                self._stand_down(workers, list(self._crew))
+                self._crew = set()
+            return None
+        if len(self._crew) < self.crew_wanted and b.time - self._crew_called >= _CREW_RECRUIT_SECONDS:
+            worker = self._free_worker(b.townhalls.center if b.townhalls else b.start_location)
+            if worker is not None:
+                self._crew.add(worker.tag)
+                self._crew_called = b.time
+        return vehicles.closest_to(vehicles.center)
 
     def upkeep(self) -> None:
         """Lower Depots and resume abandoned construction.
@@ -1656,7 +1947,7 @@ class MacroExecutor:
                         return pos
         # Nothing suitable: let the API search. It knows nothing of mining, so
         # look around every other base too before settling for such a spot.
-        spot = None
+        fallback = None
         for near in [Point2(origin)] + [
             th.position.towards(b.game_info.map_center, 9.0) for th in b.townhalls.ready
         ]:
@@ -1665,4 +1956,5 @@ class MacroExecutor:
             )
             if spot is not None and not placement.blocks_mining((spot.x, spot.y), 1.5, paths):
                 return spot
-        return spot
+            fallback = fallback or spot
+        return fallback

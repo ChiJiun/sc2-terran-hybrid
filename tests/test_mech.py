@@ -218,6 +218,29 @@ def test_a_big_bank_buys_more_barracks_than_the_usual_limit():
     assert p.barracks_target(state(**{**busy, "minerals": 2500})) == p.cfg.max_barracks + 1
 
 
+def test_mech_with_air_builds_vikings_nobody_asked_for_once_it_has_two_factories():
+    p = MacroPlanner(replace(OPENINGS["mech_air"]))
+    assert p.is_mech
+    assert p.viking_target(state(factories=1)) == 0
+    assert p.viking_target(state(factories=2)) == p.cfg.min_vikings > 0
+    assert MacroPlanner(replace(OPENINGS["mech"])).viking_target(state(factories=2)) == 0
+
+
+def test_greedy_takes_the_third_base_earlier_and_never_the_second():
+    greedy, standard = (MacroPlanner(replace(OPENINGS[n])) for n in ("greedy", "standard"))
+    early = state(bases=2, barracks=2, workers=30, game_seconds=200.0)
+    assert greedy.should_expand(early) and not standard.should_expand(early)
+    assert greedy.cfg.expand_at_supply == standard.cfg.expand_at_supply
+
+
+def test_settings_can_be_changed_by_name_to_compare_ways_to_play():
+    from bot.macro.build_order import MacroConfig, with_changes
+
+    cfg = with_changes(MacroConfig(), "repairs=1, repair_crew=3")
+    assert cfg.repairs is True and cfg.repair_crew == 3
+    assert with_changes(MacroConfig(), "") == MacroConfig()
+
+
 def test_research_orders_are_the_ones_the_game_accepts():
     """The game's data names a campaign ability for vehicle armour, and the
     order was ignored in every game."""
@@ -247,7 +270,7 @@ def test_a_fleet_does_not_keep_every_medivac_from_being_built():
 
 
 def test_starports_get_reactors_before_the_fleet_is_there_but_not_under_it():
-    p = MacroPlanner(replace(OPENINGS["standard"]))
+    p = MacroPlanner(replace(OPENINGS["standard"], air_response=True))
     ahead = dict(enemy_viking_tech=True, starports_bare_idle=1)
     assert air_plan(p, **ahead) == [Intent.BUILD_STARPORT_REACTOR]
     assert Intent.BUILD_STARPORT_REACTOR not in air_plan(p, **ahead, starport_reactors_pending=1)

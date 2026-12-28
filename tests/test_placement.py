@@ -11,6 +11,8 @@ from __future__ import annotations
 import itertools
 import math
 
+import pytest
+
 from bot.macro import placement
 
 TOWNHALL = (40.5, 40.5)
@@ -147,3 +149,41 @@ def test_a_turret_covers_the_minerals_without_standing_in_front_of_them():
     for s in sites:
         assert not placement.blocks_mining(s, 1.0, PATHS)
         assert math.dist(s, near) <= placement.TURRET_COVER
+
+
+def test_a_spot_in_the_way_of_mining_is_better_than_none():
+    """The last search, once the lattice is full: it finds one spot, on the
+    path of the SCVs, at the main and nothing at the other base."""
+    pytest.importorskip("sc2")
+    import asyncio
+    from types import SimpleNamespace
+
+    from sc2.ids.unit_typeid import UnitTypeId
+    from sc2.position import Point2
+
+    from bot.macro.executor import MacroExecutor
+
+    in_the_way = Point2((36.5, 40.5))
+    found = [in_the_way, None]
+
+    async def can_place(building, sites):
+        return [False] * len(sites)
+
+    async def find_placement(*args, **kwargs):
+        return found.pop(0)
+
+    class Halls(list):
+        ready = property(lambda self: self)
+
+    ex = object.__new__(MacroExecutor)
+    ex.bot = SimpleNamespace(
+        townhalls=Halls([SimpleNamespace(position=Point2((90.0, 90.0)))]), structures=[],
+        can_place=can_place, find_placement=find_placement,
+        game_info=SimpleNamespace(map_center=Point2((60.0, 60.0))),
+    )
+    ex._recent_sites = {}
+    ex._main_geometry = lambda: (Point2((40.5, 40.5)), (33.5, 40.5), (47.5, 47.5))
+    ex._worker_paths = lambda: PATHS
+    ex._site_taken = ex._under_fire = lambda p: False
+    assert asyncio.run(ex._production_site(UnitTypeId.BARRACKS)) == in_the_way
+    assert not found

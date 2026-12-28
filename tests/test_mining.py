@@ -1,0 +1,80 @@
+"""Where SCVs run on their way between minerals and townhall."""
+
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from bot.macro.mining import FAR, FIELD_REACH, NEAR, field_edge, run_to, to_hall
+
+HALL, FIELD = (40.0, 40.0), (40.0, 33.0)
+
+
+def test_only_the_last_stretch_is_run():
+    edge = field_edge(FIELD, HALL)
+    assert edge == (40.0, 33.0 + FIELD_REACH)
+    assert run_to((40.0, edge[1] + 1.5), edge) == edge
+    assert run_to((40.0, edge[1] + FAR + 0.1), edge) is None
+    assert run_to((40.0, edge[1] + NEAR - 0.1), edge) is None
+
+
+def test_the_way_back_ends_at_the_edge_of_the_townhall():
+    x, y = to_hall((40.0, 35.2), HALL, 2.75, 0.375)
+    assert x == 40.0 and math.isclose(y, 40.0 - 3.125)
+    assert to_hall((40.0, 33.0), HALL, 2.75, 0.375) is None
+
+
+def test_a_neighbouring_field_is_not_run_into():
+    beside = (41.0, 34.0)
+    x, y = field_edge(FIELD, HALL, [FIELD, beside])
+    assert x < 40.0 and math.isclose(math.dist((x, y), FIELD), FIELD_REACH)
+
+
+@pytest.mark.parametrize("cargo, hurried", [("minerals", True), ("vespene", False)])
+def test_only_mineral_carriers_are_hurried(cargo, hurried):
+    # Not at the top: test_architecture needs a process without sc2.
+    pytest.importorskip("sc2")
+    from sc2.position import Point2
+
+    from bot.macro.executor import MacroExecutor
+
+    told = []
+    scv = SimpleNamespace(
+        tag=1, position=Point2((40.0, 35.2)), radius=0.375, orders=["return"], order_target=9,
+        is_returning=True, is_gathering=False, is_carrying_minerals=cargo == "minerals",
+        move=lambda p: told.append("move"), smart=lambda t, queue: told.append((t.tag, queue)),
+    )
+    hall = SimpleNamespace(tag=9, position=Point2(HALL), radius=2.75)
+    ex = MacroExecutor.__new__(MacroExecutor)
+    ex.bot = SimpleNamespace(
+        townhalls=SimpleNamespace(ready=[hall]), workers=[scv],
+        mineral_field=[SimpleNamespace(tag=5, position=Point2(FIELD))],
+    )
+    ex.fast_mining, ex._edges, ex._edges_for, ex._busy = True, {}, None, set
+    ex.hurry_miners()
+    assert told == (["move", (9, True)] if hurried else [])
+
+
+@pytest.mark.parametrize("scvs, sent", [(16, 3), (12, 2), (9, 0)])
+def test_refineries_get_three_scvs_unless_there_are_few(scvs, sent):
+    pytest.importorskip("sc2")
+    from bot.macro.executor import MacroExecutor
+
+    class Many(list):
+        amount = property(len)
+        ready = property(lambda self: self)
+
+    went = []
+    workers = Many(
+        SimpleNamespace(tag=i, order_target=5, is_carrying_resource=False, distance_to=lambda g, i=i: float(i),
+                        gather=lambda g, i=i: went.append(i))
+        for i in range(scvs)
+    )
+    refinery = SimpleNamespace(has_vespene=True, surplus_harvesters=-3, assigned_harvesters=0)
+    ex = MacroExecutor.__new__(MacroExecutor)
+    ex.bot = SimpleNamespace(
+        workers=workers, gas_buildings=Many([refinery]), mineral_field=[SimpleNamespace(tag=5)],
+    )
+    ex._busy = set
+    ex.fill_refineries()
+    assert went == list(range(sent))

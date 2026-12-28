@@ -8,7 +8,7 @@ import pytest
 from bot.common.unit_types import FakeUnit, Vec2
 from bot.micro.actions import ACTION_DIM, MicroAction, is_move
 from bot.micro.encoder import OBS_DIM, TACTIC_SLICE, encode_unit
-from bot.micro.targeting import KINDS, best_target, kind_of, sharpen
+from bot.micro.targeting import KINDS, best_target, keep_range, kind_of, sharpen
 
 BEST = int(MicroAction.ATTACK_BEST)
 NEAREST = int(MicroAction.ATTACK_NEAREST)
@@ -54,6 +54,17 @@ def test_crowded_units_step_apart_only_while_reloading_near_splash():
     assert sharpen([a, b], [unit(9, "ZEALOT", 8, hp=150)], [NEAREST, NEAREST]) == [BEST, BEST]
     far = unit(9, "COLOSSUS", 20, hp=350)
     assert sharpen([a, b], [far], [NEAREST, NEAREST]) == [BEST, BEST]
+
+
+def test_a_reloading_unit_backs_off_from_a_shorter_range():
+    roach = unit(9, "ROACH", 5, hp=145)
+    ready, busy = unit(1, "MARINE", 0), unit(2, "MARINE", 0, cooldown=8.0)
+    assert keep_range([ready, busy], [roach], [BEST, BEST]) == [BEST, int(MicroAction.MOVE_W)]
+    assert keep_range([busy], [unit(9, "ROACH", 7, hp=145)], [BEST]) == [BEST], "far enough"
+    for other in ("STALKER", "HYDRALISK", "ZERGLING", "SPAWNINGPOOL"):
+        assert keep_range([busy], [unit(9, other, 5)], [BEST]) == [BEST], other
+    stim = int(MicroAction.STIM)
+    assert keep_range([busy], [roach], [stim]) == [stim]
 
 
 def test_sharpen_leaves_every_other_decision_alone():

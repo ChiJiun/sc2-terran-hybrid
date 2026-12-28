@@ -301,6 +301,73 @@ class WorkerRush(_Partner):
                 probe.attack(self.target)
 
 
+class ProbeDuel(_Partner):
+    """Three Probes that pick off SCVs from the first minute, hurt ones going
+    home, and Stalkers from three Gateways behind them. Seen on the ladder."""
+
+    plays = Race.Protoss
+    max_workers = 24
+    raiders = 3
+
+    def __init__(self):
+        super().__init__()
+        self.raiding: set[int] = set()
+
+    async def on_step(self, iteration: int) -> None:
+        if not self.townhalls:
+            self.attack_with(self.units, reissue=iteration % 40 == 0)
+            return
+        nexus = self.townhalls.first
+        self.make_workers(U.PROBE)
+        healthy = [p for p in self.workers if p.health + p.shield > 15]
+        self.raiding &= {p.tag for p in healthy}
+        if 15 < self.time < 210:
+            for p in healthy[:self.raiders - len(self.raiding)]:
+                self.raiding.add(p.tag)
+        elif self.time >= 210:
+            self.raiding.clear()
+        for p in self.workers:
+            if p.tag in self.raiding:
+                prey = [e for e in self.enemy_units if e.type_id is U.SCV and not e.is_snapshot]
+                if prey:
+                    p.attack(min(prey, key=lambda e: (e.health + 8 * e.distance_to(p), e.tag)))
+                elif p.distance_to(self.enemy_start_locations[0]) > 8:
+                    p.move(self.enemy_start_locations[0])
+            elif p.is_idle or p.is_attacking or p.is_moving and p.distance_to(nexus) > 20:
+                p.gather(self.mineral_field.closest_to(nexus))
+        if iteration % 8 == 0 and self.time > 210:
+            await self.distribute_workers()
+        pylons, gates = self.structures(U.PYLON), self.structures(U.GATEWAY)
+        near = nexus.position.towards(self.game_info.map_center, 7)
+        if (not pylons or self.supply_left < 4) and not self.already_pending(U.PYLON) and self.can_afford(U.PYLON):
+            await self.build(U.PYLON, near=near)
+        if not pylons.ready:
+            return
+        if len(gates) < (1 if not self.structures(U.CYBERNETICSCORE) else 3) and self.can_afford(U.GATEWAY):
+            await self.build(U.GATEWAY, near=pylons.ready.first)
+        if gates.ready and not self.structures(U.CYBERNETICSCORE) and self.can_afford(U.CYBERNETICSCORE):
+            await self.build(U.CYBERNETICSCORE, near=pylons.ready.first)
+        gases = self.structures(U.ASSIMILATOR)
+        if gates and len(gases) < 2 and self.can_afford(U.ASSIMILATOR) and not self.already_pending(U.ASSIMILATOR):
+            for geyser in self.vespene_geyser.closer_than(10, nexus):
+                if not gases or not gases.closer_than(1, geyser):
+                    probe = self.select_build_worker(geyser)
+                    if probe:
+                        probe.build_gas(geyser)
+                    break
+        for gas in gases.ready:
+            if gas.assigned_harvesters < 3 and iteration % 16 == 0:
+                for p in self.workers.gathering.closest_n_units(gas, 3 - gas.assigned_harvesters):
+                    if p.tag not in self.raiding:
+                        p.gather(gas)
+        for gate in gates.ready.idle:
+            if self.structures(U.CYBERNETICSCORE).ready and self.can_afford(U.STALKER):
+                gate.train(U.STALKER)
+        stalkers = self.units(U.STALKER)
+        if len(stalkers) >= 6 or self.time > 420:
+            self.attack_with(stalkers, reissue=iteration % 40 == 0)
+
+
 class ProxyBarracks(_Partner):
     """Three Barracks outside the enemy natural, Marines and SCVs."""
 
@@ -417,6 +484,7 @@ PARTNERS = {
     "main_bunker": MainBunker,
     "twelve_pool": TwelvePool,
     "worker_rush": WorkerRush,
+    "probe_duel": ProbeDuel,
 }
 
 

@@ -213,6 +213,18 @@ class SharpPolicy:
         return sharpen(allies, enemies, self._inner.act(obs, masks, allies, enemies, spec))
 
 
+class KeepRangePolicy:
+    """Another policy that also backs off from short-ranged shooters while it reloads."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def act(self, obs, masks, allies, enemies, spec):
+        from bot.micro.targeting import keep_range
+
+        return keep_range(allies, enemies, self._inner.act(obs, masks, allies, enemies, spec))
+
+
 class CheckpointPolicy:
     def __init__(self, path: str):
         from train.mappo import MAPPO
@@ -244,6 +256,8 @@ def load_policy(spec: str):
     kind, _, path = spec.partition(":")
     if kind == "sharp":
         return SharpPolicy(load_policy(path))
+    if kind == "range":
+        return KeepRangePolicy(load_policy(path))
     if kind == "kite":
         return KitePolicy(float(path)) if path else KitePolicy()
     path = str(Path(path).expanduser())

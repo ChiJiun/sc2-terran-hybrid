@@ -153,7 +153,10 @@ def worker_main(conn, worker_id: int, cfg: dict) -> None:
                 sync=sync,
                 stim_prob=cfg["stim_prob"],
                 attack_prob=cfg["attack_prob"],
-                reward_config=RewardConfig(own_weight=float(cfg.get("own_reward", 0.0))),
+                reward_config=RewardConfig(
+                    own_weight=float(cfg.get("own_reward", 0.0)),
+                    time_penalty=float(cfg.get("time_penalty", RewardConfig.time_penalty)),
+                ),
             )
             run_game(
                 maps.get(cfg["map"]),

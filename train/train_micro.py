@@ -99,6 +99,10 @@ def build_parser() -> argparse.ArgumentParser:
              "e.g. ATTACK_NEAREST=4,STIM=4 (see apply_action_prior)",
     )
     p.add_argument(
+        "--soften", type=float, default=1.0, metavar="TEMPERATURE",
+        help="with --resume-from: divide the policy's logits by this once, so that it explores",
+    )
+    p.add_argument(
         "--start-stage", type=int, default=None,
         help="curriculum stage index to begin at (fresh curriculum state)",
     )
@@ -129,6 +133,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="share of episodes in which the enemy attack-moves rather than holds",
     )
     return p
+
+
+def interval_settings(decision_frames: int) -> tuple[dict, float]:
+    """Discounts and time penalty for a decision every ``decision_frames``.
+
+    The defaults were chosen for one every 8. Kept as they are, a policy that
+    decides every frame would look an eighth as far ahead and pay eight times as
+    much for the same second.
+    """
+    from train.mappo import MAPPOConfig
+    from train.reward import RewardConfig
+
+    share = decision_frames / 8
+    base = MAPPOConfig()
+    discounts = {"gamma": base.gamma**share, "gae_lambda": base.gae_lambda**share}
+    return discounts, RewardConfig().time_penalty * share
+
+
+def soften(actor, temperature: float) -> None:
+    """Make the policy less sure of itself without changing what it prefers.
+
+    An actor fitted to a teacher acts almost without randomness (entropy 0.05),
+    so PPO never sees what another action would have led to.
+    """
+    import torch
+
+    last = actor.net[-1]
+    with torch.no_grad():
+        last.weight /= temperature
+        last.bias /= temperature
 
 
 def config_overrides(args: argparse.Namespace) -> dict:
@@ -256,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = Path(args.metrics) if args.metrics else ckpt_dir / "metrics.jsonl"
 
-    overrides = config_overrides(args)
+    discounts, time_penalty = interval_settings(args.decision_frames)
+    overrides = {**discounts, **config_overrides(args)}
     curriculum_cfg = CurriculumConfig(
         promote_win_rate=args.promote_win_rate,
         window=args.window,
@@ -273,6 +308,9 @@ def main(argv: list[str] | None = None) -> int:
     if resume_from is not None:
         agent = MAPPO.from_checkpoint(resume_from, device=device, **overrides)
         extra = agent.load(resume_from)
+        if args.soften != 1.0 and Path(resume_from).parent != ckpt_dir:
+            soften(agent.actor, args.soften)
+            print(f"softened by {args.soften}")
         if "curriculum" in extra:
             curriculum.load_state_dict(extra["curriculum"])
         print(
@@ -341,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
         "stim_prob": args.stim_prob,
         "attack_prob": args.attack_prob,
         "own_reward": args.own_reward,
+        "time_penalty": time_penalty,
     }
 
     pool = WorkerPool(args.workers, worker_cfg)

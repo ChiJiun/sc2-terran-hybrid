@@ -56,6 +56,12 @@ def bot():
         async def mine(self):
             self.calls.append("mine")
 
+        def hurry_miners(self):
+            pass
+
+        def fill_refineries(self):
+            pass
+
     made = TerranHybridBot(micro_mode="scripted")
     made.executor = Stub()
     made.dispatcher = object()

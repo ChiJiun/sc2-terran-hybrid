@@ -358,6 +358,41 @@ def test_the_sweep_leaves_a_small_army_together():
     assert Sweep().targets({1: (0.0, 0.0)}, 0, ENEMY_START, EXPANSIONS, 0.0) == {}
 
 
+def test_the_army_walks_just_ahead_of_its_tanks():
+    from bot.tactics.army import ahead_of_tanks
+
+    tanks = np.array([[0.0, 0.0], [2.0, 0.0], [1.0, 0.0]])
+    assert ahead_of_tanks(tanks, (101.0, 0.0), lead=5.0) == (6.0, 0.0)
+    assert ahead_of_tanks(tanks, (3.0, 0.0), lead=5.0) == (3.0, 0.0)
+    assert ahead_of_tanks(tanks[:0], (50.0, 9.0)) == (50.0, 9.0)
+
+
+def test_who_is_built_after_a_convoy_has_left_waits_for_the_next():
+    from bot.tactics.army import Role, Squads
+
+    squads = Squads(join_radius=5.0, batch=3)
+    squads.whole_convoys = True
+    main = [(100.0, 100.0)] * 4
+    squads.update([1, 2, 3, 4], np.array(main), attacking=True)
+    home = lambda n: [(0.0, 0.0)] * n
+    roles, _ = squads.update([1, 2, 3, 4, 5, 6, 7], np.array(main + home(3)), attacking=True)
+    assert roles[4:] == [Role.CONVOY] * 3
+    roles, _ = squads.update([1, 2, 3, 4, 5, 6, 7, 8], np.array(main + home(4)), attacking=True)
+    assert roles[4:] == [Role.CONVOY] * 3 + [Role.HOLD]
+    roles, _ = squads.update(list(range(1, 11)), np.array(main + home(6)), attacking=True)
+    assert roles[4:] == [Role.CONVOY] * 6
+
+
+def test_a_raid_calls_back_only_the_nearest_units_that_can_beat_it():
+    from bot.tactics.army import home_guard
+
+    xy = np.array([[50.0, 0.0], [10.0, 0.0], [20.0, 0.0], [30.0, 0.0]])
+    supply = np.array([6.0, 3.0, 3.0, 3.0])
+    free = np.array([True, True, False, True])
+    assert home_guard([1, 2, 3, 4], xy, supply, free, (0.0, 0.0), 4.0) == {2, 4}
+    assert home_guard([1, 2, 3, 4], xy, supply, free, (0.0, 0.0), 0.0) == set()
+
+
 def test_an_army_thrown_out_of_the_enemy_main_gathers_before_the_next_attack():
     pytest.importorskip("sc2")
     from bot.hybrid_bot import TerranHybridBot

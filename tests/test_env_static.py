@@ -56,7 +56,9 @@ def test_a_truncated_rollout_is_bootstrapped():
 
 
 def test_training_decides_as_often_as_the_ladder_bot():
-    """Training ran at 16 frames per decision while the bot acts every 8."""
+    """Training ran at 16 frames per decision while the bot acts every 8. In a
+    fight the bot now asks the model every 4 as well (``quick_micro``): the same
+    model wins more fights that way, though it was trained on 8."""
     ladder_game_step = 4  # python-sc2's default for a ladder game; run.py does not change it
     every = _constant(BOT_SOURCE, "MICRO_EVERY_N_STEPS")
     assert _constant(ENV_SOURCE, "DECISION_FRAMES") == every * ladder_game_step

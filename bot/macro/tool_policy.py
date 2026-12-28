@@ -1,0 +1,240 @@
+"""High-frequency macro tool picker (every 1-2s): picks the next tool from ``Toolbox``.
+
+Pure logic, no ``sc2``. Rather than letting rules hard-code the build priority,
+this layer lets a neural network (exported to ``.onnx``) pick actions one by one
+from the currently legal ``TOOLS`` in ``bot/macro/tools.py``, stopping when it
+chooses ``STOP`` or reaches ``MAX_PICKS_PER_STEP``.
+
+The rule planner's suggested next tool is passed as an input feature (advice),
+matching the project's handoff principle: rules advise, the model decides.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Optional
+
+import numpy as np
+
+from bot.macro.build_order import STANCES, Intent, MacroState
+from bot.macro.strategy import FEATURES as BASE_FEATURES, features as base_features
+from bot.macro.tools import TOOLS, Toolbox
+
+if TYPE_CHECKING:
+    from bot.macro.build_order import MacroPlanner
+
+STOP = "STOP"
+TOOL_NAMES: tuple[str, ...] = (STOP, *(t.name for t in TOOLS))
+ACTION_COUNT = len(TOOL_NAMES)
+_TOOL_INDEX: dict[Intent, int] = {t: i + 1 for i, t in enumerate(TOOLS)}
+
+MAX_PICKS_PER_STEP = 8
+
+TOOL_FEATURES: tuple[str, ...] = (
+    *BASE_FEATURES,
+    "box_minerals",
+    "box_vespene",
+    "box_supply",
+    "picks_so_far",
+    *(f"advice_{name}" for name in TOOL_NAMES),
+)
+
+
+def encode_step(
+    box: Toolbox,
+    planner: "MacroPlanner",
+    race: str,
+    distance: float,
+    *,
+    picks_so_far: int,
+    rule_next: Optional[Intent],
+) -> np.ndarray:
+    """Encode the current game + remaining Toolbox budget + rule's next suggestion."""
+    base = base_features(box.state, planner, race, distance, start=False)
+    extra = np.array(
+        [
+            box.minerals / 1000.0,
+            box.vespene / 500.0,
+            max(0.0, float(box.supply)) / 20.0,
+            picks_so_far / float(MAX_PICKS_PER_STEP),
+        ],
+        dtype=np.float32,
+    )
+    advice = np.zeros(ACTION_COUNT, dtype=np.float32)
+    advice[_TOOL_INDEX.get(rule_next, 0) if rule_next is not None else 0] = 1.0
+    return np.clip(np.concatenate([base, extra, advice]), 0.0, 3.0)
+
+
+def legal_mask(box: Toolbox) -> np.ndarray:
+    """Boolean mask of length ``ACTION_COUNT``; ``STOP`` (index 0) is always legal."""
+    return np.array([True, *box.usable()], dtype=bool)
+
+
+class MacroToolNet:
+    """2-layer tanh MLP with linear skip, loadable from ``.onnx`` or ``.npz``."""
+
+    def __init__(
+        self,
+        weights: Optional[dict[str, np.ndarray]] = None,
+        *,
+        onnx_model=None,
+    ):
+        self.weights = weights or {}
+        self._onnx = onnx_model
+
+    @classmethod
+    def fresh(cls, seed: int = 0, hidden: int = 96) -> "MacroToolNet":
+        rng = np.random.default_rng(seed)
+        in_dim = len(TOOL_FEATURES)
+        w3 = np.zeros((in_dim, ACTION_COUNT), dtype=np.float32)
+        advice_start = in_dim - ACTION_COUNT
+        for i in range(ACTION_COUNT):
+            w3[advice_start + i, i] = 2.0
+        return cls({
+            "w1": (rng.normal(size=(in_dim, hidden)) / math.sqrt(in_dim)).astype(np.float32),
+            "b1": np.zeros(hidden, dtype=np.float32),
+            "w2": np.zeros((hidden, ACTION_COUNT), dtype=np.float32),
+            "b2": np.zeros(ACTION_COUNT, dtype=np.float32),
+            "w3": w3,
+        })
+
+    @classmethod
+    def load(cls, path: str) -> "MacroToolNet":
+        if str(path).lower().endswith(".onnx"):
+            from bot.onnx_net import OnnxModel
+
+            model = OnnxModel(path)
+            feats = model.meta("features")
+            tools = model.meta("tools")
+            if tuple(feats or ()) != TOOL_FEATURES or tuple(tools or ()) != TOOL_NAMES:
+                raise ValueError(f"{path} was made for other macro-tool features or actions")
+            return cls(None, onnx_model=model)
+        with np.load(path, allow_pickle=False) as data:
+            if tuple(data["features"]) != TOOL_FEATURES or tuple(data["tools"]) != TOOL_NAMES:
+                raise ValueError(f"{path} was made for other macro-tool features or actions")
+            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2", "w3") if k in data}
+            return cls(weights)
+
+    def save(self, path: str) -> None:
+        np.savez(
+            path,
+            features=np.array(TOOL_FEATURES),
+            tools=np.array(TOOL_NAMES),
+            **self.weights,
+        )
+
+    def probabilities(self, x: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        if self._onnx is not None:
+            logits = self._onnx.run(x)
+        else:
+            w = self.weights
+            logits = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
+            if "w3" in w:
+                logits = logits + x @ w["w3"]
+        masked = np.where(mask, logits, -np.inf)
+        shifted = np.exp(masked - masked.max())
+        return shifted / shifted.sum()
+
+
+class ToolPicker:
+    """Drives or records sequential macro tool picks on top of ``Toolbox``."""
+
+    def __init__(
+        self,
+        net: Optional[MacroToolNet] = None,
+        *,
+        record: bool = False,
+        greedy: bool = True,
+        seed: Optional[int] = None,
+    ):
+        self.net = net
+        self.record = record
+        self.greedy = greedy
+        self.rng = np.random.default_rng(seed)
+        self.rows: list[tuple[np.ndarray, np.ndarray, int]] = []
+
+    def plan(
+        self,
+        state: MacroState,
+        planner: "MacroPlanner",
+        race: str,
+        distance: float,
+        rule_intents: list[Intent],
+    ) -> list[Intent]:
+        """Return intents for this macro step.
+
+        If ``self.net`` is ``None`` (record-only mode), returns ``rule_intents``
+        unchanged while logging the rule's sequential tool choices for imitation.
+        """
+        stance = rule_intents[-1] if rule_intents and rule_intents[-1] in STANCES else Intent.DEFEND
+        rule_tools = [i for i in rule_intents if i in _TOOL_INDEX]
+        box = Toolbox(state)
+
+        if self.net is None:
+            if self.record:
+                self._record_rule_sequence(box, planner, race, distance, rule_tools)
+            return rule_intents
+
+        picked: list[Intent] = []
+        rule_cursor = 0
+        for step in range(MAX_PICKS_PER_STEP):
+            while rule_cursor < len(rule_tools) and not box.can(rule_tools[rule_cursor]):
+                rule_cursor += 1
+            advice = rule_tools[rule_cursor] if rule_cursor < len(rule_tools) else None
+            mask = legal_mask(box)
+            if not mask[1:].any():
+                break
+            x = encode_step(box, planner, race, distance, picks_so_far=step, rule_next=advice)
+            probs = self.net.probabilities(x, mask)
+            choice = int(np.argmax(probs)) if self.greedy else int(self.rng.choice(ACTION_COUNT, p=probs))
+            if self.record:
+                self.rows.append((x, mask, choice))
+            if choice == 0:
+                break
+            tool = TOOLS[choice - 1]
+            box.use(tool)
+            picked.append(tool)
+            if advice == tool:
+                rule_cursor += 1
+        picked.append(stance)
+        return picked
+
+    def _record_rule_sequence(
+        self,
+        box: Toolbox,
+        planner: "MacroPlanner",
+        race: str,
+        distance: float,
+        rule_tools: list[Intent],
+    ) -> None:
+        picks = 0
+        for tool in rule_tools:
+            if picks >= MAX_PICKS_PER_STEP:
+                break
+            if not box.can(tool):
+                continue
+            mask = legal_mask(box)
+            x = encode_step(box, planner, race, distance, picks_so_far=picks, rule_next=tool)
+            self.rows.append((x, mask, _TOOL_INDEX[tool]))
+            box.use(tool)
+            picks += 1
+        # Record STOP if other tools were still legal when the rule stopped.
+        mask = legal_mask(box)
+        if picks < MAX_PICKS_PER_STEP and mask[1:].any():
+            x = encode_step(box, planner, race, distance, picks_so_far=picks, rule_next=None)
+            self.rows.append((x, mask, 0))
+
+    def save_game(self, path: str, *, won: float, race: str) -> None:
+        if not self.rows:
+            return
+        x, masks, actions = zip(*self.rows)
+        np.savez_compressed(
+            path,
+            x=np.array(x, dtype=np.float32),
+            masks=np.array(masks, dtype=bool),
+            actions=np.array(actions, dtype=np.int64),
+            won=won,
+            race=race,
+            features=np.array(TOOL_FEATURES),
+            tools=np.array(TOOL_NAMES),
+        )
