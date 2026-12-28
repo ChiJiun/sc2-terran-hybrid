@@ -47,6 +47,29 @@ def test_in_a_fight_the_rest_keeps_its_rhythm(bot):
     assert [e[1] for e in bot.log if e[0] == "fight"] == [1, 2, 3, 5, 6, 7]
 
 
+def test_the_model_is_asked_again_only_for_those_still_in_the_fight(bot):
+    def at(tag, x):
+        return SimpleNamespace(tag=tag, position=SimpleNamespace(x=x, y=0.0))
+
+    class Units(list):
+        def tags_in(self, tags):
+            return Units(u for u in self if u.tag in tags)
+
+    near, gone, never = at(1, 0.0), at(2, 80.0), at(3, 1.0)
+    enemy = at(9, 4.0)
+    bot.units, bot._threats = Units([near, gone, never]), lambda: [enemy]
+    bot._rally_point = lambda: None
+    bot._decide = lambda units, enemies, state, support: [0] * len(units)
+    asked = []
+    bot.dispatcher = SimpleNamespace(
+        dispatch=lambda units, actions, enemies, rally_point: asked.append((units, enemies)))
+    bot._keep_fighting(None)
+    assert not asked
+    bot._micro_units = {1, 2}
+    bot._keep_fighting(None)
+    assert asked == [([near], [enemy])]
+
+
 def test_an_uneven_number_of_frames_does_not_overshoot(bot):
     bot.fight_frames, bot._crafting = 3, {7}
     play(bot, 8)

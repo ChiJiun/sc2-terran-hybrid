@@ -235,6 +235,11 @@ class TerranHybridBot(BotAI):
         self.crafts = craft.PROVEN
         """The kinds of units that fight in their own way, see ``craft``."""
         self._crafting: set[int] = set()
+        self.quick_micro = True
+        """Whether Marines and Marauders in a fight are also asked on the steps
+        in between: every 4 game frames instead of 8."""
+        self._micro_units: set[int] = set()
+        self._micro_support = 0.0
         self.fight_frames = STEP_FRAMES
         """How often, in frames, a unit in a fight is asked what to do."""
         self._next_step = 0
@@ -330,6 +335,10 @@ class TerranHybridBot(BotAI):
 
         with self.guard("micro"):
             self._keep_crafting()
+            if self.quick_micro and self._state is not None:
+                self._keep_fighting(self._state)
+            if self._crafting or self._micro_units:
+                self._dodge()  # the orders just given must not send anyone back in
         with self.guard("macro"):
             await self._run_macro()
         with self.guard("chores"):
@@ -502,6 +511,7 @@ class TerranHybridBot(BotAI):
         that situation). The rest are moved by the rules in ``bot/tactics``.
         """
         self._crafting.clear()
+        self._micro_units.clear()
         army = self.units.of_type(ARMY_UNITS).ready
         if self.raider.active:
             army = army.tags_not_in(self.raider.marines)
@@ -575,9 +585,9 @@ class TerranHybridBot(BotAI):
                     target = min(enemies, key=lambda e: unit.distance_to(e))
                     self._march(unit, target.position, attack=True, arrived=0.0)
             elif fighters:
-                actions = self._decide(
-                    fighters, enemies, state, support=army_supply(vehicles) if vehicles else 0.0
-                )
+                self._micro_units.update(u.tag for u in fighters)
+                self._micro_support = army_supply(vehicles) if vehicles else 0.0
+                actions = self._decide(fighters, enemies, state, support=self._micro_support)
                 self.dispatcher.dispatch(fighters, actions, enemies, rally_point=rally)
             for unit in in_battle:
                 # Micro has replaced whatever marching order the unit had.
@@ -800,6 +810,23 @@ class TerranHybridBot(BotAI):
         area = self.game_info.playable_area
         inside = area.x < x < area.x + area.width and area.y < y < area.y + area.height
         return inside and self.in_pathing_grid(Point2((x, y)))
+
+    def _keep_fighting(self, state) -> None:
+        """Between two micro steps: the model is asked again for whoever it led."""
+        units = list(self.units.tags_in(self._micro_units)) if self._micro_units else []
+        threats = self._threats() if units else []
+        if not threats:
+            return
+        in_fight, seen = engaged_masks(
+            as_xy([(u.position.x, u.position.y) for u in units]),
+            as_xy([(e.position.x, e.position.y) for e in threats]),
+        )
+        units = [u for u, near in zip(units, in_fight) if near]
+        if not units:
+            return
+        enemies = [e for e, near in zip(threats, seen) if near]
+        actions = self._decide(units, enemies, state, support=self._micro_support)
+        self.dispatcher.dispatch(units, actions, enemies, rally_point=self._rally_point())
 
     def _keep_crafting(self) -> None:
         """Between two micro steps: whoever was in a fight goes on with it."""
