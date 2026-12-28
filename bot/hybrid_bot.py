@@ -44,6 +44,7 @@ from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
 from bot.macro.strategy import RULES, Strategist, StrategyNet, features
 from bot.macro.surrender import Surrender
 from bot.macro.winrate import WinRate
+from bot.micro import craft
 from bot.micro.actions import ACTION_DIM, group_masks
 from bot.micro.dispatcher import STIM_ABILITIES, MicroDispatcher
 from bot.micro.encoder import army_supply, encode_group
@@ -160,6 +161,11 @@ SPELLS = {
 """Radius of each spell worth running from, and whether it hits flyers."""
 PURIFICATION_NOVA = (1.5, False)
 """The same for the ball a Disruptor sends out, which is a unit."""
+STEP_FRAMES = 4
+"""Frames from one step to the next, python-sc2's own default."""
+CRAFT_SIGHT = 16.0
+SAME_SPOT = 0.5
+"""A unit already on its way this near to where it should go is not told again."""
 VIKING_REACH = 16.0
 """Vikings leave the army for a target this close, their range being nine."""
 
@@ -226,6 +232,14 @@ class TerranHybridBot(BotAI):
         self._battle_choice = battle.RULES
         self.raider = Raider(self)
         self._marching: dict[int, tuple[bool, float, float, float]] = {}
+        self.crafts = False
+        """Whether each kind of unit fights in its own way, see ``craft``. Off
+        until it is shown to win fights."""
+        self._crafting: set[int] = set()
+        self.fight_frames = STEP_FRAMES
+        """How often, in frames, a unit in a fight is asked what to do."""
+        self._next_step = 0
+        self._extra_steps = 0
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
         self._policy_failures = 0
@@ -283,8 +297,30 @@ class TerranHybridBot(BotAI):
     async def on_step(self, iteration: int) -> None:
         if self.executor is None or self.dispatcher is None:
             return
+        if self.fight_frames >= STEP_FRAMES or self.realtime:
+            await self._step(iteration)
+            return
+        # The game looks no closer than one frame at a time. Doing so all game
+        # long would cost four times the computing for nothing, so only units in
+        # a fight are asked in between, and all else keeps its rhythm.
+        now = self.state.game_loop
+        if now < self._next_step:
+            self._extra_steps += 1
+            with self.guard("micro"):
+                self._keep_crafting()
+        else:
+            self._next_step = now + STEP_FRAMES
+            await self._step(iteration - self._extra_steps)
+        left = self._next_step - now
+        self.client.game_step = min(self.fight_frames, left) if self._crafting else left
+
+    async def _step(self, iteration: int) -> None:
         if self.surrender is not None and self._state is not None and await self._give_up():
             return
+
+        with self.guard("mining"):
+            # First, so that whatever else an SCV is told this step replaces it.
+            self.executor.hurry_miners()
 
         if iteration % MICRO_EVERY_N_STEPS == 1 and self._state is not None:
             # Micro step. It works from the macro state of the step before:
@@ -293,6 +329,8 @@ class TerranHybridBot(BotAI):
                 self._run_micro(self._state)
             return
 
+        with self.guard("micro"):
+            self._keep_crafting()
         with self.guard("macro"):
             await self._run_macro()
         with self.guard("chores"):
@@ -301,6 +339,7 @@ class TerranHybridBot(BotAI):
             if iteration % CHORES_EVERY_N_STEPS == 0:
                 await self.distribute_workers()
                 await self.executor.mine()
+                self.executor.fill_refineries()
             elif iteration % CHORES_EVERY_N_STEPS == CHORES_EVERY_N_STEPS // 2:
                 self.executor.upkeep()
                 self.executor.repair()
@@ -463,6 +502,7 @@ class TerranHybridBot(BotAI):
         micro controller (scripted or RL -- the policy was trained on exactly
         that situation). The rest are moved by the rules in ``bot/tactics``.
         """
+        self._crafting.clear()
         army = self.units.of_type(ARMY_UNITS).ready
         if self.raider.active:
             army = army.tags_not_in(self.raider.marines)
@@ -729,14 +769,49 @@ class TerranHybridBot(BotAI):
             unit.attack(gun, queue=fresh)
 
     def _fight_with_vehicles(self, vehicles, dug_in: set[int], enemies) -> None:
-        """Factory units in a fight attack-move at the nearest enemy; the game
-        picks their targets. The policy never sees them: it was not trained on
-        any. Dug-in Tanks are left alone, they fire by themselves."""
+        """The policy never sees Factory units: it was not trained on any. Each
+        fights as its kind does best, or goes nearer. Dug-in Tanks are left
+        alone, they fire by themselves."""
         for unit in vehicles:
             if unit.tag in dug_in:
                 continue
-            target = min(enemies, key=lambda e: unit.distance_to(e))
-            self._march(unit, target.position, attack=True, arrived=0.0)
+            if not self.crafts or not self._work_craft(unit, enemies):
+                target = min(enemies, key=lambda e: unit.distance_to(e))
+                self._march(unit, target.position, attack=True, arrived=0.0)
+            if self.crafts:
+                self._crafting.add(unit.tag)
+
+    def _work_craft(self, unit, enemies, prey=None) -> bool:
+        """The next move of one unit, see ``craft``. False if it has none."""
+        order = craft.order(unit, enemies, self._walkable, prey, self.fight_frames)
+        if order.target is not None:
+            if unit.order_target != order.target.tag:
+                unit.attack(order.target)
+        elif order.spot is not None:
+            spot, going = Point2(order.spot), unit.order_target
+            if not (unit.is_moving and isinstance(going, Point2) and going.distance_to(spot) < SAME_SPOT):
+                unit.move(spot)
+        else:
+            return False
+        self._marching.pop(unit.tag, None)
+        return True
+
+    def _walkable(self, x: float, y: float) -> bool:
+        area = self.game_info.playable_area
+        inside = area.x < x < area.x + area.width and area.y < y < area.y + area.height
+        return inside and self.in_pathing_grid(Point2((x, y)))
+
+    def _keep_crafting(self) -> None:
+        """Between two micro steps: whoever was in a fight goes on with it."""
+        units = self.units.tags_in(self._crafting) if self._crafting else []
+        if not units:
+            return
+        threats = self._threats()
+        for unit in units:
+            near = [e for e in threats if unit.distance_to(e) < CRAFT_SIGHT]
+            if near:
+                prey = [e for e in near if e.name.upper() in VIKING_PREY] if unit.is_flying else None
+                self._work_craft(unit, near, prey)
 
     def _lead_medivacs(self, xy: np.ndarray, fighting: np.ndarray) -> None:
         """Keep the Medivacs with the infantry. They are moved by this rule and
@@ -759,14 +834,19 @@ class TerranHybridBot(BotAI):
         home = self._rally_point()
         dest = Point2(support_point(xy, fighting, (home.x, home.y)))
         prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible]
+        threats = self._threats() if prey else []
         for viking in self.units.of_type(UnitTypeId.VIKINGFIGHTER):
             target = min(prey, key=lambda e: viking.distance_to(e), default=None)
             spared = self._battle_choice == battle.SPARE_VIKINGS
             if spared or viking.health_percentage < MEDIVAC_RETREAT_HEALTH:
                 self._march(viking, home, attack=False)
             elif target is not None and viking.distance_to(target) < VIKING_REACH:
-                viking.attack(target)
-                self._marching.pop(viking.tag, None)
+                near = [e for e in threats if viking.distance_to(e) < CRAFT_SIGHT]
+                if not self.crafts or not self._work_craft(viking, near, prey):
+                    viking.attack(target)
+                    self._marching.pop(viking.tag, None)
+                if self.crafts:
+                    self._crafting.add(viking.tag)
             else:
                 self._march(viking, dest, attack=True, arrived=MEDIVAC_ARRIVED)
 

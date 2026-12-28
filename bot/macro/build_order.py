@@ -321,6 +321,22 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.TRAIN_THOR: "THOR",
 }
 
+_LEVELS: dict[Intent, tuple[str, str]] = {
+    Intent.RESEARCH_INFANTRY_WEAPONS: ("INFANTRYWEAPONS", "infantry_weapons_level"),
+    Intent.RESEARCH_INFANTRY_ARMOR: ("INFANTRYARMOR", "infantry_armor_level"),
+    Intent.RESEARCH_VEHICLE_WEAPONS: ("VEHICLEWEAPONS", "vehicle_weapons_level"),
+    Intent.RESEARCH_VEHICLE_ARMOR: ("VEHICLEARMOR", "vehicle_armor_level"),
+}
+
+
+def price_key(intent: Intent, s: "MacroState") -> str:
+    """The entry in ``prices`` for ``intent``; not in there if it is free."""
+    if intent in _LEVELS:
+        name, level = _LEVELS[intent]
+        return f"{name}{getattr(s, level) + 1}"
+    return _PRICE_KEYS.get(intent, "")
+
+
 # Supply produced per second by one building working flat out. Used only to
 # predict how soon we will be supply blocked, so approximate is fine.
 _SUPPLY_RATE_TOWNHALL = 1 / 12  # one SCV every 12 s
