@@ -43,6 +43,7 @@ from bot.macro.executor import VEHICLES, MacroExecutor
 from bot.macro.scouting import VIKING_PREY, Opening, clear_spot
 from bot.macro.strategy import RULES, Strategist, StrategyNet, features
 from bot.macro.surrender import Surrender
+from bot.macro.tool_policy import MacroToolNet, ToolPicker
 from bot.macro.winrate import WinRate
 from bot.micro import craft
 from bot.micro.actions import ACTION_DIM, group_masks
@@ -259,6 +260,7 @@ class TerranHybridBot(BotAI):
         self._reads: list[str] = []
         self._look_times = [75.0, 100.0, 135.0]
         self.strategist: Optional[Strategist] = None
+        self.tool_picker: Optional[ToolPicker] = None
         self._main_distance = 0.0
 
     # ------------------------------------------------------------------
@@ -274,6 +276,8 @@ class TerranHybridBot(BotAI):
                 self._load_strategist()
             with self.guard("battle"):
                 self._load_battle_model()
+            with self.guard("macro_tools"):
+                self._load_tool_picker()
             self.opening_name = choose_opening(self.opening_name, self.enemy_race.name)
             changes = self.changes or os.environ.get("MACRO_CHANGES", "")
             self.planner = MacroPlanner(replace(OPENINGS[self.opening_name]), changes)
@@ -426,6 +430,10 @@ class TerranHybridBot(BotAI):
                     if orders.trick == "drop":
                         self.raider.start()
         intents = self.planner.plan(state)
+        if self.tool_picker is not None:
+            with self.guard("macro_tools"):
+                intents = self.tool_picker.plan(
+                    state, self.planner, self.enemy_race.name, self._main_distance, intents)
         self._stance = intents[-1]
         await self.executor.execute(intents, state)
         with self.guard("notes"):
@@ -455,6 +463,24 @@ class TerranHybridBot(BotAI):
         won = {"Victory": 1.0, "Defeat": 0.0}.get(getattr(result, "name", ""), 0.5)
         os.makedirs(folder, exist_ok=True)
         self.strategist.save_game(
+            os.path.join(folder, f"{time.time_ns()}_{os.getpid()}.npz"),
+            won=won, race=self.enemy_race.name)
+
+    def _load_tool_picker(self) -> None:
+        path = os.environ.get("MACRO_TOOLS_MODEL")
+        folder = os.environ.get("MACRO_TOOLS_RECORD")
+        if path or folder:
+            net = MacroToolNet.load(path) if path else None
+            self.tool_picker = ToolPicker(net, record=bool(folder))
+            print(f"MACRO_TOOLS: {'model loaded' if path else 'recording rules'}")
+
+    def _save_tool_picks(self, result) -> None:
+        folder = os.environ.get("MACRO_TOOLS_RECORD")
+        if self.tool_picker is None or not folder or not self.tool_picker.rows:
+            return
+        won = {"Victory": 1.0, "Defeat": 0.0}.get(getattr(result, "name", ""), 0.5)
+        os.makedirs(folder, exist_ok=True)
+        self.tool_picker.save_game(
             os.path.join(folder, f"{time.time_ns()}_{os.getpid()}.npz"),
             won=won, race=self.enemy_race.name)
 
@@ -1231,6 +1257,8 @@ class TerranHybridBot(BotAI):
             self._save_decisions(result)
         with self.guard("battle"):
             self._save_battles(result)
+        with self.guard("macro_tools"):
+            self._save_tool_picks(result)
         orders = self.dispatcher.orders_issued if self.dispatcher else 0
         skipped = self.dispatcher.orders_skipped if self.dispatcher else 0
         print(

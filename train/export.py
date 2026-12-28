@@ -216,11 +216,30 @@ def export_winrate(model, path: str | Path) -> Path:
     return out
 
 
+def export_macro_tools(net, path: str | Path) -> Path:
+    """Export a ``MacroToolNet`` to ONNX and verify output matches NumPy."""
+    import numpy as np
+
+    from bot.macro.tool_policy import ACTION_COUNT, TOOL_FEATURES, TOOL_NAMES, MacroToolNet
+
+    out = export_mlp_onnx(
+        net.weights,
+        path,
+        metadata={"features": list(TOOL_FEATURES), "tools": list(TOOL_NAMES)},
+    )
+    loaded = MacroToolNet.load(str(out))
+    probe = np.linspace(0.0, 1.0, len(TOOL_FEATURES), dtype=np.float32)
+    mask = np.ones(ACTION_COUNT, dtype=bool)
+    if not np.allclose(net.probabilities(probe, mask), loaded.probabilities(probe, mask), atol=1e-5):
+        raise RuntimeError(f"ONNX macro_tools export mismatch for {out}")
+    return out
+
+
 if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Export non-micro .npz models to .onnx")
-    parser.add_argument("kind", choices=("strategy", "battle", "winrate"))
+    parser.add_argument("kind", choices=("strategy", "battle", "winrate", "macro_tools"))
     parser.add_argument("src", help="Source .npz model")
     parser.add_argument("dst", help="Destination .onnx path")
     args = parser.parse_args()
@@ -233,6 +252,10 @@ if __name__ == "__main__":
         from bot.tactics.battle import BattleNet
 
         export_battle(BattleNet.load(args.src), args.dst)
+    elif args.kind == "macro_tools":
+        from bot.macro.tool_policy import MacroToolNet
+
+        export_macro_tools(MacroToolNet.load(args.src), args.dst)
     else:
         from bot.macro.winrate import WinRate
 
