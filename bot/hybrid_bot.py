@@ -221,7 +221,8 @@ class TerranHybridBot(BotAI):
         surrenders: bool = False,
     ):
         super().__init__()
-        self.surrender = Surrender() if surrenders else None
+        early_train = bool(os.environ.get("TRAIN_EARLY_SURRENDER"))
+        self.surrender = Surrender() if (surrenders or early_train) else None
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
         self.changes = ""
         """Settings changed whatever is played, see ``with_changes``."""

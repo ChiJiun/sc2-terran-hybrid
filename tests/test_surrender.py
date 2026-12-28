@@ -168,3 +168,12 @@ def test_the_model_does_not_give_up_early_or_with_an_army_near_theirs():
 def test_the_shipped_model_loads():
     model = WinRate.load(str(Path(__file__).resolve().parents[1] / "models" / "winrate.npz"))
     assert 0.0 < model.give_up_below <= 0.05
+
+
+def test_utterly_crushed_fast_tracks_surrender():
+    from bot.macro.surrender import CRUSHED_SECONDS
+
+    x = np.zeros(len(FEATURES))
+    s = Surrender(told(0.01))
+    assert s.update(900, 15, 2, 80, x) is None
+    assert s.update(900 + CRUSHED_SECONDS, 15, 2, 80, x) == "gg"
