@@ -157,17 +157,32 @@ def _possible(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[
 
 
 class StrategyNet:
-    """A small network from the features to a probability per option."""
+    """A small network from the features to a probability per option.
 
-    def __init__(self, weights: dict[str, np.ndarray], decides: bool = False):
-        self.weights = weights
-        if "w3" not in weights:
+    Accepts either NumPy weights (``.npz``, used during training) or an exported
+    ONNX graph (``.onnx``, preferred at inference time).
+    """
+
+    def __init__(
+        self,
+        weights: Optional[dict[str, np.ndarray]] = None,
+        decides: bool = False,
+        *,
+        onnx_model=None,
+        onnx_sizes: Optional[list[int]] = None,
+    ):
+        self.weights = weights or {}
+        if weights is not None and "w3" not in weights:
             weights["w3"] = np.zeros((len(FEATURES), sum(SIZES)), dtype=np.float32)
         self.decides = decides
+        self._onnx = onnx_model
+        self._onnx_sizes = onnx_sizes
 
     def deciding(self) -> "StrategyNet":
         """This model without the option of leaving things to the rules. It
         starts by taking their advice about as often as it left things to them."""
+        if not self.weights:
+            raise ValueError("deciding() requires trainable weights, not an ONNX export")
         weights = {k: v.copy() for k, v in self.weights.items()}
         at = 0
         for head, options in HEADS.items():
@@ -190,6 +205,19 @@ class StrategyNet:
 
     @classmethod
     def load(cls, path: str) -> "StrategyNet":
+        if str(path).lower().endswith(".onnx"):
+            from bot.onnx_net import OnnxModel
+
+            model = OnnxModel(path)
+            features_meta = model.meta("features")
+            sizes = [int(n) for n in (model.meta("sizes") or [])]
+            if features_meta is None or not sizes:
+                raise ValueError(f"{path} is missing strategy metadata")
+            known_features(features_meta)
+            if sizes != SIZES[:len(sizes)]:
+                raise ValueError(f"{path} was made for other options")
+            decides = bool(model.meta("decides", False))
+            return cls(None, decides, onnx_model=model, onnx_sizes=sizes)
         with np.load(path, allow_pickle=False) as data:
             sizes = [int(n) for n in data["sizes"]]
             known = known_features(data["features"])
@@ -213,8 +241,16 @@ class StrategyNet:
                  decides=self.decides, **self.weights)
 
     def probabilities(self, x: np.ndarray, masks: list[np.ndarray]) -> list[np.ndarray]:
-        w = self.weights
-        logits = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"] + x @ w["w3"]
+        if self._onnx is not None:
+            logits = self._onnx.run(x)
+            if self._onnx_sizes is not None and len(self._onnx_sizes) < len(SIZES):
+                extra = np.concatenate(
+                    [np.float32([RULES_BIAS] + [0.0] * (n - 1)) for n in SIZES[len(self._onnx_sizes):]]
+                )
+                logits = np.concatenate([logits, extra])
+        else:
+            w = self.weights
+            logits = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"] + x @ w["w3"]
         out, at = [], 0
         for mask in masks:
             part = np.where(mask, logits[at:at + len(mask)], -np.inf)

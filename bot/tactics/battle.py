@@ -85,13 +85,26 @@ def legal(b: Battle, *, at_home: bool) -> np.ndarray:
 
 
 class BattleNet:
-    """What each option is expected to gain, in thousands of resources."""
+    """What each option is expected to gain, in thousands of resources.
 
-    def __init__(self, weights: dict[str, np.ndarray]):
-        self.weights = weights
+    Supports both NumPy weights (``.npz``) and ONNX (``.onnx``).
+    """
+
+    def __init__(self, weights: Optional[dict[str, np.ndarray]] = None, *, onnx_model=None):
+        self.weights = weights or {}
+        self._onnx = onnx_model
 
     @classmethod
     def load(cls, path: str) -> "BattleNet":
+        if str(path).lower().endswith(".onnx"):
+            from bot.onnx_net import OnnxModel
+
+            model = OnnxModel(path)
+            features_meta = model.meta("features")
+            options_meta = model.meta("options")
+            if tuple(features_meta or ()) != FEATURES or tuple(options_meta or ()) != OPTIONS:
+                raise ValueError(f"{path} was made for other features or options")
+            return cls(None, onnx_model=model)
         with np.load(path, allow_pickle=False) as data:
             if tuple(data["features"]) != FEATURES or tuple(data["options"]) != OPTIONS:
                 raise ValueError(f"{path} was made for other features or options")
@@ -101,6 +114,8 @@ class BattleNet:
         np.savez(path, features=np.array(FEATURES), options=np.array(OPTIONS), **self.weights)
 
     def worth(self, x: np.ndarray) -> np.ndarray:
+        if self._onnx is not None:
+            return self._onnx.run(x)
         w = self.weights
         return np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
 

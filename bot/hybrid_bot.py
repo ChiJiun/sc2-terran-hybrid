@@ -72,7 +72,12 @@ from bot.tactics.raven import MISSILE_LASTS, Foe, choose_spell
 from bot.tactics import battle
 from bot.tactics.siege import Assault, Dig, GUN_REACH, SiegeControl
 
-WIN_RATE_MODEL = Path(__file__).resolve().parents[1] / "models" / "winrate.npz"
+_MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
+WIN_RATE_MODEL = (
+    _MODELS_DIR / "winrate.onnx"
+    if (_MODELS_DIR / "winrate.onnx").exists()
+    else _MODELS_DIR / "winrate.npz"
+)
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 """What the micro policy controls: the only units it was trained on."""
 
