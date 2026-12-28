@@ -83,6 +83,14 @@ CROWDED = 1.3
 STEP_COOLDOWN = 6.0
 """Frames of reload left that a step aside may use without costing a shot."""
 
+OUTRANGED = (2.0, 4.5)
+"""Reach of the shooters a unit walks away from while it reloads: more than
+melee, which the model already steps back from, and less than a Marine's own.
+Against an equal reach (Hydralisks, Marines) it won no more fights, rather fewer."""
+KEEP_AWAY = 6.0
+"""How far from those it wants to be, centre to centre. At 4 a squad won 42% of
+its fights against Roaches, at 6 it won 95% and more (every 4 frames, 40 fights)."""
+
 STEP_ASIDE_FROM = frozenset({"COLOSSUS", "ARCHON", "DISRUPTOR"})
 """Splash attackers it was measured to pay to spread against."""
 
@@ -168,6 +176,27 @@ def sharpen(
                 and any(_dist(unit, e) < SPLASH_ALERT for e in splash)
             ):
                 action = _step_aside(unit, units, action)
+        out.append(action)
+    return out
+
+
+def keep_range(
+    units: Sequence[UnitView], enemies: Sequence[UnitView], actions: Sequence[int]
+) -> list[int]:
+    """``actions``, but whoever would shoot while reloading backs off from a
+    short-ranged shooter instead. An enemy that has to walk does not fire."""
+    attacks = (int(MicroAction.ATTACK_NEAREST), int(MicroAction.ATTACK_WEAKEST), int(MicroAction.ATTACK_BEST))
+    out = []
+    for unit, action in zip(units, actions):
+        action = int(action)
+        if action in attacks and enemies and float(getattr(unit, "weapon_cooldown", 0.0)) > 0.0:
+            foe = min(enemies, key=lambda e: (_dist(unit, e), e.tag))
+            low, high = OUTRANGED
+            if low <= kind_of(foe).reach <= high and _dist(unit, foe) <= KEEP_AWAY:
+                action = compass(
+                    float(unit.position.x) - float(foe.position.x),
+                    float(unit.position.y) - float(foe.position.y),
+                )
         out.append(action)
     return out
 

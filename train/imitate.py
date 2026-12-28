@@ -167,6 +167,7 @@ def collect(
     stim_prob: float = 0.8,
     attack_prob: float = 0.9,
     seed: int = 0,
+    decision_frames: int = 8,
     map_name: str = "Flat64",
     progress=print,
 ) -> dict:
@@ -222,7 +223,7 @@ def collect(
         before = state["rows"]
         run_game(
             maps.get(map_name),
-            [Bot(Race.Terran, CollectBot()), Computer(Race.Terran, Difficulty.VeryEasy)],
+            [Bot(Race.Terran, CollectBot(decision_frames=decision_frames)), Computer(Race.Terran, Difficulty.VeryEasy)],
             realtime=False,
             random_seed=seed + games,
         )
@@ -252,6 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--stim-prob", type=float, default=0.8)
     c.add_argument("--attack-prob", type=float, default=0.9)
     c.add_argument("--seed", type=int, default=0)
+    c.add_argument("--decision-frames", type=int, default=8)
     c.add_argument("--out", required=True)
 
     f = sub.add_parser("fit", help="fit a checkpoint's actor to recorded labels")
@@ -293,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
             stim_prob=args.stim_prob,
             attack_prob=args.attack_prob,
             seed=args.seed,
+            decision_frames=args.decision_frames,
         )
         out = Path(args.out).expanduser()
         out.parent.mkdir(parents=True, exist_ok=True)
