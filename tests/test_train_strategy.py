@@ -12,7 +12,8 @@ from bot.macro.build_order import MacroPlanner, MacroState
 from bot.macro.strategy import FEATURES, HEADS, SIZES, Strategist, StrategyNet, features, legal
 from tests.test_build_order import state
 from train.strategy import (
-    Games, Lessons, Trainable, agreement, credit, expected_result, imitate, load_games, update,
+    Games, Lessons, Trainable, agreement, credit, expected_result, imitate, load_games, per_head, update,
+    _situation,
 )
 
 MECH = HEADS["opening"].index("mech")
@@ -45,7 +46,7 @@ def test_the_trainer_and_the_bot_agree_on_the_probabilities(tmp_path):
     g = load_games(tmp_path / "g")
     with torch.no_grad():
         log_p, _ = Trainable(net)(g.x, g.masks, g.choice)
-    np.testing.assert_allclose(log_p.numpy(), g.log_p.numpy(), atol=1e-4)
+    np.testing.assert_allclose(log_p.sum(1).numpy(), g.log_p.numpy(), atol=1e-4)
     assert g.count == 6 and g.x.shape[1] == len(FEATURES)
 
 
@@ -134,7 +135,7 @@ def test_games_from_before_a_head_was_added_can_still_be_learned_from(tmp_path):
     g = load_games(tmp_path / "g")
     with torch.no_grad():
         log_p, _ = Trainable(net)(g.x, g.masks, g.choice)
-    np.testing.assert_allclose(log_p.numpy(), g.log_p.numpy(), atol=1e-4)
+    np.testing.assert_allclose(log_p.sum(1).numpy(), g.log_p.numpy(), atol=1e-4)
 
 
 def test_it_learns_from_players_and_keeps_what_they_say_nothing_about():
@@ -165,3 +166,21 @@ def test_it_learns_from_players_and_keeps_what_they_say_nothing_about():
     x, m = features(start, planner, "Zerg", 140.0, start=True), legal(start, planner, start=True, decides=True)
     np.testing.assert_allclose(net.probabilities(x, m)[0], taught.probabilities(x, m)[0], atol=0.05)
 
+
+
+def test_each_head_is_told_only_about_its_own_choices():
+    free = torch.tensor([[1.0, 0.0], [1.0, 1.0], [1.0, 1.0], [1.0, 0.0]])
+    out = per_head(torch.tensor([1.0, 3.0, -1.0, 1.0]), free)
+    assert out[0, 1] == out[3, 1] == 0, "nothing to choose, nothing to learn"
+    np.testing.assert_allclose(out.sum(0).numpy(), [0.0, 0.0], atol=1e-6)
+    assert out[1, 1] > 0 > out[2, 1]
+
+
+def test_a_position_is_judged_by_race_and_not_by_what_was_ordered():
+    x = torch.zeros(2, len(FEATURES))
+    x[:, FEATURES.index("army_supply")] = 0.5
+    x[0, FEATURES.index("against_terran")] = x[1, FEATURES.index("against_zerg")] = 1.0
+    apart = _situation(x)
+    assert not torch.equal(apart[0], apart[1])
+    x[:, FEATURES.index("attacking")] = 1.0
+    assert torch.equal(_situation(x), apart)

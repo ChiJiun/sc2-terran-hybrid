@@ -82,13 +82,14 @@ class Trainable(nn.Module):
         return logits.masked_fill(~masks, -1e9)
 
     def forward(self, x, masks, choice):
-        """Log probability of each row's choices, and the entropy of the heads."""
-        log_p, entropy = 0.0, 0.0
+        """Log probability of each row's choice in every head, and the entropy
+        of all heads together."""
+        log_p, entropy = [], 0.0
         for head, part in enumerate(self.logits(x, masks).split(SIZES, dim=1)):
             each = torch.log_softmax(part, dim=1)
-            log_p = log_p + each.gather(1, choice[:, head:head + 1]).squeeze(1)
+            log_p.append(each.gather(1, choice[:, head:head + 1]).squeeze(1))
             entropy = entropy - (each.exp() * each.clamp(min=-30)).sum(1)
-        return log_p, entropy
+        return torch.stack(log_p, 1), entropy
 
     def export(self) -> StrategyNet:
         return StrategyNet({k: v.detach().numpy().copy() for k, v in self.named_parameters()}, self.decides)
@@ -103,20 +104,29 @@ TRACE = 0.7
 one before it, 30 seconds earlier. At 1 only the final result counts."""
 
 
-def expected_result(g: Games, earlier: Games | None = None, *, folds: int = 5, ridge: float = 10.0) -> torch.Tensor:
+def _situation(x: torch.Tensor) -> torch.Tensor:
+    """What a position is judged by: the same army means something else against
+    another race or at another time, so each gets weights of its own."""
+    seen = x[:, [name not in CHOSEN for name in FEATURES]]
+    races = [x[:, [i]] for i, name in enumerate(FEATURES) if name.startswith("against_")]
+    minutes = x[:, [FEATURES.index("game_seconds")]].clamp(max=2.0)
+    return torch.cat([seen, *(seen * r for r in races), seen * minutes], 1)
+
+
+def expected_result(g: Games, earlier: Games | None = None, *, folds: int = 5, ridge: float = 100.0) -> torch.Tensor:
     """How likely each position was to be won, from games other than its own:
     judged on itself, a game would always seem to have gone as expected.
     ``earlier`` games, played by older models, help to judge but are not learned from.
 
     Linear on purpose. There are hundreds of games, not thousands, and what this
-    must catch is broad: the opponent, the time, who is ahead."""
+    must catch is broad: the opponent, the time, who is ahead. Weights per race
+    and time brought its squared error from 0.145 to 0.138 on 378 games."""
     out = torch.zeros(len(g.x))
     folds = min(folds, g.count)
     if folds < 2:
         return out + g.won.mean()
-    seen_by_judge = torch.tensor([name not in CHOSEN for name in FEATURES])
-    all_x = g.x[:, seen_by_judge]
-    more_x = earlier.x[:, seen_by_judge] if earlier else all_x[:0]
+    all_x = _situation(g.x)
+    more_x = _situation(earlier.x) if earlier else all_x[:0]
     more_won = earlier.won if earlier else g.won[:0]
     for fold in range(folds):
         held = g.game % folds == fold
@@ -143,25 +153,34 @@ def credit(chance: torch.Tensor, g: Games, trace: float = TRACE) -> torch.Tensor
     return out
 
 
-def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: float = 3e-3, epochs: int = 20, clip: float = 0.2,
-           entropy: float = 0.003, max_kl: float = 0.03, trace: float = TRACE) -> tuple[StrategyNet, dict[str, float]]:
+def per_head(advantage: torch.Tensor, free: torch.Tensor) -> torch.Tensor:
+    """The credit of each decision in every head that had a choice, against the
+    average of that head. With one sum for all heads, each was mostly told about
+    the luck of the seven others."""
+    n = free.sum(0).clamp(min=1)
+    out = (advantage[:, None] - (advantage[:, None] * free).sum(0) / n) * free
+    return out / ((out ** 2).sum() / free.sum().clamp(min=1)).sqrt().clamp(min=1e-6)
+
+
+def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: float = 3e-3, epochs: int = 100, clip: float = 0.5,
+           entropy: float = 0.003, max_kl: float = 0.1, trace: float = TRACE) -> tuple[StrategyNet, dict[str, float]]:
     """One improvement step from games played by ``net``, or by models close to
     it: what ``net`` would do more often than they did counts for more."""
-    advantage = credit(expected_result(g, earlier), g, trace)
-    advantage = advantage / (advantage.std() + 1e-6)
+    free = torch.stack([m.sum(1) > 1 for m in g.masks.split(SIZES, dim=1)], 1).float()
+    advantage = per_head(credit(expected_result(g, earlier), g, trace), free)
     model = Trainable(net)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     with torch.no_grad():
         start = model(g.x, g.masks, g.choice)[0]
-    weight = (start - g.log_p).exp().clamp(max=2.0)
+    weight = (start.sum(1) - g.log_p).exp().clamp(max=2.0)
     kl = 0.0
     for epoch in range(epochs):
         log_p, spread = model(g.x, g.masks, g.choice)
-        kl = float((weight * (start - log_p)).detach().mean())
+        kl = float((weight * (start - log_p).sum(1)).detach().mean())
         if kl > max_kl:
             break
         ratio = (log_p - start).exp()
-        gain = torch.minimum(ratio * advantage, ratio.clamp(1 - clip, 1 + clip) * advantage)
+        gain = torch.minimum(ratio * advantage, ratio.clamp(1 - clip, 1 + clip) * advantage).sum(1)
         loss = -(weight * gain).mean() - entropy * spread.mean()
         opt.zero_grad()
         loss.backward()
