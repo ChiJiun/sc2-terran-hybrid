@@ -1,0 +1,36 @@
+{
+  "config": {
+    "name": "air-alarm_8408889",
+    "arms": [
+      {
+        "label": "auto",
+        "micro_mode": "rl",
+        "model_path": "/home/user/sc2/eval_snapshots/8408889/models/policy.onnx"
+      }
+    ],
+    "maps": [
+      "AutomatonLE",
+      "KairosJunctionLE",
+      "LeyLinesAIE_v3"
+    ],
+    "races": [
+      "Protoss"
+    ],
+    "difficulties": [
+      "CheatMoney",
+      "CheatInsane"
+    ],
+    "games_per_cell": 3,
+    "game_time_limit": 1800,
+    "ai_build": "Air"
+  },
+  "code": {
+    "code_dir": "/home/user/sc2/eval_snapshots/8408889",
+    "bot_hash": "8fecf5e4cef7e71369028e0143e34a5c94ea53d1181fb70ee4f97e0c3e37ea20",
+    "commit": null
+  },
+  "models": {
+    "auto": "650521b8c07365572adce2a51030cf35406b84e9a4cfba95cdbc28af3b4da3ff"
+  },
+  "started_at": "2026-12-27T20:35:46+00:00"
+}

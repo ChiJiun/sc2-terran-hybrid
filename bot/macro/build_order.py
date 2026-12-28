@@ -520,6 +520,7 @@ class MacroConfig:
     whole_convoys: bool = False
     """Reinforcements built after a group has left wait for the next group."""
     tank_pace: bool = False
+    """An attacking army does not run ahead of its Siege Tanks."""
     siege_first: bool = False
     """With Tanks of our own, nobody runs at dug-in enemy ones before ours are
     dug in within reach of them."""
@@ -528,10 +529,9 @@ class MacroConfig:
     evacuate: float = 0.0
     """SCVs leave a base for a while when at least this much enemy army is in
     it and more than ours; 0 is never. Two Adepts are 4, a real attack 6."""
-    air_response: bool = False
+    air_response: bool = True
     """A second Starport as soon as big flyers can come, Reactors on them, and
     Medivacs alongside the Vikings instead of after them."""
-    """An attacking army does not run ahead of its Siege Tanks."""
     max_ravens: int = 0
     """Ravens to have with the army: they see what is cloaked or burrowed."""
     repairs: bool = False

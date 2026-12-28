@@ -261,10 +261,10 @@ def air_plan(p, **kw):
 
 def test_a_fleet_does_not_keep_every_medivac_from_being_built():
     fleet = composition({"CARRIER": 30.0})
-    usual = planner("standard")
+    usual = MacroPlanner(replace(OPENINGS["standard"], air_response=False))
     old = air_plan(usual, starports_idle=4, vikings=4, enemy_composition=fleet)
     assert Intent.TRAIN_MEDIVAC not in old
-    p = MacroPlanner(replace(OPENINGS["standard"], air_response=True))
+    p = MacroPlanner(replace(OPENINGS["standard"]))
     plan = air_plan(p, starports_idle=4, vikings=4, enemy_composition=fleet)
     assert plan.count(Intent.TRAIN_MEDIVAC) == 2 and plan.count(Intent.TRAIN_VIKING) == 2
 
@@ -280,6 +280,7 @@ def test_starports_get_reactors_before_the_fleet_is_there_but_not_under_it():
 
 def test_the_tech_alone_brings_a_second_starport():
     have = dict(factories=1, starports=1, minerals=3000, vespene=3000, enemy_viking_tech=True)
-    quick = MacroPlanner(replace(OPENINGS["standard"], air_response=True))
+    quick = MacroPlanner(replace(OPENINGS["standard"]))
     assert Intent.BUILD_STARPORT in quick.plan(state(**have))
-    assert Intent.BUILD_STARPORT not in planner("standard").plan(state(**have))
+    usual = MacroPlanner(replace(OPENINGS["standard"], air_response=False))
+    assert Intent.BUILD_STARPORT not in usual.plan(state(**have))
