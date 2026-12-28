@@ -1249,7 +1249,8 @@ class MacroExecutor:
             if w.tag in busy:
                 continue
             if w.is_idle and home_minerals:
-                w.gather(min(home_minerals, key=lambda m: w.distance_to(m)))
+                at = (w.position.x, w.position.y)
+                w.gather(min(home_minerals, key=lambda m: math.dist(at, (m.position.x, m.position.y))))
                 continue
             if len(w.orders) != 1:
                 continue
