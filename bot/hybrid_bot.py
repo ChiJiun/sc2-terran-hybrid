@@ -79,6 +79,18 @@ WIN_RATE_MODEL = (
     if (_MODELS_DIR / "winrate.onnx").exists()
     else _MODELS_DIR / "winrate.npz"
 )
+_DISABLE_VALUES = frozenset({"0", "off", "none", "false"})
+
+
+def _resolve_model(env_var: str, default_name: str) -> Optional[str]:
+    """Resolve an ONNX model path from env override or shipped ``models/<default_name>``."""
+    raw = os.environ.get(env_var)
+    if raw is not None:
+        if raw.strip().lower() in _DISABLE_VALUES or not raw.strip():
+            return None
+        return raw
+    candidate = _MODELS_DIR / default_name
+    return str(candidate) if candidate.exists() else None
 COMBAT_UNITS = (UnitTypeId.MARINE, UnitTypeId.MARAUDER)
 """What the micro policy controls: the only units it was trained on."""
 
@@ -209,7 +221,8 @@ class TerranHybridBot(BotAI):
         surrenders: bool = False,
     ):
         super().__init__()
-        self.surrender = Surrender() if surrenders else None
+        early_train = bool(os.environ.get("TRAIN_EARLY_SURRENDER"))
+        self.surrender = Surrender() if (surrenders or early_train) else None
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
         self.changes = ""
         """Settings changed whatever is played, see ``with_changes``."""
@@ -262,14 +275,24 @@ class TerranHybridBot(BotAI):
         self.strategist: Optional[Strategist] = None
         self.tool_picker: Optional[ToolPicker] = None
         self._main_distance = 0.0
+        raw_chat = os.environ.get("SHOW_WINRATE_CHAT", "").strip()
+        if raw_chat:
+            self._winrate_chat_every = 10.0 if raw_chat == "1" else max(0.0, float(raw_chat))
+        else:
+            # Against a human (one-click zip / --human), report ONNX win rate every 30s.
+            self._winrate_chat_every = 30.0 if surrenders else 0.0
+        self._next_winrate_chat = self._winrate_chat_every
+        self._winrate_model: Optional[WinRate] = None
 
     # ------------------------------------------------------------------
 
     async def on_start(self) -> None:
         self._main_distance = self.start_location.distance_to(self.enemy_start_locations[0])
-        if self.surrender is not None:
+        if self.surrender is not None or self._winrate_chat_every > 0:
             with self.guard("winrate"):
-                self.surrender.win_rate = WinRate.load(str(WIN_RATE_MODEL))
+                self._winrate_model = WinRate.load(str(WIN_RATE_MODEL))
+                if self.surrender is not None:
+                    self.surrender.win_rate = self._winrate_model
         if self._opening_wanted:
             # Not before the game starts: the enemy race is not known earlier.
             with self.guard("strategy"):
@@ -330,6 +353,18 @@ class TerranHybridBot(BotAI):
     async def _step(self, iteration: int) -> None:
         if self.surrender is not None and self._state is not None and await self._give_up():
             return
+        if (
+            self._winrate_chat_every > 0
+            and self._winrate_model is not None
+            and self._state is not None
+            and float(self.time) >= self._next_winrate_chat
+        ):
+            self._next_winrate_chat = float(self.time) + self._winrate_chat_every
+            with self.guard("winrate_chat"):
+                p = float(self._winrate_model.chance(
+                    features(self._state, self.planner, self.enemy_race.name, self._main_distance)
+                ))
+                await self.chat_send(f"WinRate(ONNX): {p * 100:.1f}%")
 
         with self.guard("mining"):
             # First, so that whatever else an SCV is told this step replaces it.
@@ -440,10 +475,10 @@ class TerranHybridBot(BotAI):
             self._take_notes(state, intents)
 
     def _load_strategist(self) -> None:
-        """With STRATEGY_MODEL set, a model takes the strategic decisions.
-        STRATEGY_RECORD names a folder to keep them in, which also makes the
-        model try things out, as training needs."""
-        path = os.environ.get("STRATEGY_MODEL")
+        """With STRATEGY_MODEL set (or shipped models/strategy.onnx), a model
+        takes the strategic decisions. STRATEGY_RECORD names a folder to keep
+        them in, which also makes the model try things out, as training needs."""
+        path = _resolve_model("STRATEGY_MODEL", "strategy.onnx")
         if not path:
             return
         strategist = Strategist(
@@ -467,11 +502,12 @@ class TerranHybridBot(BotAI):
             won=won, race=self.enemy_race.name)
 
     def _load_tool_picker(self) -> None:
-        path = os.environ.get("MACRO_TOOLS_MODEL")
+        path = _resolve_model("MACRO_TOOLS_MODEL", "macro_tools.onnx")
         folder = os.environ.get("MACRO_TOOLS_RECORD")
+        explore = bool(os.environ.get("MACRO_TOOLS_EXPLORE"))
         if path or folder:
             net = MacroToolNet.load(path) if path else None
-            self.tool_picker = ToolPicker(net, record=bool(folder))
+            self.tool_picker = ToolPicker(net, record=bool(folder), greedy=not explore)
             print(f"MACRO_TOOLS: {'model loaded' if path else 'recording rules'}")
 
     def _save_tool_picks(self, result) -> None:
@@ -728,10 +764,10 @@ class TerranHybridBot(BotAI):
         ), at_home=from_home < HOME_RADIUS, now=now)
 
     def _load_battle_model(self) -> None:
-        """With BATTLE_MODEL set, a model chooses how to take a battle. With
-        BATTLE_RECORD set the choices are kept in that folder and partly made
-        at random (without a model, all of them), which training needs."""
-        path, folder = os.environ.get("BATTLE_MODEL"), os.environ.get("BATTLE_RECORD")
+        """With BATTLE_MODEL set (or shipped models/battle.onnx), a model chooses
+        how to take a battle. With BATTLE_RECORD set the choices are kept in that
+        folder and partly made at random (without a model, all of them)."""
+        path, folder = _resolve_model("BATTLE_MODEL", "battle.onnx"), os.environ.get("BATTLE_RECORD")
         if path or folder:
             net = battle.BattleNet.load(path) if path else None
             self.battles = battle.BattleChoice(net, explore=bool(folder))

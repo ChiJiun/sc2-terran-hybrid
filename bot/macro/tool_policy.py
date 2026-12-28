@@ -145,13 +145,15 @@ class ToolPicker:
         *,
         record: bool = False,
         greedy: bool = True,
+        explore_eps: float = 0.06,
         seed: Optional[int] = None,
     ):
         self.net = net
         self.record = record
         self.greedy = greedy
+        self.explore_eps = explore_eps
         self.rng = np.random.default_rng(seed)
-        self.rows: list[tuple[np.ndarray, np.ndarray, int]] = []
+        self.rows: list[tuple[np.ndarray, np.ndarray, int, float]] = []
 
     def plan(
         self,
@@ -186,9 +188,22 @@ class ToolPicker:
                 break
             x = encode_step(box, planner, race, distance, picks_so_far=step, rule_next=advice)
             probs = self.net.probabilities(x, mask)
-            choice = int(np.argmax(probs)) if self.greedy else int(self.rng.choice(ACTION_COUNT, p=probs))
+            if self.greedy:
+                choice = int(np.argmax(probs))
+                p_chosen = float(max(probs[choice], 1e-8))
+            else:
+                # Mix small uniform exploration over legal actions so RL can discover better orders.
+                legal_count = float(mask.sum())
+                mixed = np.where(
+                    mask,
+                    (1.0 - self.explore_eps) * probs + self.explore_eps / legal_count,
+                    0.0,
+                )
+                mixed = mixed / mixed.sum()
+                choice = int(self.rng.choice(ACTION_COUNT, p=mixed))
+                p_chosen = float(max(mixed[choice], 1e-8))
             if self.record:
-                self.rows.append((x, mask, choice))
+                self.rows.append((x, mask, choice, math.log(p_chosen)))
             if choice == 0:
                 break
             tool = TOOLS[choice - 1]
@@ -215,24 +230,25 @@ class ToolPicker:
                 continue
             mask = legal_mask(box)
             x = encode_step(box, planner, race, distance, picks_so_far=picks, rule_next=tool)
-            self.rows.append((x, mask, _TOOL_INDEX[tool]))
+            self.rows.append((x, mask, _TOOL_INDEX[tool], 0.0))
             box.use(tool)
             picks += 1
         # Record STOP if other tools were still legal when the rule stopped.
         mask = legal_mask(box)
         if picks < MAX_PICKS_PER_STEP and mask[1:].any():
             x = encode_step(box, planner, race, distance, picks_so_far=picks, rule_next=None)
-            self.rows.append((x, mask, 0))
+            self.rows.append((x, mask, 0, 0.0))
 
     def save_game(self, path: str, *, won: float, race: str) -> None:
         if not self.rows:
             return
-        x, masks, actions = zip(*self.rows)
+        x, masks, actions, log_p = zip(*self.rows)
         np.savez_compressed(
             path,
             x=np.array(x, dtype=np.float32),
             masks=np.array(masks, dtype=bool),
             actions=np.array(actions, dtype=np.int64),
+            log_p=np.array(log_p, dtype=np.float32),
             won=won,
             race=race,
             features=np.array(TOOL_FEATURES),

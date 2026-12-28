@@ -20,6 +20,13 @@ EVEN_RATIO = 2.0
 OVERRUN_SUPPLY = 80.0
 OVERRUN_RATIO = 4.0
 OVERRUN_ENEMY = 25.0
+CRUSHED_SUPPLY = 25.0
+CRUSHED_ENEMY = 50.0
+CRUSHED_RATIO = 5.0
+CRUSHED_CHANCE = 0.02
+CRUSHED_SECONDS = 15.0
+"""Utterly crushed (e.g. <25 supply vs 50+ army, <2% win chance): leave in 15 s
+instead of wasting a full minute getting cleaned up."""
 LASTING_SECONDS = 60.0
 """Tried on 378 recorded games: held for 60 s these would have ended 133 of the
 139 lost ones, a minute and a half early at the median, and none of the 213 won
@@ -35,6 +42,16 @@ def hopeless(seconds: float, supply_used: float, army: float, enemy_army: float)
         return False
     overrun = enemy_army >= OVERRUN_ENEMY and army * OVERRUN_RATIO < enemy_army
     return supply_used < HOPELESS_SUPPLY or (overrun and supply_used < OVERRUN_SUPPLY)
+
+
+def crushed(seconds: float, supply_used: float, army: float, enemy_army: float) -> bool:
+    """Beyond any comeback: nearly wiped out against a large army."""
+    return (
+        seconds >= FROM_SECONDS
+        and supply_used < CRUSHED_SUPPLY
+        and enemy_army >= CRUSHED_ENEMY
+        and army * CRUSHED_RATIO < enemy_army
+    )
 
 
 class Surrender:
@@ -56,14 +73,20 @@ class Surrender:
         if self._said is not None:
             return "leave" if seconds >= self._said + GG_SECONDS else None
         over = hopeless(seconds, supply_used, army, enemy_army)
+        chance: Optional[float] = None
         if over and self.win_rate is not None and position is not None:
-            over = float(self.win_rate.chance(position)) < self.win_rate.give_up_below
+            chance = float(self.win_rate.chance(position))
+            over = chance < self.win_rate.give_up_below
         if not over:
             self._since = None
             return None
         if self._since is None:
             self._since = seconds
-        if seconds - self._since < LASTING_SECONDS:
+        fast = crushed(seconds, supply_used, army, enemy_army) and (
+            chance is None or chance < CRUSHED_CHANCE
+        )
+        wait = CRUSHED_SECONDS if fast else LASTING_SECONDS
+        if seconds - self._since < wait:
             return None
         self._said = seconds
         return "gg"
