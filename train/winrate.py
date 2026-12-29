@@ -47,15 +47,25 @@ def _sample_weights(won: np.ndarray, balanced: bool) -> np.ndarray:
     return w
 
 
-def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 32, steps: int = 500,
-        decay: float = 3e-2, balanced: bool = True, seed: int = 0) -> dict[str, np.ndarray]:
+def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 64, hidden2: int = 32,
+        dropout: float = 0.15, steps: int = 500, decay: float = 5e-2,
+        balanced: bool = True, seed: int = 0) -> dict[str, np.ndarray]:
     torch.manual_seed(seed)
-    net = nn.Sequential(nn.Linear(x.shape[1], hidden), nn.Tanh(), nn.Linear(hidden, 1))
+    net = nn.Sequential(
+        nn.Linear(x.shape[1], hidden),
+        nn.Tanh(),
+        nn.Dropout(dropout),
+        nn.Linear(hidden, hidden2),
+        nn.Tanh(),
+        nn.Dropout(dropout),
+        nn.Linear(hidden2, 1),
+    )
     use = torch.tensor([name not in CHOSEN for name in FEATURES], dtype=torch.float32)
     tx = torch.as_tensor(x, dtype=torch.float32) * use
     tw = torch.as_tensor(won, dtype=torch.float32)
     weights = torch.as_tensor(_sample_weights(won, balanced), dtype=torch.float32)
     optim = torch.optim.AdamW(net.parameters(), lr=1e-2, weight_decay=decay)
+    net.train()
     for _ in range(steps):
         raw = nn.functional.binary_cross_entropy_with_logits(net(tx)[:, 0], tw, reduction="none")
         loss = (raw * weights).mean()
@@ -63,12 +73,19 @@ def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 32, steps: int = 500,
         loss.backward()
         optim.step()
     w1 = net[0].weight.detach().numpy().T * use.numpy()[:, None]
-    return {"w1": w1, "b1": net[0].bias.detach().numpy(),
-            "w2": net[2].weight.detach().numpy().T, "b2": net[2].bias.detach().numpy()}
+    return {
+        "w1": w1, "b1": net[0].bias.detach().numpy(),
+        "w2": net[3].weight.detach().numpy().T, "b2": net[3].bias.detach().numpy(),
+        "w_out": net[6].weight.detach().numpy().T, "b_out": net[6].bias.detach().numpy(),
+    }
 
 
 def _logits(w: dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
-    return (np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"])[..., 0]
+    h = np.tanh(x @ w["w1"] + w["b1"])
+    if "w_out" in w:
+        h = np.tanh(h @ w["w2"] + w["b2"])
+        return (h @ w["w_out"] + w["b_out"])[..., 0]
+    return (h @ w["w2"] + w["b2"])[..., 0]
 
 
 def fit_temperature(logits: np.ndarray, won: np.ndarray, *, balanced: bool = True) -> float:
@@ -163,8 +180,12 @@ def main() -> None:
               f"{np.median(early) if early else 0:.0f} s before the end at the median, "
               f"and {sum(outcome[k] == 1.0 for k in ends)} won, {sum(outcome[k] == 0.5 for k in ends)} drawn")
     final_w = fit(x, won, balanced=balanced)
-    final_w["w2"] = final_w["w2"] / temp
-    final_w["b2"] = final_w["b2"] / temp
+    if "w_out" in final_w:
+        final_w["w_out"] = final_w["w_out"] / temp
+        final_w["b_out"] = final_w["b_out"] / temp
+    else:
+        final_w["w2"] = final_w["w2"] / temp
+        final_w["b2"] = final_w["b2"] / temp
     WinRate(final_w, limit).save(args.model)
 
 

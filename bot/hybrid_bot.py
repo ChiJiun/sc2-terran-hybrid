@@ -170,15 +170,18 @@ BUNKER_REACH = 30.0
 MEDIVAC_ARRIVED = 3.0
 MEDIVAC_RETREAT_HEALTH = 0.35
 SPELLS = {
-    EffectId.PSISTORMPERSISTENT: (1.5, True),
-    EffectId.RAVAGERCORROSIVEBILECP: (0.5, True),
-    EffectId.NUKEPERSISTENT: (8.0, True),
-    EffectId.LURKERMP: (0.5, False),
-    EffectId.BLINDINGCLOUDCP: (2.0, False),
+    EffectId.PSISTORMPERSISTENT: (1.75, True),
+    EffectId.RAVAGERCORROSIVEBILECP: (1.1, True),
+    EffectId.NUKEPERSISTENT: (8.5, True),
+    EffectId.LURKERMP: (1.0, False),
+    EffectId.BLINDINGCLOUDCP: (2.2, False),
+    EffectId.LIBERATORTARGETMORPHPERSISTENT: (5.0, False),
+    EffectId.LIBERATORTARGETMORPHDELAYPERSISTENT: (5.0, False),
 }
 """Radius of each spell worth running from, and whether it hits flyers."""
-PURIFICATION_NOVA = (1.5, False)
-"""The same for the ball a Disruptor sends out, which is a unit."""
+PURIFICATION_NOVA = (2.0, False)
+KD8_CHARGE = (2.2, False)
+"""The same for the ball a Disruptor sends out and Reaper KD8 charges."""
 STEP_FRAMES = 4
 """Frames from one step to the next, python-sc2's own default."""
 CRAFT_SIGHT = 16.0
@@ -263,6 +266,7 @@ class TerranHybridBot(BotAI):
         """How often, in frames, a unit in a fight is asked what to do."""
         self._next_step = 0
         self._extra_steps = 0
+        self._last_rt_loop = -STEP_FRAMES
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
         self._policy_failures = 0
@@ -340,7 +344,14 @@ class TerranHybridBot(BotAI):
     async def on_step(self, iteration: int) -> None:
         if self.executor is None or self.dispatcher is None:
             return
-        if self.fight_frames >= STEP_FRAMES or self.realtime:
+        if self.realtime:
+            now = self.state.game_loop
+            if now - self._last_rt_loop < STEP_FRAMES:
+                return
+            self._last_rt_loop = now
+            await self._step(iteration)
+            return
+        if self.fight_frames >= STEP_FRAMES:
             await self._step(iteration)
             return
         # The game looks no closer than one frame at a time. Doing so all game
@@ -573,13 +584,18 @@ class TerranHybridBot(BotAI):
         """Everything that can walk out of a spell does. SCVs go back to work."""
         dangers = [
             (p.x, p.y, radius, flyers)
-            for effect in self.state.effects if effect.id in SPELLS
+            for effect in self.state.effects
+            if effect.id in SPELLS and not getattr(effect, "is_mine", False)
             for radius, flyers in (SPELLS[effect.id],)
             for p in effect.positions
         ]
         dangers += [
             (e.position.x, e.position.y, *PURIFICATION_NOVA)
             for e in self.enemy_units.of_type(UnitTypeId.DISRUPTORPHASED)
+        ]
+        dangers += [
+            (e.position.x, e.position.y, *KD8_CHARGE)
+            for e in self.enemy_units.of_type(UnitTypeId.KD8CHARGE)
         ]
         if not dangers:
             return

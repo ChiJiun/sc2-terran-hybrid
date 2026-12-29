@@ -36,7 +36,8 @@ class WinRate:
             model = cls(None, float(threshold), onnx_model=model_ort)
         else:
             with np.load(path, allow_pickle=False) as data:
-                weights = {k: data[k] for k in ("w1", "b1", "w2", "b2")}
+                keys = ("w1", "b1", "w2", "b2", "w_out", "b_out") if "w_out" in data else ("w1", "b1", "w2", "b2")
+                weights = {k: data[k] for k in keys}
                 missing = len(FEATURES) - known_features(data["features"])
                 weights["w1"] = np.pad(weights["w1"], ((0, missing), (0, 0)))
                 model = cls(weights, float(data["give_up_below"]))
@@ -53,5 +54,10 @@ class WinRate:
             score = self._onnx.run(x)
             return 1.0 / (1.0 + np.exp(-np.clip(score[..., 0], -30.0, 30.0)))
         w = self.weights
-        score = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
+        h = np.tanh(x @ w["w1"] + w["b1"])
+        if "w_out" in w:
+            h = np.tanh(h @ w["w2"] + w["b2"])
+            score = h @ w["w_out"] + w["b_out"]
+        else:
+            score = h @ w["w2"] + w["b2"]
         return 1.0 / (1.0 + np.exp(-np.clip(score[..., 0], -30.0, 30.0)))

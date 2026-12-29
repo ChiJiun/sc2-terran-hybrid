@@ -1296,6 +1296,18 @@ class MacroExecutor:
                 away.remove(worker)
                 worker.gather(max(patches, key=lambda m: m.mineral_contents))
         idle = [w for w in b.workers.idle if w.tag not in busy]
+        if home and idle:
+            # Wake idle workers toward the most under-saturated base first.
+            under = sorted(
+                halls,
+                key=lambda th: sum(1 for w in b.workers if w.distance_to(th) < 12.0) - th.ideal_harvesters,
+            )
+            for worker in idle:
+                target_hall = under[0]
+                patches = [m for m in b.mineral_field if home.get(m.tag) is target_hall]
+                if patches:
+                    worker.gather(max(patches, key=lambda m: m.mineral_contents))
+        self._balance_minerals(halls, home, busy)
         if home or not idle:
             return
         sites = await self._base_sites()
@@ -1304,6 +1316,56 @@ class MacroExecutor:
         patches = b.mineral_field.closer_than(10.0, Point2((sites[0].x, sites[0].y)))
         for i, worker in enumerate(idle):
             worker.gather(patches[i % patches.amount])
+
+    def _balance_minerals(self, halls, home: dict, busy: set[int]) -> None:
+        """Transfer excess mineral SCVs from oversaturated/mined-out bases to
+        under-saturated bases. Needed because ``hurry_miners`` puts SCVs on a
+        move order, hiding them from ``python-sc2``'s ``surplus_harvesters``."""
+        if len(halls) < 2:
+            return
+        b = self.bot
+        fields = set(home)
+        miners = [
+            w for w in b.workers
+            if w.tag not in busy
+            and not w.is_carrying_resource
+            and (w.order_target in fields or w.is_idle)
+        ]
+        by_hall: dict[int, list] = {th.tag: [] for th in halls}
+        for w in miners:
+            th = min(halls, key=lambda h: w.distance_to(h))
+            if w.distance_to(th) < 12.0:
+                by_hall[th.tag].append(w)
+        donors = [
+            (th, by_hall[th.tag], len(by_hall[th.tag]) - th.ideal_harvesters)
+            for th in halls
+            if len(by_hall[th.tag]) > th.ideal_harvesters
+        ]
+        receivers = [
+            (th, th.ideal_harvesters - len(by_hall[th.tag]))
+            for th in halls
+            if th.ideal_harvesters > len(by_hall[th.tag])
+        ]
+        if not donors or not receivers:
+            return
+        for r_hall, need in receivers:
+            patches = [m for m in b.mineral_field if home.get(m.tag) is r_hall]
+            if not patches:
+                continue
+            target_patch = max(patches, key=lambda m: m.mineral_contents)
+            for i in range(len(donors)):
+                if need <= 0:
+                    break
+                d_hall, pool, surplus = donors[i]
+                take = min(need, surplus)
+                for _ in range(take):
+                    if not pool:
+                        break
+                    w = pool.pop()
+                    w.gather(target_patch)
+                    need -= 1
+                    surplus -= 1
+                donors[i] = (d_hall, pool, surplus)
 
     def fill_refineries(self) -> None:
         """Three SCVs in every refinery.

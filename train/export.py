@@ -114,7 +114,9 @@ def export_mlp_onnx(
     b1 = np.asarray(weights["b1"], dtype=np.float32)
     w2 = np.asarray(weights["w2"], dtype=np.float32)
     b2 = np.asarray(weights["b2"], dtype=np.float32)
-    in_dim, out_dim = int(w1.shape[0]), int(w2.shape[1])
+    has_second = "w_out" in weights and weights["w_out"] is not None
+    in_dim = int(w1.shape[0])
+    out_dim = int(np.asarray(weights["w_out"]).shape[1]) if has_second else int(w2.shape[1])
 
     inits = [
         numpy_helper.from_array(w1, name="w1"),
@@ -126,9 +128,21 @@ def export_mlp_onnx(
         helper.make_node("MatMul", ["x", "w1"], ["h1_mm"]),
         helper.make_node("Add", ["h1_mm", "b1"], ["h1_pre"]),
         helper.make_node("Tanh", ["h1_pre"], ["h1"]),
-        helper.make_node("MatMul", ["h1", "w2"], ["y_mm"]),
-        helper.make_node("Add", ["y_mm", "b2"], ["y_mlp"]),
+        helper.make_node("MatMul", ["h1", "w2"], ["h2_mm"]),
+        helper.make_node("Add", ["h2_mm", "b2"], ["h2_pre" if has_second else "y_mlp"]),
     ]
+    if has_second:
+        w_out = np.asarray(weights["w_out"], dtype=np.float32)
+        b_out = np.asarray(weights["b_out"], dtype=np.float32)
+        inits.extend([
+            numpy_helper.from_array(w_out, name="w_out"),
+            numpy_helper.from_array(b_out, name="b_out"),
+        ])
+        nodes.extend([
+            helper.make_node("Tanh", ["h2_pre"], ["h2"]),
+            helper.make_node("MatMul", ["h2", "w_out"], ["y_mm"]),
+            helper.make_node("Add", ["y_mm", "b_out"], ["y_mlp"]),
+        ])
 
     if "w3" in weights and weights["w3"] is not None:
         w3 = np.asarray(weights["w3"], dtype=np.float32)

@@ -434,7 +434,10 @@ def _run_local(
             _resolve_map(map_name),
             players,
             realtime=realtime,
-            disable_fog=watch,
+            # Keep fog of war enabled: all 5 ONNX models & rush alerts expect
+            # legitimate fog-of-war enemy counts; disable_fog=True feeds OOD
+            # full-map army totals and ruins spectator win rate.
+            disable_fog=False,
             save_replay_as=replay,
         )
     finally:
