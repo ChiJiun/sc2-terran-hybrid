@@ -31,15 +31,34 @@ ROWS = int(LASTING_SECONDS / EVERY) + 1
 HIGHEST_LIMIT = 0.05
 
 
-def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 24, steps: int = 400,
-        decay: float = 3e-2, seed: int = 0) -> dict[str, np.ndarray]:
+def _sample_weights(won: np.ndarray, balanced: bool) -> np.ndarray:
+    """Per-row weights; when ``balanced``, wins and losses carry equal total weight."""
+    if not balanced:
+        return np.ones(len(won), dtype=np.float32)
+    wins = won > 0.75
+    losses = won < 0.25
+    nw, nl = float(wins.sum()), float(losses.sum())
+    if nw == 0.0 or nl == 0.0:
+        return np.ones(len(won), dtype=np.float32)
+    w = np.ones(len(won), dtype=np.float32)
+    total = nw + nl
+    w[wins] = total / (2.0 * nw)
+    w[losses] = total / (2.0 * nl)
+    return w
+
+
+def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 32, steps: int = 500,
+        decay: float = 3e-2, balanced: bool = True, seed: int = 0) -> dict[str, np.ndarray]:
     torch.manual_seed(seed)
     net = nn.Sequential(nn.Linear(x.shape[1], hidden), nn.Tanh(), nn.Linear(hidden, 1))
     use = torch.tensor([name not in CHOSEN for name in FEATURES], dtype=torch.float32)
-    tx, tw = torch.as_tensor(x, dtype=torch.float32) * use, torch.as_tensor(won, dtype=torch.float32)
+    tx = torch.as_tensor(x, dtype=torch.float32) * use
+    tw = torch.as_tensor(won, dtype=torch.float32)
+    weights = torch.as_tensor(_sample_weights(won, balanced), dtype=torch.float32)
     optim = torch.optim.AdamW(net.parameters(), lr=1e-2, weight_decay=decay)
     for _ in range(steps):
-        loss = nn.functional.binary_cross_entropy_with_logits(net(tx)[:, 0], tw)
+        raw = nn.functional.binary_cross_entropy_with_logits(net(tx)[:, 0], tw, reduction="none")
+        loss = (raw * weights).mean()
         optim.zero_grad()
         loss.backward()
         optim.step()
@@ -48,12 +67,43 @@ def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 24, steps: int = 400,
             "w2": net[2].weight.detach().numpy().T, "b2": net[2].bias.detach().numpy()}
 
 
-def unseen_chance(x: np.ndarray, won: np.ndarray, game: np.ndarray, folds: int = 6) -> np.ndarray:
-    out = np.zeros(len(x))
+def _logits(w: dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
+    return (np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"])[..., 0]
+
+
+def fit_temperature(logits: np.ndarray, won: np.ndarray, *, balanced: bool = True) -> float:
+    """Scalar temperature T (>0) minimizing held-out NLL so probabilities stay calibrated."""
+    t_log = torch.tensor(0.0, requires_grad=True)
+    tl = torch.as_tensor(logits, dtype=torch.float32)
+    tw = torch.as_tensor(won, dtype=torch.float32)
+    weights = torch.as_tensor(_sample_weights(won, balanced), dtype=torch.float32)
+    opt = torch.optim.LBFGS([t_log], lr=0.5, max_iter=50)
+
+    def closure():
+        opt.zero_grad()
+        temp = torch.exp(t_log).clamp(0.2, 5.0)
+        loss = (nn.functional.binary_cross_entropy_with_logits(tl / temp, tw, reduction="none") * weights).mean()
+        loss.backward()
+        return loss
+
+    opt.step(closure)
+    return float(torch.exp(t_log).clamp(0.2, 5.0).item())
+
+
+def unseen_logits(x: np.ndarray, won: np.ndarray, game: np.ndarray, folds: int = 6,
+                  *, balanced: bool = True) -> np.ndarray:
+    out = np.zeros(len(x), dtype=np.float32)
     for k in range(folds):
         held = game % folds == k
-        out[held] = WinRate(fit(x[~held], won[~held]), 0.0).chance(x[held])
+        out[held] = _logits(fit(x[~held], won[~held], balanced=balanced), x[held])
     return out
+
+
+def unseen_chance(x: np.ndarray, won: np.ndarray, game: np.ndarray, folds: int = 6,
+                  *, balanced: bool = True) -> np.ndarray:
+    logits = unseen_logits(x, won, game, folds=folds, balanced=balanced)
+    temp = fit_temperature(logits, won, balanced=balanced)
+    return 1.0 / (1.0 + np.exp(-np.clip(logits / temp, -30.0, 30.0)))
 
 
 def lasting(bad: np.ndarray, game: np.ndarray) -> dict[int, int]:
@@ -70,25 +120,35 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("model")
     parser.add_argument("games", nargs="+", type=Path)
+    parser.add_argument("--unbalanced", action="store_true", help="keep raw dataset win-rate prior")
     args = parser.parse_args()
+    balanced = not args.unbalanced
     g = load_games(*args.games)
     x, won, game = g.x.numpy(), g.won.numpy(), g.game.numpy()
     column = {n: x[:, i] * _SCALES.get(n, 1.0) for i, n in enumerate(FEATURES)}
     t, army, enemy = column["game_seconds"], column["army_supply"], column["enemy_army_supply_known"]
-    late = t >= FROM_SECONDS
     ruled = np.array([
         hopeless(ti, sup, ar, en, workers=int(wk))
         for ti, sup, ar, en, wk in zip(t, column["supply_used"], army, enemy, column["workers"])
     ])
-    chance = unseen_chance(x, won, game)
+    logits = unseen_logits(x, won, game, balanced=balanced)
+    temp = fit_temperature(logits, won, balanced=balanced)
+    chance = 1.0 / (1.0 + np.exp(-np.clip(logits / temp, -30.0, 30.0)))
     outcome = {int(k): float(won[game == k][0]) for k in np.unique(game)}
     lost = [k for k, w in outcome.items() if w == 0.0]
-    print(f"{len(outcome)} games, {len(lost)} lost, {len(x)} positions")
-    print(f"mean squared error {np.mean((chance - won) ** 2):.3f}, always the average {np.var(won):.3f}")
+    weights = _sample_weights(won, balanced)
+    opening = t < 30.0
+    print(f"{len(outcome)} games, {len(lost)} lost, {len(x)} positions (balanced={balanced}, T={temp:.3f})")
+    if opening.any():
+        print(f"opening (<30s) mean predicted win rate: {chance[opening].mean():.1%}")
+    print(f"weighted Brier {np.average((chance - won) ** 2, weights=weights):.3f}, "
+          f"raw MSE {np.mean((chance - won) ** 2):.3f}")
     for low, high in ((0, .05), (.05, .2), (.2, .4), (.4, .6), (.6, .8), (.8, .95), (.95, 1.01)):
-        here = late & (chance >= low) & (chance < high)
+        here = (chance >= low) & (chance < high)
         if here.any():
-            print(f"  told {low:.0%}-{min(high, 1):.0%}: {here.sum():5} positions, won {won[here].mean():.0%}")
+            emp = float(np.average(won[here], weights=weights[here]))
+            print(f"  told {low:.0%}-{min(high, 1):.0%}: {here.sum():5} positions, "
+                  f"balanced-won {emp:.0%} (raw {won[here].mean():.0%})")
 
     def worst(k: int) -> float:
         """The lowest chance this game stayed under for ``LASTING_SECONDS``."""
@@ -102,7 +162,10 @@ def main() -> None:
         print(f"{name:20} gives up {len(early)} of {len(lost)} lost games, "
               f"{np.median(early) if early else 0:.0f} s before the end at the median, "
               f"and {sum(outcome[k] == 1.0 for k in ends)} won, {sum(outcome[k] == 0.5 for k in ends)} drawn")
-    WinRate(fit(x, won), limit).save(args.model)
+    final_w = fit(x, won, balanced=balanced)
+    final_w["w2"] = final_w["w2"] / temp
+    final_w["b2"] = final_w["b2"] / temp
+    WinRate(final_w, limit).save(args.model)
 
 
 if __name__ == "__main__":
