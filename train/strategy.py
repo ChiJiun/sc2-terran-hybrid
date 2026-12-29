@@ -96,6 +96,7 @@ class Trainable(nn.Module):
 
 
 CHOSEN = ("attacking", "makes_tanks", "makes_mech", "in_opening",
+          "winrate_ema", "winrate_delta_30s",
           *(name for name in FEATURES if name.startswith("rule_")))
 """Features a decision sets directly. Were positions judged by them, ordering
 an attack would earn points for attacking, whatever came of it."""

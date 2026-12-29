@@ -204,6 +204,10 @@ class MacroState:
     enemy_refineries: int = 0
     enemy_prod_buildings: int = 0
     enemy_tech_buildings: int = 0
+    winrate_ema: float = 0.5
+    """Smoothed ONNX win probability (0..1) fed to strategy/macro_tools (masked from winrate itself)."""
+    winrate_delta_30s: float = 0.0
+    """Change in ``winrate_ema`` over the last 30 seconds."""
     enemy_viking_tech: bool = False
     """A building seen that makes Colossi, Carriers or the like possible."""
     marines: int = 0

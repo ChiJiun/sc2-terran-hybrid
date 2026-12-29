@@ -74,7 +74,7 @@ FEATURES: tuple[str, ...] = (
     "enemy_bases", "recent_trade", "enemy_high_tech", "worker_delta", "army_delta",
     "enemy_attack_upgrade", "enemy_armor_upgrade", "enemy_workers_seen",
     "enemy_refineries", "enemy_prod_buildings", "enemy_tech_buildings",
-    "saturation_ratio", "bank_ratio",
+    "saturation_ratio", "bank_ratio", "winrate_ema", "winrate_delta_30s",
 )
 """New ones go at the end; models and games from before them can go on."""
 
@@ -132,6 +132,8 @@ def features(
         float(s.enemy_tech_buildings) / 4.0,
         float(s.workers) / max(1.0, float(s.ideal_workers or (s.bases * 22) or 16)),
         float(s.minerals + s.vespene) / max(200.0, float(s.supply_used) * 25.0),
+        float(s.winrate_ema),
+        float(s.winrate_delta_30s) + 1.5,
     ]
     return np.clip(np.array(row, dtype=np.float32), 0.0, 3.0)
 
