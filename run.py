@@ -378,6 +378,7 @@ def _run_local(
     *,
     replay: str | None = None,
     versus_human: bool = False,
+    watch: bool = False,
 ) -> None:
     """Play locally: against the built-in AI, or against you.
 
@@ -401,7 +402,20 @@ def _run_local(
         replay = str(Path(replay).resolve())
         Path(replay).parent.mkdir(parents=True, exist_ok=True)
 
-    bot = Bot(Race.Terran, TerranHybridBot(surrenders=versus_human))
+    if watch:
+        from sc2.sc2process import SC2Process
+
+        orig_launch = SC2Process._launch
+
+        def _fullscreen_launch(self):
+            self._arguments["-displayMode"] = "1"
+            return orig_launch(self)
+
+        SC2Process._launch = _fullscreen_launch
+        os.environ.setdefault("SHOW_WINRATE_CHAT", "10")
+        realtime = True
+
+    bot = Bot(Race.Terran, TerranHybridBot(surrenders=versus_human or watch))
     if versus_human:
         # Human first so the window follows your player slot. Full screen because
         # a window's top and bottom edges end up off the screen or behind the
@@ -409,9 +423,10 @@ def _run_local(
         players = [Human(Race[opponent_race], fullscreen=True), bot]
         realtime = True  # a human cannot play faster than real time
     else:
+        build = AIBuild.RandomBuild if watch else AIBuild.Macro
         players = [
             bot,
-            Computer(Race[opponent_race], Difficulty[difficulty], ai_build=AIBuild.Macro),
+            Computer(Race[opponent_race], Difficulty[difficulty], ai_build=build),
         ]
 
     try:
@@ -419,6 +434,7 @@ def _run_local(
             _resolve_map(map_name),
             players,
             realtime=realtime,
+            disable_fog=watch,
             save_replay_as=replay,
         )
     finally:
@@ -996,6 +1012,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="play against the bot yourself; needs the retail (windowed) client",
     )
+    parser.add_argument(
+        "--watch",
+        action="store_true",
+        help="spectate the bot vs built-in AI fullscreen with fog disabled and 10s winrate chat",
+    )
     net = parser.add_argument_group("two computers", "the bot plays here, a friend joins from theirs")
     net.add_argument(
         "--host-game",
@@ -1032,7 +1053,7 @@ def main(argv: list[str] | None = None) -> int:
     # friends), and an argument error there forfeits the match. A typo in a local
     # run should still be reported, so only the ladder path tolerates extras.
     args, extras = parser.parse_known_args(argv)
-    local = args.local or args.human
+    local = args.local or args.human or args.watch
     ladder_match = not local and args.GamePort is not None and args.StartPort is not None
     networked = not ladder_match and (args.host_game or args.join is not None)
     net_port = NET_PORT if args.net_port is None else args.net_port
@@ -1080,6 +1101,7 @@ def main(argv: list[str] | None = None) -> int:
             args.race,
             replay=args.replay,
             versus_human=args.human,
+            watch=args.watch,
         )
     else:
         _run_ladder(

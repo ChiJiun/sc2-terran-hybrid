@@ -133,11 +133,30 @@ try {
     }
     if ($SetupOnly) { Say '安裝完成。'; exit 0 }
 
+    $Watch = $false
+    $Difficulty = 'CheatInsane'
     if (-not $Race) {
-        Say '你要玩哪個種族？'
-        Write-Host '  1 = 蟲族    2 = 神族    3 = 人族'
-        do { $pick = Ask '輸入 1、2 或 3' } until ($pick -in '1', '2', '3')
-        $Race = @{ '1' = 'Zerg'; '2' = 'Protoss'; '3' = 'Terran' }[$pick]
+        Say '要玩哪種模式？'
+        Write-Host '  1 = 你親自跟 AI 對打（預設）'
+        Write-Host '  2 = 觀戰：看 AI 打內建電腦（全螢幕上帝視角＋每 10 秒報 ONNX 勝率）'
+        do { $mode = Ask '輸入 1 或 2，直接按 Enter 是 1' } until ($mode -in '', '1', '2')
+        $Watch = ($mode -eq '2')
+        if ($Watch) {
+            Say '要看 AI 打哪個種族的電腦？'
+            Write-Host '  1 = 蟲族    2 = 神族    3 = 人族'
+            do { $pick = Ask '輸入 1、2 或 3' } until ($pick -in '1', '2', '3')
+            $Race = @{ '1' = 'Zerg'; '2' = 'Protoss'; '3' = 'Terran' }[$pick]
+            Say '電腦難度？'
+            Write-Host '  1 = VeryHard（不作弊最強）  2 = CheatVision  3 = CheatMoney  4 = CheatInsane（預設）'
+            do { $dp = Ask '輸入 1 到 4，直接按 Enter 是 4' } until ($dp -in '', '1', '2', '3', '4')
+            $Difficulty = @{ '' = 'CheatInsane'; '1' = 'VeryHard'; '2' = 'CheatVision'; '3' = 'CheatMoney'; '4' = 'CheatInsane' }[$dp]
+        }
+        else {
+            Say '你要玩哪個種族？'
+            Write-Host '  1 = 蟲族    2 = 神族    3 = 人族'
+            do { $pick = Ask '輸入 1、2 或 3' } until ($pick -in '1', '2', '3')
+            $Race = @{ '1' = 'Zerg'; '2' = 'Protoss'; '3' = 'Terran' }[$pick]
+        }
     }
     $Have = @($Maps.Keys | Where-Object { Test-Map $_ })
     if (-not $Map) {
@@ -150,11 +169,18 @@ try {
     elseif (-not (Test-Map $Map)) { throw "找不到地圖 $Map。可以用的有：$($Have -join '、')" }
     Say "地圖：$(if ($Maps[$Map]) { $Maps[$Map] } else { $Map })"
     Say '開始載入，可能要一兩分鐘。'
-    Write-Host '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
-    Write-Host '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
-    Write-Host '這個視窗也要開著，關掉對局就會中斷。'
-    $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_$Race-vs-AI_$Map.SC2Replay"
-    & $Py run.py --human --map $Map --race $Race --micro rl --replay $Replay
+    if ($Watch) {
+        Write-Host "觀戰模式：我們的 AI vs $Difficulty $Race（全螢幕無迷霧＋每 10 秒報勝率）。"
+        $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_AI-vs-$Difficulty-$Race_$Map.SC2Replay"
+        & $Py run.py --watch --map $Map --race $Race --difficulty $Difficulty --micro rl --replay $Replay
+    }
+    else {
+        Write-Host '會開兩個星海：全螢幕的是你的，另一個是 AI 的視窗，不要動也不要關。'
+        Write-Host '如果滑鼠貼到畫面邊緣時鏡頭不動，先在遊戲畫面上點一下。'
+        Write-Host '這個視窗也要開著，關掉對局就會中斷。'
+        $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_$Race-vs-AI_$Map.SC2Replay"
+        & $Py run.py --human --map $Map --race $Race --micro rl --replay $Replay
+    }
     # The replay is written once the game is decided, so a failure after that is
     # only the two games closing at different moments.
     if (Test-Path -LiteralPath $Replay) {
