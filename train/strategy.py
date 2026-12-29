@@ -181,7 +181,8 @@ def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: floa
         chance = expected_result(g, earlier)
     advantage = per_head(credit(chance, g, trace), free)
     model = Trainable(net)
-    prior_model = Trainable(StrategyNet.fresh(decides=net.decides))
+    prior_net = StrategyNet.fresh().deciding() if net.decides else StrategyNet.fresh()
+    prior_model = Trainable(prior_net)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     with torch.no_grad():
         start = model(g.x, g.masks, g.choice)[0]
