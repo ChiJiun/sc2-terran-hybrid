@@ -95,6 +95,10 @@ class Intent(Enum):
     MILITIA = auto()
     """One SCV pulled off the mineral line to fight. Appears once per SCV; no
     occurrence means every SCV goes back to work."""
+    HOLD_TOWER = auto()
+    """Send one spare Marine to claim/hold an unheld Xel'Naga watch tower."""
+    SCOUT_MAP = auto()
+    """Send one spare Marine to patrol unseen expansion spots for map vision."""
 
 
 STANCES = frozenset({Intent.ATTACK, Intent.DEFEND, Intent.RALLY})
@@ -239,6 +243,8 @@ class MacroState:
 
     enemy_base_known: bool = False
     scout_sent: bool = False
+    watchtowers_unheld: int = 0
+    map_scout_ready: bool = False
     game_seconds: float = 0.0
 
     # Costs are supplied rather than hardcoded so the planner needs no unit
@@ -850,6 +856,21 @@ class MacroPlanner:
 
         if not s.enemy_base_known and not s.scout_sent and s.game_seconds >= self.cfg.scout_at_seconds:
             intents.append(Intent.SCOUT)
+        if (
+            s.watchtowers_unheld > 0
+            and s.marines >= 6
+            and not s.enemy_in_our_base
+            and s.game_seconds >= 150.0
+        ):
+            intents.append(Intent.HOLD_TOWER)
+        if (
+            s.map_scout_ready
+            and s.marines >= 10
+            and not s.enemy_in_our_base
+            and s.enemy_army_unseen_seconds >= 45.0
+            and s.game_seconds >= 210.0
+        ):
+            intents.append(Intent.SCOUT_MAP)
 
         intents.append(self.stance(s))
         return intents

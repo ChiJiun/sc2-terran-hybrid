@@ -46,6 +46,8 @@ _NEEDS: dict[Intent, tuple[str, ...]] = {
     I.RESEARCH_VEHICLE_ARMOR: ("vehicle_armor",),
     I.TRAIN_THOR: ("armories",),
     I.SCOUT: ("workers", "scout"),
+    I.HOLD_TOWER: ("marines",),
+    I.SCOUT_MAP: ("marines",),
 }
 """What has to be there and stays there."""
 
@@ -79,6 +81,8 @@ _TAKES: dict[Intent, tuple[str, ...]] = {
     I.TRAIN_HELLION: ("hellion_slots",),
     I.SCOUT: ("scout",),
     I.MILITIA: ("workers",),
+    I.HOLD_TOWER: ("watchtowers_unheld",),
+    I.SCOUT_MAP: ("map_scout",),
 }
 """What one use takes up."""
 
@@ -102,6 +106,7 @@ class Toolbox:
         self._left = {n: getattr(s, n) for n in names if hasattr(s, n)}
         self._left["geysers"] = max(0, GEYSERS_PER_BASE * s.bases - s.refineries)
         self._left["scout"] = int(not s.scout_sent)
+        self._left["map_scout"] = int(s.map_scout_ready)
         # ``MacroState`` counts a Factory that could grow an add-on apart.
         self._left["hellion_slots"] = s.factory_reactor_slots_free + s.factories_bare_idle
         for name in ("stimpack", "combat_shield", "concussive"):

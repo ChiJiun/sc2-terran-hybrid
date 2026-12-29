@@ -588,6 +588,11 @@ class TerranHybridBot(BotAI):
         army = self.units.of_type(ARMY_UNITS).ready
         if self.raider.active:
             army = army.tags_not_in(self.raider.marines)
+        if self.executor is not None:
+            self.executor.maintain_vision(self.lookout, self._expansions or ())
+            vision_tags = self.executor.vision_tags()
+            if vision_tags:
+                army = army.tags_not_in(vision_tags)
         if not army:
             self._engagement_start = None
             self.squads.reset()

@@ -112,3 +112,34 @@ def test_macro_tools_rl_update_and_export(tmp_path: Path):
         loaded.probabilities(x[0], masks[0]),
         atol=1e-5,
     )
+
+
+def test_vision_tools_hold_tower_and_scout_map():
+    from bot.macro.tools import Toolbox
+
+    state = _sample_state()
+    state.game_seconds = 240.0
+    state.marines = 12
+    state.watchtowers_unheld = 1
+    state.map_scout_ready = True
+    state.enemy_army_unseen_seconds = 60.0
+
+    box = Toolbox(state)
+    assert box.can(Intent.HOLD_TOWER)
+    assert box.can(Intent.SCOUT_MAP)
+    box.use(Intent.HOLD_TOWER)
+    assert not box.can(Intent.HOLD_TOWER)
+    box.use(Intent.SCOUT_MAP)
+    assert not box.can(Intent.SCOUT_MAP)
+
+    planner = MacroPlanner(OPENINGS["standard"])
+    plan = planner.plan(state)
+    assert Intent.HOLD_TOWER in plan
+    assert Intent.SCOUT_MAP in plan
+
+    # Under attack at home: do not advise sending spare Marines away.
+    state.enemy_in_our_base = True
+    plan_home = planner.plan(state)
+    assert Intent.HOLD_TOWER not in plan_home
+    assert Intent.SCOUT_MAP not in plan_home
+

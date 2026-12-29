@@ -239,6 +239,11 @@ class MacroExecutor:
         self._patrol_sent = False
         self._walkers: dict[int, Route] = {}
         """SCVs walking a route -- the scout, the patrol -- by tag."""
+        self._tower_holders: dict[int, Point2] = {}
+        """Marine tags assigned to hold Xel'Naga watch towers."""
+        self._map_scout: Optional[int] = None
+        self._map_scout_goal: Optional[tuple[float, float]] = None
+        self._map_scout_since: float = 0.0
 
         self.memory: Optional[EnemyMemory] = None
         self.opening = Opening.UNKNOWN
@@ -580,6 +585,8 @@ class MacroExecutor:
             proxy_bunkers=self._proxy_bunkers,
             enemy_base_known=bool(b.enemy_structures),
             scout_sent=self._scout_sent,
+            watchtowers_unheld=self._count_unheld_watchtowers(),
+            map_scout_ready=self._map_scout_ready(marines),
             game_seconds=float(b.time),
         )
 
@@ -1103,6 +1110,10 @@ class MacroExecutor:
 
         elif intent is Intent.SCOUT:
             self._scout()
+        elif intent is Intent.HOLD_TOWER:
+            self._assign_tower_holder()
+        elif intent is Intent.SCOUT_MAP:
+            self._assign_map_scout()
 
     def _build_addon(self, building: UnitTypeId, addon: UnitTypeId, kinds: dict, free: dict) -> None:
         b = self.bot
@@ -1555,6 +1566,113 @@ class MacroExecutor:
         if worker is not None:
             worker.build(building, site)
             self._recent_sites[(site.x, site.y)] = b.time
+
+    # ------------------------------------------------------------------
+    # active map vision (tools invoked by macro_tools.onnx)
+    # ------------------------------------------------------------------
+
+    def vision_tags(self) -> set[int]:
+        """Tags of Marines currently assigned to watch towers or map scouting."""
+        tags = set(self._tower_holders)
+        if self._map_scout is not None:
+            tags.add(self._map_scout)
+        return tags
+
+    def _prune_vision(self) -> dict[int, object]:
+        alive = {u.tag: u for u in self.bot.units(U.MARINE).ready}
+        for tag in list(self._tower_holders):
+            if tag not in alive:
+                del self._tower_holders[tag]
+        if self._map_scout is not None and self._map_scout not in alive:
+            self._map_scout = None
+            self._map_scout_goal = None
+        return alive
+
+    def _unheld_watchtowers(self) -> list[Point2]:
+        b = self.bot
+        towers = getattr(b, "watchtowers", None)
+        if not towers:
+            return []
+        nearest = sorted(towers, key=lambda t: t.distance_to(b.start_location))[:2]
+        assigned = list(self._tower_holders.values())
+        unheld: list[Point2] = []
+        for tower in nearest:
+            pos = tower.position
+            if any(pos.distance_to(p) < 2.0 for p in assigned):
+                continue
+            if any(u.distance_to(pos) < 3.5 for u in b.units):
+                continue
+            unheld.append(pos)
+        return unheld
+
+    def _count_unheld_watchtowers(self) -> int:
+        self._prune_vision()
+        return len(self._unheld_watchtowers())
+
+    def _map_scout_ready(self, marines: int) -> bool:
+        return self._map_scout is None and marines >= 2
+
+    def _pick_spare_marine(self, near: Point2):
+        alive = self._prune_vision()
+        taken = self.vision_tags()
+        raider = getattr(self.bot, "raider", None)
+        if raider is not None and getattr(raider, "active", False):
+            taken |= set(raider.marines)
+        candidates = [u for tag, u in alive.items() if tag not in taken]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda u: u.distance_to(near))
+
+    def _assign_tower_holder(self) -> None:
+        unheld = self._unheld_watchtowers()
+        if not unheld:
+            return
+        target = unheld[0]
+        marine = self._pick_spare_marine(target)
+        if marine is None:
+            return
+        self._tower_holders[marine.tag] = target
+        marine.move(target)
+
+    def _assign_map_scout(self) -> None:
+        if self._map_scout is not None:
+            return
+        marine = self._pick_spare_marine(self.bot.start_location)
+        if marine is None:
+            return
+        self._map_scout = marine.tag
+        self._map_scout_goal = None
+        self._map_scout_since = float(self.bot.time)
+
+    def maintain_vision(self, lookout, expansions) -> None:
+        """Keep assigned watch-tower holders and the map scout on task."""
+        alive = self._prune_vision()
+        for tag, pos in list(self._tower_holders.items()):
+            u = alive[tag]
+            if u.distance_to(pos) > 2.5 and u.is_idle:
+                u.move(pos)
+        if self._map_scout is None or not expansions:
+            return
+        u = alive[self._map_scout]
+        now = float(self.bot.time)
+        halls = [th.position for th in self.bot.townhalls]
+        spots = [
+            p for p in expansions
+            if not any(math.hypot(p[0] - h.x, p[1] - h.y) < 10.0 for h in halls)
+        ]
+        if not spots:
+            return
+        need_next = self._map_scout_goal is None or (now - self._map_scout_since > 25.0)
+        if not need_next and self._map_scout_goal is not None:
+            if math.hypot(u.position.x - self._map_scout_goal[0], u.position.y - self._map_scout_goal[1]) < 6.0:
+                lookout.mark(self._map_scout_goal, now)
+                need_next = True
+        if need_next:
+            self._map_scout_goal = lookout.pick((u.position.x, u.position.y), spots, now)
+            self._map_scout_since = now
+            u.move(Point2(self._map_scout_goal))
+        elif u.is_idle and self._map_scout_goal is not None:
+            u.move(Point2(self._map_scout_goal))
 
     def _muster(self, wanted: int) -> None:
         """Keep ``wanted`` SCVs attacking the raiders; send the rest back."""
