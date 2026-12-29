@@ -2,9 +2,11 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder: **scripted macro, learned micro**.
+A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder and local play: **multi-layer CPU ONNX decision hierarchy** (~497 KB total across 4 live ONNX models) with a rule-based tool execution layer.
 
-Macro (build order, economy, expansion, tech) is rule-based. Combat micro is a neural network trained in the real game engine and deployed as a ~390 KB ONNX graph that runs on CPU. The shipped one learned by imitating the previous model with hand-written targeting rules added to it; MAPPO reinforcement learning on top of it brought no measurable gain.
+- **Latest Release (`v1.4.1`)**: **44/54 wins (81.5%, 1 tie, 0 errors)** on the 54-game CheatMoney + CheatInsane benchmark (Linux 4.10.0, **TvZ 15/18 = 83.3%**, **TvP 15/18**, **TvT 14/18**; CheatMoney 26/27, CheatInsane 18/27), and **11/12 wins (91.7%)** against Windows Retail 5.0.16 CheatInsane.
+- **4 Live ONNX Models** (`models/`, `<0.5 MB` combined): `macro_tools.onnx` (1–2s tool-calling macro + active vision `HOLD_TOWER`/`SCOUT_MAP`), `battle.onnx` (Dueling+IPW battle tactics + 1.5s shock wakeup), `policy.onnx` (every-4-frames Marine/Marauder micro), and `winrate.onnx` (1:1 balanced + temperature-calibrated full-game win rate, 51.3% opening, 1–2% error across all bins).
+- **One-Click Play & Watch**: `play.bat` lets you choose **1 = Play vs AI** (win-rate chat every 10s, toggleable) or **2 = Watch AI vs Computer** (fullscreen, fog off, win-rate chat every 5s).
 
 ## Play against it
 
@@ -18,7 +20,15 @@ That is for Windows. On macOS, and on Linux with StarCraft II installed through 
 
 Step by step, in Chinese: [`scripts/one_click/README.md`](scripts/one_click/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
 
-**Strength:** 36/36 wins against the built-in AI at VeryHard (the highest level that does not cheat), `Macro` build only, one game per race on twelve maps; 24/24 against eight kinds of sneak attack played by sparring bots (with the `standard` opening; against the three Terran ones the mech opening that ships also won 9/9); and 42/54 against the three cheating levels (CheatVision 18/18, CheatMoney 16/18, CheatInsane 8/18). All on the Linux 4.10 build; only the last was played with v1.3.2, the others with v1.3.0. It has not been measured against people or other bots.
+**Strength (`v1.4.1`, Linux 4.10.0 54-game CheatMoney/CheatInsane benchmark):** **44W–1T–9L (81.5%)** — TvZ **15/18** (up from 12/18 in v1.4.0), TvP **15/18**, TvT **14/18**; CheatMoney **26/27 (96.3%)**, CheatInsane **18/27 (66.7%)**; plus **11/12 (91.7%)** vs Windows Retail 5.0.16 CheatInsane. Earlier baselines: v1.4.0 44/54, v1.3.3 42/54, v1.3.2 37/54; 36/36 vs VeryHard; 24/24 vs 8 sneak-attack sparring bots.
+
+### ONNX Models vs Rules by Release
+
+| Version | Live ONNX Models (Decisions) | Rules / Tools (Advice & Execution) |
+|---|---|---|
+| **v1.3.3** | `policy.onnx` (4-frame bio micro), `winrate.onnx` (surrender) | All macro order, strategy, battle tactics, speed mining, craft micro |
+| **v1.4.0** | `macro_tools.onnx` (1–2s macro tool picker, 40 tools), `policy.onnx`, `winrate.onnx` | Strategy (30s), battle tactics (5s), opening split, storm dodge, advice features & execution |
+| **v1.4.1** (latest) | **`macro_tools.onnx`** (134 features / 42 tools incl. **`HOLD_TOWER`** & **`SCOUT_MAP`** active vision + 8 pro scouting features), **`battle.onnx`** (Dueling+IPW battle tactics + 1.5s shock wakeup), **`policy.onnx`** (4-frame micro), **`winrate.onnx`** (full-game calibrated, 51.3% opening) | Strategy (30s event-driven, `strategy.onnx` in final eval), building placement, speed mining & empty-refinery/idle-SCV recovery, storm dodge, non-bio unit micro, legality masks |
 
 ## Why this split
 
