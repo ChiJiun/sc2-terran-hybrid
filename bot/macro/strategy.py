@@ -275,18 +275,46 @@ class Strategist:
         self.rng = np.random.default_rng(seed)
         self.rows: list[tuple[float, np.ndarray, np.ndarray, list[int], float]] = []
         self._next = 0.0
+        self._last_ask = -math.inf
         self._army: Optional[int] = None
         self._army_until = 0.0
+        self._seen_in_base = False
+        self._seen_air_tech = False
+        self._seen_cloak = False
+        self._seen_high_tech = 0
 
     def open(self, s: "MacroState", planner: "MacroPlanner", race: str, distance: float) -> str:
         """How to open; ``rules`` keeps the usual choice against this race."""
         return self._ask(s, planner, race, distance, start=True)["opening"]
 
+    def _urgent(self, s: "MacroState") -> bool:
+        """Key battlefield changes that should wake strategy early instead of waiting 30 s."""
+        in_base = bool(s.enemy_in_our_base)
+        air_tech = bool(s.enemy_viking_tech)
+        cloak = bool(s.cloak_tech_seen)
+        high_tech = int(getattr(s, "enemy_high_tech", 0))
+        urgent = (
+            (in_base and not self._seen_in_base)
+            or (air_tech and not self._seen_air_tech)
+            or (cloak and not self._seen_cloak)
+            or (high_tech >= self._seen_high_tech + 2)
+        )
+        if air_tech and not self._seen_air_tech:
+            # Allow immediate pivot away from Mech when enemy sky tech is scouted.
+            self._army_until = 0.0
+        self._seen_in_base = in_base
+        self._seen_air_tech = air_tech
+        self._seen_cloak = cloak
+        self._seen_high_tech = max(self._seen_high_tech, high_tech)
+        return urgent
+
     def orders(self, s: "MacroState", planner: "MacroPlanner", race: str,
                distance: float) -> Optional[Orders]:
-        """New orders, or None while the last ones stand."""
-        if s.game_seconds < self._next:
+        """New orders on schedule (30 s) or early on urgent scout/threat events."""
+        urgent = self._urgent(s)
+        if s.game_seconds < self._next and not (urgent and s.game_seconds - self._last_ask >= 8.0):
             return None
+        self._last_ask = s.game_seconds
         self._next = s.game_seconds + DECIDE_EVERY_SECONDS
         picked = self._ask(s, planner, race, distance, start=False)
         return Orders(**{head: option for head, option in picked.items() if head != "opening"})
