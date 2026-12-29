@@ -177,3 +177,21 @@ def test_utterly_crushed_fast_tracks_surrender():
     s = Surrender(told(0.01))
     assert s.update(900, 15, 2, 80, x) is None
     assert s.update(900 + CRUSHED_SECONDS, 15, 2, 80, x) == "gg"
+
+
+def test_dead_economy_or_high_worker_overrun_surrenders_without_waiting_for_supply_80():
+    x = np.zeros(len(FEATURES))
+    # 55 workers + 15 army (70->90 total supply) vs 80 enemy army: overrun even above 80 supply.
+    s_overrun = Surrender(told(0.01))
+    assert s_overrun.update(900, 95, 15, 80, x, workers=60) is None
+    assert s_overrun.update(900 + LASTING_SECONDS, 95, 15, 80, x, workers=60) == "gg"
+
+    # Mech stalemate with dead economy: 10 workers, 30 army vs 60 enemy army after 8 min.
+    s_broke = Surrender(told(0.01))
+    assert s_broke.update(600, 40, 30, 60, x, workers=10) is None
+    assert s_broke.update(600 + LASTING_SECONDS, 40, 30, 60, x, workers=10) == "gg"
+
+    # Fast-train halves wait duration.
+    s_train = Surrender(told(0.01), fast_train=True)
+    assert s_train.update(600, 40, 30, 60, x, workers=10) is None
+    assert s_train.update(600 + LASTING_SECONDS * 0.5, 40, 30, 60, x, workers=10) == "gg"

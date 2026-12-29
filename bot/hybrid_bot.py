@@ -222,7 +222,7 @@ class TerranHybridBot(BotAI):
     ):
         super().__init__()
         early_train = bool(os.environ.get("TRAIN_EARLY_SURRENDER"))
-        self.surrender = Surrender() if (surrenders or early_train) else None
+        self.surrender = Surrender(fast_train=early_train) if (surrenders or early_train) else None
         self.opening_name = (opening or os.environ.get("OPENING") or "auto").lower()
         self.changes = ""
         """Settings changed whatever is played, see ``with_changes``."""
@@ -403,6 +403,7 @@ class TerranHybridBot(BotAI):
             float(self.time), state.supply_used, state.army_supply, state.enemy_army_supply_known,
             features(state, self.planner, self.enemy_race.name, self._main_distance)
             if self.surrender.win_rate is not None else None,
+            workers=state.workers,
         )
         if word == "gg":
             print(f"SURRENDER: at {self.time_formatted}")

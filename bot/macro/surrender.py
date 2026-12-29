@@ -14,12 +14,17 @@ from bot.macro.winrate import WinRate
 
 FROM_SECONDS = 360.0
 """An army lost before this can still be made up for."""
+BROKE_FROM_SECONDS = 480.0
+"""After 8 minutes, losing almost all workers while behind in army is unrecoverable."""
 HOPELESS_SUPPLY = 35.0
 EVEN_RATIO = 2.0
 """Up to this many times our army, theirs can still be beaten."""
-OVERRUN_SUPPLY = 80.0
-OVERRUN_RATIO = 4.0
-OVERRUN_ENEMY = 25.0
+OVERRUN_ARMY = 35.0
+OVERRUN_RATIO = 3.5
+OVERRUN_ENEMY = 30.0
+BROKE_WORKERS = 15
+BROKE_RATIO = 1.5
+BROKE_ENEMY = 25.0
 CRUSHED_SUPPLY = 25.0
 CRUSHED_ENEMY = 50.0
 CRUSHED_RATIO = 5.0
@@ -27,21 +32,43 @@ CRUSHED_CHANCE = 0.02
 CRUSHED_SECONDS = 15.0
 """Utterly crushed (e.g. <25 supply vs 50+ army, <2% win chance): leave in 15 s
 instead of wasting a full minute getting cleaned up."""
-LASTING_SECONDS = 60.0
-"""Tried on 378 recorded games: held for 60 s these would have ended 133 of the
-139 lost ones, a minute and a half early at the median, and none of the 213 won
-ones; held for 30 s, one of those too."""
+LASTING_SECONDS = 45.0
+"""Held for 45 s with winrate agreement ends hopeless games promptly without
+false surrenders on comebacks."""
 GG_SECONDS = 3.0
 
 
-def hopeless(seconds: float, supply_used: float, army: float, enemy_army: float) -> bool:
-    """Almost nothing left, or an army a fraction of the one we know of. Never
-    with an army near theirs: two players razing each other's bases both end up
-    with next to nothing, and one of them wins."""
-    if seconds < FROM_SECONDS or army * EVEN_RATIO > enemy_army:
+def hopeless(
+    seconds: float,
+    supply_used: float,
+    army: float,
+    enemy_army: float,
+    *,
+    workers: Optional[int] = None,
+) -> bool:
+    """Almost nothing left, overrun in combat army, or economy dead while behind.
+
+    Never with an army near theirs: two players razing each other's bases both
+    end up with next to nothing, and one of them wins.
+    """
+    if seconds < FROM_SECONDS:
         return False
-    overrun = enemy_army >= OVERRUN_ENEMY and army * OVERRUN_RATIO < enemy_army
-    return supply_used < HOPELESS_SUPPLY or (overrun and supply_used < OVERRUN_SUPPLY)
+    if (
+        workers is not None
+        and seconds >= BROKE_FROM_SECONDS
+        and workers < BROKE_WORKERS
+        and enemy_army >= BROKE_ENEMY
+        and army * BROKE_RATIO < enemy_army
+    ):
+        return True
+    if army * EVEN_RATIO > enemy_army:
+        return False
+    overrun = (
+        enemy_army >= OVERRUN_ENEMY
+        and army < OVERRUN_ARMY
+        and army * OVERRUN_RATIO < enemy_army
+    )
+    return supply_used < HOPELESS_SUPPLY or overrun
 
 
 def crushed(seconds: float, supply_used: float, army: float, enemy_army: float) -> bool:
@@ -58,8 +85,9 @@ class Surrender:
     """Says ``"gg"`` once the game has been hopeless for a while, and
     ``"leave"`` a moment later."""
 
-    def __init__(self, win_rate: Optional[WinRate] = None) -> None:
+    def __init__(self, win_rate: Optional[WinRate] = None, *, fast_train: bool = False) -> None:
         self.win_rate = win_rate
+        self.fast_train = fast_train
         """Has to agree when it is there: by itself it gave up a game in 237 that
         was still won, 8 minutes later."""
         self._since: float | None = None
@@ -68,11 +96,13 @@ class Surrender:
     def update(
         self, seconds: float, supply_used: float, army: float, enemy_army: float,
         position: Optional[np.ndarray] = None,
+        *,
+        workers: Optional[int] = None,
     ) -> str | None:
         """``position``: the game as ``strategy.features`` describes it."""
         if self._said is not None:
             return "leave" if seconds >= self._said + GG_SECONDS else None
-        over = hopeless(seconds, supply_used, army, enemy_army)
+        over = hopeless(seconds, supply_used, army, enemy_army, workers=workers)
         chance: Optional[float] = None
         if over and self.win_rate is not None and position is not None:
             chance = float(self.win_rate.chance(position))
@@ -86,6 +116,8 @@ class Surrender:
             chance is None or chance < CRUSHED_CHANCE
         )
         wait = CRUSHED_SECONDS if fast else LASTING_SECONDS
+        if self.fast_train:
+            wait *= 0.5
         if seconds - self._since < wait:
             return None
         self._said = seconds
