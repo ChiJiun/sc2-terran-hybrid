@@ -78,3 +78,35 @@ def test_refineries_get_three_scvs_unless_there_are_few(scvs, sent):
     ex._busy = set
     ex.fill_refineries()
     assert went == list(range(sent))
+
+
+def test_assign_patches_fills_near_patches_to_two_first():
+    from collections import Counter
+    from bot.macro import mining
+
+    workers = [(i, (float(i % 4), 0.0)) for i in range(12)]
+    # 8 patches: tags 0..3 are near (dist 5.0), tags 4..7 are far (dist 7.0)
+    patches = [(p, (float(p % 4), 5.0 if p < 4 else 7.0), 5.0 if p < 4 else 7.0) for p in range(8)]
+    plan = mining.assign_patches(workers, patches, cap=2)
+    assert len(plan) == 12
+    counts = Counter(plan.values())
+    for p in range(4):
+        assert counts[p] == 2
+    for p in range(4, 8):
+        assert counts[p] == 1
+
+
+def test_siege_leapfrog_keeps_half_tanks_sieged_when_enemy_nearby():
+    import numpy as np
+    from bot.tactics.siege import Dig, SiegeControl
+
+    ctrl = SiegeControl(linger=3.0)
+    tags = [1, 2, 3, 4]
+    # 4 sieged tanks at x=0, 2, 4, 6; enemy at x=25 (outside STAY_RANGE=15.5, within +10 leapfrog band)
+    xy = np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
+    enemy_xy = np.array([[25.0, 0.0]])
+    enemy_sup = np.array([10.0])
+    ctrl.update(tags, xy, [True] * 4, enemy_xy, enemy_sup, [False] * 4, now=10.0)
+    decisions = ctrl.update(tags, xy, [True] * 4, enemy_xy, enemy_sup, [False] * 4, now=14.0)
+    # Rear 2 tanks (x=0, x=2) pack up; front 2 (x=4, x=6) stay sieged covering.
+    assert decisions == [Dig.OUT, Dig.OUT, Dig.KEEP, Dig.KEEP]

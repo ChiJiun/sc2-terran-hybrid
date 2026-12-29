@@ -145,7 +145,7 @@ class ToolPicker:
         *,
         record: bool = False,
         greedy: bool = True,
-        explore_eps: float = 0.06,
+        explore_eps: float = 0.015,
         seed: Optional[int] = None,
     ):
         self.net = net
@@ -192,16 +192,19 @@ class ToolPicker:
                 choice = int(np.argmax(probs))
                 p_chosen = float(max(probs[choice], 1e-8))
             else:
-                # Mix small uniform exploration over legal actions so RL can discover better orders.
-                legal_count = float(mask.sum())
-                mixed = np.where(
-                    mask,
-                    (1.0 - self.explore_eps) * probs + self.explore_eps / legal_count,
-                    0.0,
-                )
-                mixed = mixed / mixed.sum()
-                choice = int(self.rng.choice(ACTION_COUNT, p=mixed))
-                p_chosen = float(max(mixed[choice], 1e-8))
+                # Top-2 low-noise exploration: only perturb between the two most
+                # plausible legal actions so 1-2s macro never spams random buildings.
+                legal_idx = np.flatnonzero(mask)
+                if len(legal_idx) <= 1:
+                    choice = int(legal_idx[0])
+                    p_chosen = 1.0
+                else:
+                    top2 = legal_idx[np.argsort(probs[legal_idx])[-2:]]
+                    mixed = np.zeros(ACTION_COUNT, dtype=np.float64)
+                    mixed[top2[1]] = 1.0 - self.explore_eps
+                    mixed[top2[0]] = self.explore_eps
+                    choice = int(self.rng.choice(ACTION_COUNT, p=mixed))
+                    p_chosen = float(max(mixed[choice], 1e-8))
             if self.record:
                 self.rows.append((x, mask, choice, math.log(p_chosen)))
             if choice == 0:

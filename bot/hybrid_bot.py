@@ -307,6 +307,8 @@ class TerranHybridBot(BotAI):
             print(f"OPENING: {self.opening_name} against {self.enemy_race.name} {changes}")
         self.executor = MacroExecutor(self)
         self.dispatcher = MicroDispatcher(self)
+        with self.guard("mining"):
+            self.executor.split_opening_workers()
         # The expansion list is computed on first use and takes over 100 ms;
         # pay for it here, where no step is being timed.
         self._expansions = [(p.x, p.y) for p in self.expansion_locations_list]
@@ -375,6 +377,7 @@ class TerranHybridBot(BotAI):
             # the stance and the upgrade flags do not change that fast.
             with self.guard("micro"):
                 self._run_micro(self._state)
+                self._dodge()
             return
 
         with self.guard("micro"):

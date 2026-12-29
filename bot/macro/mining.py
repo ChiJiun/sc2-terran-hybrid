@@ -46,3 +46,33 @@ def run_to(scv: Point, edge: Point) -> Optional[Point]:
 def to_hall(scv: Point, hall: Point, hall_radius: float, scv_radius: float) -> Optional[Point]:
     """Where to run to deliver; None when it is not the moment."""
     return run_to(scv, _towards(hall, scv, hall_radius + scv_radius))
+
+
+def assign_patches(
+    workers: Sequence[tuple[int, Point]],
+    patches: Sequence[tuple[int, Point, float]],
+    cap: int = 2,
+) -> dict[int, int]:
+    """Assign each worker tag to a mineral patch tag, filling near patches first.
+
+    ``patches`` holds ``(patch_tag, patch_xy, dist_to_hall)``. Pass 1 gives every
+    patch up to 1 worker (closest patches first); pass 2 tops near patches up to
+    ``cap`` (2) workers so opening splits and steady mining maximise income.
+    """
+    if not workers or not patches:
+        return {}
+    ordered_patches = sorted(patches, key=lambda p: (p[2], p[0]))
+    remaining = list(workers)
+    assigned: dict[int, int] = {}
+    for _round in range(cap):
+        for ptag, pxy, _ in ordered_patches:
+            if not remaining:
+                return assigned
+            best_i = min(range(len(remaining)), key=lambda i: math.dist(remaining[i][1], pxy))
+            wtag, _ = remaining.pop(best_i)
+            assigned[wtag] = ptag
+    # Any surplus workers above cap * patches go to their nearest patch.
+    for wtag, wxy in remaining:
+        ptag = min(ordered_patches, key=lambda p: math.dist(wxy, p[1]))[0]
+        assigned[wtag] = ptag
+    return assigned

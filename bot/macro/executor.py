@@ -1263,6 +1263,30 @@ class MacroExecutor:
                 spare -= 1
                 worker.gather(g)
 
+    def split_opening_workers(self) -> None:
+        """Frame-0 worker split: assign all 12 starting SCVs onto the 8 patches,
+        filling near patches to 2 workers first."""
+        b = self.bot
+        halls = b.townhalls.ready
+        if not halls or not b.workers or not b.mineral_field:
+            return
+        hall = halls.first
+        hx, hy = hall.position.x, hall.position.y
+        near_fields = b.mineral_field.closer_than(10.0, hall)
+        if not near_fields:
+            return
+        by_tag = {m.tag: m for m in near_fields}
+        patches = [
+            (m.tag, (m.position.x, m.position.y), math.dist((hx, hy), (m.position.x, m.position.y)))
+            for m in near_fields
+        ]
+        workers = [(w.tag, (w.position.x, w.position.y)) for w in b.workers]
+        plan = mining.assign_patches(workers, patches, cap=2)
+        for w in b.workers:
+            target = by_tag.get(plan.get(w.tag))
+            if target is not None:
+                w.gather(target)
+
     def hurry_miners(self) -> None:
         """Keep SCVs from braking on the last steps to minerals and townhall.
 

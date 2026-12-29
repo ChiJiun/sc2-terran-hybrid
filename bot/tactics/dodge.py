@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-MARGIN = 0.4
+MARGIN = 0.65
 """How far outside the edge counts as out: units are pushed about in a crowd."""
 
 _DIRECTIONS = [(math.cos(a), math.sin(a)) for a in (2 * math.pi * k / 16 for k in range(16))]
