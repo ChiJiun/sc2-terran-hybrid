@@ -955,19 +955,53 @@ class TerranHybridBot(BotAI):
                 self._work_craft(unit, near, prey)
 
     def _lead_medivacs(self, xy: np.ndarray, fighting: np.ndarray) -> None:
-        """Keep the Medivacs with the infantry. They are moved by this rule and
-        never handed to micro, whose policy has only ever seen Marines and
-        Marauders. An attack-move makes a Medivac heal what it passes."""
+        """Keep the Medivacs with the infantry, and rescue critically wounded
+        Siege Tanks / Marauders out of fire before dropping them safely behind."""
         medivacs = self.units.of_type(UnitTypeId.MEDIVAC).tags_not_in(self.raider.ships)
         if not medivacs:
             return
         home = self._rally_point()
         dest = Point2(support_point(xy, fighting, (home.x, home.y)))
+        in_fight = bool(fighting.any())
+        threats = [
+            e for e in self.enemy_units
+            if not e.is_snapshot and e.can_be_attacked and not e.is_structure
+        ] if (in_fight or any(m.has_cargo for m in medivacs)) else []
+        patients = []
+        if in_fight:
+            for u in self.units.of_type({UnitTypeId.SIEGETANK, UnitTypeId.MARAUDER}):
+                cap = 0.38 if u.type_id == UnitTypeId.SIEGETANK else 0.32
+                if u.health_percentage < cap:
+                    patients.append(u)
+            patients.sort(key=lambda u: (0 if u.type_id == UnitTypeId.SIEGETANK else 1, u.health_percentage))
+        claimed: set[int] = set()
         for medivac in medivacs:
+            if medivac.has_cargo:
+                near_foe = any(medivac.distance_to(e) < 9.0 for e in threats)
+                if (not near_foe or medivac.distance_to(home) < 12.0) and self.in_pathing_grid(medivac.position):
+                    medivac(AbilityId.UNLOADALLAT_MEDIVAC, medivac.position)
+                    self._marching.pop(medivac.tag, None)
+                else:
+                    self._march(medivac, home, attack=False)
+                continue
             if medivac.health_percentage < MEDIVAC_RETREAT_HEALTH:
                 self._march(medivac, home, attack=False)
-            else:
-                self._march(medivac, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+                continue
+            if patients and medivac.health_percentage >= 0.45 and medivac.cargo_left >= 2:
+                pick = None
+                for p in patients:
+                    if p.tag in claimed:
+                        continue
+                    need = 4 if p.type_id == UnitTypeId.SIEGETANK else 2
+                    if medivac.cargo_left >= need and medivac.distance_to(p) < 6.5:
+                        pick = p
+                        break
+                if pick is not None:
+                    claimed.add(pick.tag)
+                    medivac(AbilityId.LOAD_MEDIVAC, pick)
+                    self._marching.pop(medivac.tag, None)
+                    continue
+            self._march(medivac, dest, attack=True, arrived=MEDIVAC_ARRIVED)
 
     def _lead_vikings(self, xy: np.ndarray, fighting: np.ndarray) -> None:
         """Vikings fly with the infantry, which covers them from the ground, and

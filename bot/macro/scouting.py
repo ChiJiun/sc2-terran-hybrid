@@ -162,6 +162,7 @@ VIKING_PREY = frozenset(
     {
         "CARRIER", "TEMPEST", "MOTHERSHIP", "VOIDRAY", "COLOSSUS",
         "BATTLECRUISER", "LIBERATOR", "LIBERATORAG", "BROODLORD",
+        "VIKINGFIGHTER", "BANSHEE", "MEDIVAC",
     }
 )
 """Big, slow, and best fought by Vikings, from further than infantry reaches."""
