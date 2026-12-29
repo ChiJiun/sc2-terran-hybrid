@@ -2,11 +2,12 @@
 
 English | [繁體中文](README.zh-TW.md)
 
-A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder and local play: **5-layer CPU ONNX decision hierarchy** (~541 KB total across all 5 live ONNX models) with a rule-based tool execution layer.
+A StarCraft II Terran bot for the [AI Arena](https://aiarena.net) ladder and local play: **5-layer CPU ONNX decision hierarchy** (~562 KB total across all 5 live ONNX models) with a rule-based tool execution layer.
 
-- **Latest Release (`v1.4.2` — First All-5-ONNX Release)**: **45/54 wins (83.3%, 3 ties, only 6 losses, 0 errors)** on the 54-game CheatMoney + CheatInsane benchmark (Linux 4.10.0 — **TvP 17/18 (94.4%)**, **TvZ 16/18 (88.9%)**, **TvT 12/18 + 3 ties**; **CheatMoney 26/27 zero losses**, **CheatInsane 19/27 = 70.4% new record**), and **11/12 wins (91.7%)** against Windows Retail 5.0.16 CheatInsane.
-- **All 5 Live ONNX Models** (`models/`, `541 KB` combined): `strategy.onnx` (43 KB, event-driven strategy trained with `winrate.onnx` TD Critic + AlphaStar KL anchor), `macro_tools.onnx` (94 KB, 1–2s tool-calling macro + active vision `HOLD_TOWER`/`SCOUT_MAP` with move-out watchpoint), `battle.onnx` (5 KB, Dueling+IPW battle tactics + 1.5s shock wakeup), `policy.onnx` (387 KB, every-4-frames Marine/Marauder micro), and `winrate.onnx` (12 KB, 1:1 balanced + temperature-calibrated full-game win rate with smooth EMA readout).
-- **One-Click Play & Watch**: `play.bat` lets you choose **1 = Play vs AI** (smooth EMA win-rate chat every 10s, toggleable) or **2 = Watch AI vs Computer** (fullscreen, fog off, smooth win-rate chat every 5s).
+- **Latest Release (`v1.4.3` — New All-Time Record & 2-Layer Calibrated Winrate)**: **46/54 wins (85.2%, 1 tie, 7 losses, 0 errors)** on the 54-game CheatMoney + CheatInsane benchmark (Linux 4.10.0 — **TvP 17/18 (94.4%)**, **TvZ 15/18 (83.3%)**, **TvT 14/18 + 1 tie (77.8%)**; **CheatMoney 26/27 (96.3%)**, **CheatInsane 20/27 (74.1%, first time reaching 20/27!)**), and **11/12 wins (91.7%)** against Windows Retail 5.0.16 CheatInsane.
+- **All 5 Live ONNX Models** (`models/`, `562 KB` combined): `strategy.onnx` (43 KB, event-driven strategy trained with `winrate.onnx` TD Critic + AlphaStar KL anchor), `macro_tools.onnx` (94 KB, 1–2s tool-calling macro + active vision `HOLD_TOWER`/`SCOUT_MAP` with move-out watchpoint), `battle.onnx` (5 KB, Dueling+IPW battle tactics + 1.5s shock wakeup), `policy.onnx` (387 KB, every-4-frames Marine/Marauder micro), and **`winrate.onnx` (33 KB, 2-layer `MLP(64,32) + Dropout(0.15)`, 50.7% opening, 0.131 Brier, 0 false surrenders, smooth EMA readout)**.
+- **Key `v1.4.3` Fixes**: Fixed `--watch` Fog-of-War (`disable_fog=False`) and `realtime=True` 4-frame throttle so spectator & human matches match training distributions; added `_balance_minerals()` so speed-mining SCVs transfer cleanly from oversaturated/mined-out bases; expanded cross-race AOE/skillshot dodge (Ravager Bile, Storm, Disruptor, Nuke, enemy Liberator Defender Zones, Reaper KD8); added `evaluation/league.py` foundation for `v1.5.0` self-play & Exploiters.
+- **One-Click Play & Watch**: `play.bat` lets you choose **1 = Play vs AI** (smooth EMA win-rate chat every 10s, toggleable) or **2 = Watch AI vs Computer** (fullscreen, Fog-of-War parity, smooth win-rate chat every 5s).
 
 ## Play against it
 
@@ -20,7 +21,7 @@ That is for Windows. On macOS, and on Linux with StarCraft II installed through 
 
 Step by step, in Chinese: [`scripts/one_click/README.md`](scripts/one_click/README.md). To watch it play the built-in AI, or to let a friend join from another computer, see [`docs/PLAYING.md`](docs/PLAYING.md).
 
-**Strength (`v1.4.2`, Linux 4.10.0 54-game CheatMoney/CheatInsane benchmark):** **45W–3T–6L (83.3%, new record)** — TvP **17/18 (94.4%)**, TvZ **16/18 (88.9%)**, TvT **12/18 + 3T**; CheatMoney **26/27 (0 losses)**, CheatInsane **19/27 (70.4%)**; plus **11/12 (91.7%)** vs Windows Retail 5.0.16 CheatInsane. Earlier baselines: v1.4.1 44/54, v1.4.0 44/54, v1.3.3 42/54, v1.3.2 37/54; 36/36 vs VeryHard; 24/24 vs 8 sneak-attack sparring bots.
+**Strength (`v1.4.3`, Linux 4.10.0 54-game CheatMoney/CheatInsane benchmark):** **46W–1T–7L (85.2%, new all-time record)** — TvP **17/18 (94.4%)**, TvZ **15/18 (83.3%)**, TvT **14/18 + 1T (77.8%)**; CheatMoney **26/27 (96.3%)**, CheatInsane **20/27 (74.1%, new record)**; plus **11/12 (91.7%)** vs Windows Retail 5.0.16 CheatInsane. Earlier baselines: v1.4.2 45/54, v1.4.1 44/54, v1.4.0 44/54, v1.3.3 42/54, v1.3.2 37/54; 36/36 vs VeryHard; 24/24 vs 8 sneak-attack sparring bots.
 
 ### ONNX Models vs Rules by Release
 
@@ -29,7 +30,8 @@ Step by step, in Chinese: [`scripts/one_click/README.md`](scripts/one_click/READ
 | **v1.3.3** | `policy.onnx` (4-frame bio micro), `winrate.onnx` (surrender) | All macro order, strategy, battle tactics, speed mining, craft micro |
 | **v1.4.0** | `macro_tools.onnx` (1–2s macro tool picker, 40 tools), `policy.onnx`, `winrate.onnx` | Strategy (30s), battle tactics (5s), opening split, storm dodge, advice features & execution |
 | **v1.4.1** | `macro_tools.onnx` (134f / 42 tools + active vision), `battle.onnx` (Dueling+IPW + 1.5s shock), `policy.onnx`, `winrate.onnx` (calibrated 51.3% opening) | Event-driven strategy, building placement, speed mining & empty-refinery/idle-SCV recovery, storm dodge, non-bio micro |
-| **v1.4.2** (latest) | **All 5 layers ONNX (`541 KB` total)**: **`strategy.onnx`** (43 KB, event-driven + `winrate.onnx` TD Critic + AlphaStar KL anchor), **`macro_tools.onnx`** (94 KB, 136f incl. `winrate_ema` & move-out spotter `SCOUT_MAP`), **`battle.onnx`** (5 KB), **`policy.onnx`** (387 KB), **`winrate.onnx`** (12 KB + smooth EMA readout) | Advice features, legality masks, building placement, speed mining & idle-SCV recovery, AOE/nuke dodge, non-bio unit micro |
+| **v1.4.2** | **All 5 layers ONNX (`541 KB`)**: `strategy.onnx` (43 KB), `macro_tools.onnx` (94 KB), `battle.onnx` (5 KB), `policy.onnx` (387 KB), `winrate.onnx` (12 KB + EMA) | Advice features, legality masks, building placement, speed mining, AOE/nuke dodge, non-bio micro |
+| **v1.4.3** (latest) | **All 5 layers ONNX (`562 KB` total)**: `strategy.onnx` (43 KB), `macro_tools.onnx` (94 KB), `battle.onnx` (5 KB), `policy.onnx` (387 KB), **`winrate.onnx` (33 KB, 2-layer `MLP(64,32) + Dropout(0.15)`, Brier 0.131, opening 50.7%)** | Advice features, legality masks, building placement, speed mining + `_balance_minerals()` SCV transfer, expanded 8-skill cross-race AOE dodge (Ravager/Storm/Disruptor/Nuke/Liberator/KD8), `--watch` Fog-of-War & `realtime=True` 4-frame parity, non-bio unit micro |
 
 ## Why this split
 
