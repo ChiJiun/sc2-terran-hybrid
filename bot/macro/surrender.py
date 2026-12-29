@@ -19,6 +19,7 @@ BROKE_FROM_SECONDS = 480.0
 HOPELESS_SUPPLY = 35.0
 EVEN_RATIO = 2.0
 """Up to this many times our army, theirs can still be beaten."""
+OVERRUN_SUPPLY = 110.0
 OVERRUN_ARMY = 35.0
 OVERRUN_RATIO = 3.5
 OVERRUN_ENEMY = 30.0
@@ -64,7 +65,8 @@ def hopeless(
     if army * EVEN_RATIO > enemy_army:
         return False
     overrun = (
-        enemy_army >= OVERRUN_ENEMY
+        supply_used < OVERRUN_SUPPLY
+        and enemy_army >= OVERRUN_ENEMY
         and army < OVERRUN_ARMY
         and army * OVERRUN_RATIO < enemy_army
     )
