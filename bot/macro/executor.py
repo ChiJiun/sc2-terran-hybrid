@@ -1319,12 +1319,19 @@ class MacroExecutor:
         edges = self._mining_edges(halls)
         busy = self._busy()
         home_minerals = [m for _, m in edges.values()]
+        fallback_minerals = home_minerals or list(getattr(b, "mineral_field", ()))
+        empty_gas = {
+            g.tag for g in getattr(b, "gas_buildings", ()) if not getattr(g, "has_vespene", True)
+        }
         for w in b.workers:
             if w.tag in busy:
                 continue
-            if not w.orders and home_minerals:
-                at = (w.position.x, w.position.y)
-                w.gather(min(home_minerals, key=lambda m: math.dist(at, (m.position.x, m.position.y))))
+            if not w.orders or (empty_gas and w.order_target in empty_gas):
+                if getattr(w, "is_carrying_resource", False):
+                    w.return_resource()
+                elif fallback_minerals:
+                    at = (w.position.x, w.position.y)
+                    w.gather(min(fallback_minerals, key=lambda m: math.dist(at, (m.position.x, m.position.y))))
                 continue
             if len(w.orders) != 1:
                 continue
@@ -1533,6 +1540,15 @@ class MacroExecutor:
                     if worker is not None:
                         worker.move(self.proxy_site)
                         self._proxy_builders.append(worker.tag)
+        if self._proxy_builders and now >= 120.0:
+            workers = {w.tag: w for w in b.workers}
+            done = [
+                t for t in self._proxy_builders
+                if t not in workers or not workers[t].is_constructing_scv
+            ]
+            for t in done:
+                self._proxy_builders.remove(t)
+            self._stand_down(workers, done)
         if not self._walkers:
             return
         workers = {w.tag: w for w in b.workers}
