@@ -83,14 +83,15 @@ def merge_datasets(paths) -> dict:
     return {k: np.concatenate([p[k] for p in parts]) for k in ("obs", "mask", "label")}
 
 
-def relabel(data: dict, radius: float) -> np.ndarray:
+def relabel(data: dict, radius: float, *, low_hp: float = 0.0, pullback_radius: float = 6.5) -> np.ndarray:
     """The teacher's labels for recorded rows, recomputed from the observations.
 
     Everything the kite rule reads is in the observation -- the unit's own
     cooldown and the offset to its nearest enemy -- so a different radius can be
     tried on data that was recorded with another one, without playing it again.
-    That this is possible at all is also the argument that the policy can
-    represent the rule.
+    When ``low_hp > 0``, units below that HP ratio also step back while on
+    cooldown against any enemy within ``pullback_radius`` (or aiming at them),
+    teaching hurt bio to pull behind the healthy frontline.
     """
     from bot.micro.actions import MicroAction
     from bot.micro.encoder import ENEMY_SLICE, VISION_RADIUS
@@ -100,8 +101,13 @@ def relabel(data: dict, radius: float) -> np.ndarray:
     e = ENEMY_SLICE.start
     dx, dy = obs[:, e].astype(np.float64), obs[:, e + 1].astype(np.float64)
     present = obs[:, e + 3 : e + 7].sum(axis=1) > 0.0
-    close = present & (np.hypot(dx, dy) * VISION_RADIUS <= radius)
+    dist = np.hypot(dx, dy) * VISION_RADIUS
+    close = present & (dist <= radius)
     back = close & (obs[:, 1] > 0.0)
+    if low_hp > 0.0:
+        aimed_at = obs[:, e + 7] > 0.5
+        hurt_pull = present & (obs[:, 0] < low_hp) & (obs[:, 1] > 0.0) & ((dist <= pullback_radius) | aimed_at)
+        back = back | hurt_pull
     labels = np.full(len(obs), int(MicroAction.ATTACK_NEAREST), dtype=np.int64)
     for i in np.flatnonzero(back):
         labels[i] = _compass(-dx[i], -dy[i])
@@ -270,6 +276,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--radius", type=float, default=None,
         help="recompute the labels from the observations with this kite radius",
     )
+    f.add_argument(
+        "--low-hp", type=float, default=0.0,
+        help="if > 0, also pull back units below this HP ratio while on weapon cooldown",
+    )
     f.add_argument("--seed", type=int, default=0)
     return p
 
@@ -311,8 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     agent = MAPPO.widened(str(Path(args.init).expanduser()), device="cpu")
     data = merge_datasets(args.data)
     if args.radius is not None:
-        fresh = relabel(data, args.radius)
-        print(f"relabelled with radius {args.radius}: {float((fresh != data['label']).mean()):.1%} of rows changed")
+        fresh = relabel(data, args.radius, low_hp=args.low_hp)
+        print(f"relabelled with radius {args.radius} (low_hp={args.low_hp}): {float((fresh != data['label']).mean()):.1%} of rows changed")
         data["label"] = fresh
     print(f"{len(data['label'])} rows; labels {np.bincount(data['label'], minlength=ACTION_DIM).tolist()}")
     agree = fit_actor(
