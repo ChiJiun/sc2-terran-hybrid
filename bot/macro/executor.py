@@ -234,6 +234,7 @@ class MacroExecutor:
         self._army_seen_at = 0.0
         self._army_seen_near: Optional[Point2] = None
         self._army_scans = 0
+        self._trade_history: list[tuple[float, float]] = []
         self._scout_sent = False
         self._patrol_sent = False
         self._walkers: dict[int, Route] = {}
@@ -522,6 +523,11 @@ class MacroExecutor:
             vikings=vikings,
             army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
             value_killed=score.killed_value_units + score.killed_value_structures,
+            recent_trade=self._recent_trade(
+                float(b.time),
+                (score.killed_value_units + score.killed_value_structures)
+                - (score.lost_minerals_army + score.lost_vespene_army),
+            ),
             engineering_bays=ready[U.ENGINEERINGBAY],
             engineering_bays_pending=self._pending(U.ENGINEERINGBAY),
             engineering_bays_idle=engineering_bays_idle,
@@ -544,6 +550,8 @@ class MacroExecutor:
             garrison_supply=float(sum(s.cargo_used for s in b.structures(U.BUNKER).ready)),
             enemy_army_supply_seen=float(self.enemy_army_supply()),
             enemy_army_supply_known=known,
+            enemy_bases=self._enemy_bases_count(),
+            enemy_high_tech=self._enemy_high_tech_count(),
             enemy_viking_tech=self.memory is not None and self.memory.has_any(VIKING_PREY_TECH),
             marines=marines,
             marauders=marauders,
@@ -762,6 +770,29 @@ class MacroExecutor:
                 cost = 1.0
             self._supply_cache[type_id] = cost
         return cost
+
+    def _recent_trade(self, now: float, net_value: float) -> float:
+        """Change in (killed - lost) over the last 60 seconds."""
+        self._trade_history.append((now, net_value))
+        cutoff = now - 60.0
+        while len(self._trade_history) > 1 and self._trade_history[1][0] <= cutoff:
+            self._trade_history.pop(0)
+        return net_value - self._trade_history[0][1]
+
+    def _enemy_bases_count(self) -> int:
+        townhalls = {
+            U.COMMANDCENTER, U.ORBITALCOMMAND, U.PLANETARYFORTRESS,
+            U.NEXUS, U.HATCHERY, U.LAIR, U.HIVE,
+        }
+        return sum(1 for s in self.bot.enemy_structures if s.type_id in townhalls)
+
+    def _enemy_high_tech_count(self) -> int:
+        high = {
+            U.HIGHTEMPLAR, U.COLOSSUS, U.DISRUPTOR, U.CARRIER, U.TEMPEST,
+            U.INFESTOR, U.VIPER, U.BROODLORD, U.LURKERMP, U.LURKERMPBURROWED,
+            U.ULTRALISK, U.GHOST, U.BATTLECRUISER,
+        }
+        return sum(1 for u in self.bot.enemy_units if u.type_id in high)
 
     def enemy_army_supply_known(self) -> float:
         """Supply of the enemy army we know of: units seen in the last two

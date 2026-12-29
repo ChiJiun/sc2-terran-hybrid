@@ -187,6 +187,9 @@ class MacroState:
     but goes nowhere."""
     enemy_army_supply_seen: float = 0.0
     enemy_army_supply_known: float = 0.0
+    enemy_bases: int = 0
+    recent_trade: float = 0.0
+    enemy_high_tech: int = 0
     enemy_viking_tech: bool = False
     """A building seen that makes Colossi, Carriers or the like possible."""
     marines: int = 0

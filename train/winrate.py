@@ -76,7 +76,10 @@ def main() -> None:
     column = {n: x[:, i] * _SCALES.get(n, 1.0) for i, n in enumerate(FEATURES)}
     t, army, enemy = column["game_seconds"], column["army_supply"], column["enemy_army_supply_known"]
     late = t >= FROM_SECONDS
-    ruled = np.array([hopeless(*row) for row in zip(t, column["supply_used"], army, enemy)])
+    ruled = np.array([
+        hopeless(ti, sup, ar, en, workers=int(wk))
+        for ti, sup, ar, en, wk in zip(t, column["supply_used"], army, enemy, column["workers"])
+    ])
     chance = unseen_chance(x, won, game)
     outcome = {int(k): float(won[game == k][0]) for k in np.unique(game)}
     lost = [k for k, w in outcome.items() if w == 0.0]
