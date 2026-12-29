@@ -371,7 +371,11 @@ class TerranHybridBot(BotAI):
                     p = float(self._winrate_model.chance(
                         features(self._state, self.planner, self.enemy_race.name, self._main_distance)
                     ))
-                    self._winrate_ema = p if self._winrate_ema is None else (0.78 * self._winrate_ema + 0.22 * p)
+                    if self._winrate_ema is None:
+                        self._winrate_ema = p
+                    else:
+                        step = max(-0.04, min(0.04, 0.15 * (p - self._winrate_ema)))
+                        self._winrate_ema = max(0.0, min(1.0, self._winrate_ema + step))
             if now_s >= self._next_winrate_chat and self._winrate_ema is not None:
                 self._next_winrate_chat = now_s + self._winrate_chat_every
                 with self.guard("winrate_chat"):
