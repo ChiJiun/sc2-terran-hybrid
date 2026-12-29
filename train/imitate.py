@@ -115,6 +115,29 @@ def relabel(data: dict, radius: float, *, low_hp: float = 0.0, pullback_radius: 
     return labels
 
 
+def overlay_low_hp(data: dict, low_hp: float, *, pullback_radius: float = 6.5) -> np.ndarray:
+    """Keep existing labels (e.g. KeepRange + ATTACK_BEST) and only override
+    wounded units on weapon cooldown to step away from the nearest enemy."""
+    from bot.micro.actions import MicroAction, compass as _compass
+    from bot.micro.encoder import ENEMY_SLICE, VISION_RADIUS
+
+    obs, mask = data["obs"], data["mask"]
+    labels = data["label"].astype(np.int64).copy()
+    e = ENEMY_SLICE.start
+    dx, dy = obs[:, e].astype(np.float64), obs[:, e + 1].astype(np.float64)
+    present = obs[:, e + 3 : e + 7].sum(axis=1) > 0.0
+    dist = np.hypot(dx, dy) * VISION_RADIUS
+    aimed_at = obs[:, e + 7] > 0.5
+    hurt_pull = (
+        present & (obs[:, 0] < low_hp) & (obs[:, 1] > 0.0)
+        & ((dist <= pullback_radius) | aimed_at)
+        & (~mask[:, int(MicroAction.STIM)])
+    )
+    for i in np.flatnonzero(hurt_pull):
+        labels[i] = _compass(-dx[i], -dy[i])
+    return labels
+
+
 def fit_actor(
     actor,
     data: dict,
@@ -323,6 +346,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.radius is not None:
         fresh = relabel(data, args.radius, low_hp=args.low_hp)
         print(f"relabelled with radius {args.radius} (low_hp={args.low_hp}): {float((fresh != data['label']).mean()):.1%} of rows changed")
+        data["label"] = fresh
+    elif args.low_hp > 0.0:
+        fresh = overlay_low_hp(data, args.low_hp)
+        print(f"overlaid low_hp={args.low_hp}: {float((fresh != data['label']).mean()):.1%} of rows changed")
         data["label"] = fresh
     print(f"{len(data['label'])} rows; labels {np.bincount(data['label'], minlength=ACTION_DIM).tolist()}")
     agree = fit_actor(
