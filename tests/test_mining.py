@@ -94,19 +94,3 @@ def test_assign_patches_fills_near_patches_to_two_first():
         assert counts[p] == 2
     for p in range(4, 8):
         assert counts[p] == 1
-
-
-def test_siege_leapfrog_keeps_half_tanks_sieged_when_enemy_nearby():
-    import numpy as np
-    from bot.tactics.siege import Dig, SiegeControl
-
-    ctrl = SiegeControl(linger=3.0)
-    tags = [1, 2, 3, 4]
-    # 4 sieged tanks at x=0, 2, 4, 6; enemy at x=25 (outside STAY_RANGE=15.5, within +10 leapfrog band)
-    xy = np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
-    enemy_xy = np.array([[25.0, 0.0]])
-    enemy_sup = np.array([10.0])
-    ctrl.update(tags, xy, [True] * 4, enemy_xy, enemy_sup, [False] * 4, now=10.0)
-    decisions = ctrl.update(tags, xy, [True] * 4, enemy_xy, enemy_sup, [False] * 4, now=14.0)
-    # Rear 2 tanks (x=0, x=2) pack up; front 2 (x=4, x=6) stay sieged covering.
-    assert decisions == [Dig.OUT, Dig.OUT, Dig.KEEP, Dig.KEEP]

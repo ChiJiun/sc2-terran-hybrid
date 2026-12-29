@@ -11,7 +11,7 @@ from enum import Enum, auto
 
 import numpy as np
 
-SIEGE_RANGE = 14.0
+SIEGE_RANGE = 13.0
 TOO_CLOSE = 3.5
 """A sieged Tank cannot shoot what stands this near to it (range 2 plus the
 radii), so it does not dig in on top of an enemy."""
@@ -99,8 +99,6 @@ class SiegeControl:
             dist = np.full((len(xy), 1), np.inf)
             enemy_supply = np.zeros(1)
         out = []
-        want_out: list[tuple[int, float]] = []
-        sieged_total = 0
         for i, tag in enumerate(tags):
             d = dist[i]
             if not sieged[i]:
@@ -111,20 +109,9 @@ class SiegeControl:
                     self._needed[tag] = now
                 out.append(Dig.IN if dig else Dig.KEEP)
                 continue
-            sieged_total += 1
             shootable = bool(((d > TOO_CLOSE) & (d <= STAY_RANGE)).any())
             if holding[i] or shootable:
                 self._needed[tag] = now
             waited = now - self._needed.setdefault(tag, now)
-            if waited > self.linger:
-                want_out.append((i, float(d.min())))
-            out.append(Dig.KEEP)
-        if want_out:
-            # Leapfrog when enemies are nearby: unsiege at most half the sieged
-            # tanks at once (furthest from the enemy first) so the rest cover them.
-            enemy_near = any(d_min < STAY_RANGE + 10.0 for _, d_min in want_out)
-            limit = max(1, sieged_total // 2) if (enemy_near and sieged_total >= 2) else len(want_out)
-            want_out.sort(key=lambda item: -item[1])
-            for idx, _ in want_out[:limit]:
-                out[idx] = Dig.OUT
+            out.append(Dig.OUT if waited > self.linger else Dig.KEEP)
         return out
