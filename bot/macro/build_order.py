@@ -690,7 +690,7 @@ LEAVE_FROM_SUPPLY = 4.0
 """Two Adepts."""
 LOOK_AGAIN_SECONDS = 30.0
 
-AGAINST: dict[str, str] = {"Terran": "mech"}
+AGAINST: dict[str, str] = {"Terran": "mech_air"}
 """What ``auto`` plays against each race, where measurements told two ways to
 play apart (docs/reports/macro.md); the standard game against the others."""
 
