@@ -412,7 +412,7 @@ def _run_local(
             return orig_launch(self)
 
         SC2Process._launch = _fullscreen_launch
-        os.environ.setdefault("SHOW_WINRATE_CHAT", "10")
+        os.environ.setdefault("SHOW_WINRATE_CHAT", "5")
         realtime = True
 
     bot = Bot(Race.Terran, TerranHybridBot(surrenders=versus_human or watch))

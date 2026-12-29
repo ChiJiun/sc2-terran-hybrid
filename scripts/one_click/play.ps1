@@ -138,7 +138,7 @@ try {
     if (-not $Race) {
         Say '要玩哪種模式？'
         Write-Host '  1 = 你親自跟 AI 對打（預設）'
-        Write-Host '  2 = 觀戰：看 AI 打內建電腦（全螢幕上帝視角＋每 10 秒報 ONNX 勝率）'
+        Write-Host '  2 = 觀戰：看 AI 打內建電腦（全螢幕上帝視角＋可選每 5 秒報 ONNX 勝率）'
         do { $mode = Ask '輸入 1 或 2，直接按 Enter 是 1' } until ($mode -in '', '1', '2')
         $Watch = ($mode -eq '2')
         if ($Watch) {
@@ -168,9 +168,12 @@ try {
     }
     elseif (-not (Test-Map $Map)) { throw "找不到地圖 $Map。可以用的有：$($Have -join '、')" }
     Say "地圖：$(if ($Maps[$Map]) { $Maps[$Map] } else { $Map })"
+    $WinrateSec = if ($Watch) { '5' } else { '10' }
+    $showWr = Ask "要在遊戲訊息每 $WinrateSec 秒顯示 ONNX 預測勝率嗎？(Y/n，直接按 Enter 開啟)"
+    $env:SHOW_WINRATE_CHAT = if ($showWr -in 'n', 'no', '0') { '0' } else { $WinrateSec }
     Say '開始載入，可能要一兩分鐘。'
     if ($Watch) {
-        Write-Host "觀戰模式：我們的 AI vs $Difficulty $Race（全螢幕無迷霧＋每 10 秒報勝率）。"
+        Write-Host "觀戰模式：我們的 AI vs $Difficulty $Race（全螢幕無迷霧）。"
         $Replay = Join-Path $Root "replays\$(Get-Date -Format 'yyyy-MM-dd_HHmmss')_AI-vs-$Difficulty-$Race_$Map.SC2Replay"
         & $Py run.py --watch --map $Map --race $Race --difficulty $Difficulty --micro rl --replay $Replay
     }

@@ -275,12 +275,14 @@ class TerranHybridBot(BotAI):
         self.strategist: Optional[Strategist] = None
         self.tool_picker: Optional[ToolPicker] = None
         self._main_distance = 0.0
-        raw_chat = os.environ.get("SHOW_WINRATE_CHAT", "").strip()
-        if raw_chat:
-            self._winrate_chat_every = 10.0 if raw_chat == "1" else max(0.0, float(raw_chat))
+        raw_chat = os.environ.get("SHOW_WINRATE_CHAT", "").strip().lower()
+        if raw_chat in _DISABLE_VALUES:
+            self._winrate_chat_every = 0.0
+        elif raw_chat:
+            self._winrate_chat_every = 5.0 if raw_chat == "1" else max(0.0, float(raw_chat))
         else:
-            # Against a human (one-click zip / --human), report ONNX win rate every 30s.
-            self._winrate_chat_every = 30.0 if surrenders else 0.0
+            # Against a human (one-click zip / --human), report ONNX win rate every 10s.
+            self._winrate_chat_every = 10.0 if surrenders else 0.0
         self._next_winrate_chat = self._winrate_chat_every
         self._winrate_model: Optional[WinRate] = None
 
