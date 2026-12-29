@@ -101,8 +101,8 @@ def test_macro_tools_rl_update_and_export(tmp_path: Path):
             picker.plan(state, planner, "Zerg", 120.0, rule_intents)
         picker.save_game(str(rec_dir / f"g{i}.npz"), won=won, race="Zerg")
 
-    x, masks, actions, log_p, won = load_games(str(rec_dir))
-    updated, report = update(base, x, masks, actions, log_p, won, epochs=3, lr=1e-3)
+    x, masks, actions, log_p, won, game_ids = load_games(str(rec_dir))
+    updated, report = update(base, x, masks, actions, log_p, won, game_ids=game_ids, epochs=3, lr=1e-3)
     assert report["rows"] == len(actions)
     onnx_path = tmp_path / "rl_tools.onnx"
     export_macro_tools(updated, onnx_path)
