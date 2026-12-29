@@ -1731,6 +1731,11 @@ class MacroExecutor:
             p for p in expansions
             if not any(math.hypot(p[0] - h.x, p[1] - h.y) < 10.0 for h in halls)
         ]
+        # Always include a move-out watchpoint just outside the enemy natural so
+        # a 2-base timing push is spotted the moment it leaves home.
+        if self.enemy_natural is not None:
+            watch = self.enemy_natural.towards(self.bot.start_location, 14.0)
+            spots.insert(0, (float(watch.x), float(watch.y)))
         if not spots:
             return
         need_next = self._map_scout_goal is None or (now - self._map_scout_since > 25.0)

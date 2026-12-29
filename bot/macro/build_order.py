@@ -879,10 +879,10 @@ class MacroPlanner:
             intents.append(Intent.HOLD_TOWER)
         if (
             s.map_scout_ready
-            and s.marines >= 10
+            and s.marines >= 6
             and not s.enemy_in_our_base
-            and s.enemy_army_unseen_seconds >= 45.0
-            and s.game_seconds >= 210.0
+            and s.enemy_army_unseen_seconds >= 25.0
+            and s.game_seconds >= 180.0
         ):
             intents.append(Intent.SCOUT_MAP)
 
