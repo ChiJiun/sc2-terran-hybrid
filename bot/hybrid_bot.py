@@ -285,6 +285,8 @@ class TerranHybridBot(BotAI):
             self._winrate_chat_every = 10.0 if surrenders else 0.0
         self._next_winrate_chat = self._winrate_chat_every
         self._winrate_model: Optional[WinRate] = None
+        self._winrate_ema: Optional[float] = None
+        self._winrate_ema_at = -1e9
 
     # ------------------------------------------------------------------
 
@@ -361,14 +363,19 @@ class TerranHybridBot(BotAI):
             self._winrate_chat_every > 0
             and self._winrate_model is not None
             and self._state is not None
-            and float(self.time) >= self._next_winrate_chat
         ):
-            self._next_winrate_chat = float(self.time) + self._winrate_chat_every
-            with self.guard("winrate_chat"):
-                p = float(self._winrate_model.chance(
-                    features(self._state, self.planner, self.enemy_race.name, self._main_distance)
-                ))
-                await self.chat_send(f"WinRate(ONNX): {p * 100:.1f}%")
+            now_s = float(self.time)
+            if now_s - self._winrate_ema_at >= 1.0:
+                self._winrate_ema_at = now_s
+                with self.guard("winrate_chat"):
+                    p = float(self._winrate_model.chance(
+                        features(self._state, self.planner, self.enemy_race.name, self._main_distance)
+                    ))
+                    self._winrate_ema = p if self._winrate_ema is None else (0.78 * self._winrate_ema + 0.22 * p)
+            if now_s >= self._next_winrate_chat and self._winrate_ema is not None:
+                self._next_winrate_chat = now_s + self._winrate_chat_every
+                with self.guard("winrate_chat"):
+                    await self.chat_send(f"WinRate(ONNX): {self._winrate_ema * 100:.1f}%")
 
         with self.guard("mining"):
             # First, so that whatever else an SCV is told this step replaces it.
