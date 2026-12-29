@@ -235,6 +235,8 @@ class MacroExecutor:
         self._army_seen_near: Optional[Point2] = None
         self._army_scans = 0
         self._trade_history: list[tuple[float, float]] = []
+        self._worker_history: list[tuple[float, float]] = []
+        self._army_history: list[tuple[float, float]] = []
         self._scout_sent = False
         self._patrol_sent = False
         self._walkers: dict[int, Route] = {}
@@ -528,10 +530,15 @@ class MacroExecutor:
             vikings=vikings,
             army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
             value_killed=score.killed_value_units + score.killed_value_structures,
-            recent_trade=self._recent_trade(
+            recent_trade=self._sliding_delta(
+                self._trade_history,
                 float(b.time),
                 (score.killed_value_units + score.killed_value_structures)
                 - (score.lost_minerals_army + score.lost_vespene_army),
+            ),
+            worker_delta=self._sliding_delta(self._worker_history, float(b.time), float(b.workers.amount)),
+            army_delta=self._sliding_delta(
+                self._army_history, float(b.time), marines * 1.0 + marauders * 2.0 + vehicle_supply
             ),
             engineering_bays=ready[U.ENGINEERINGBAY],
             engineering_bays_pending=self._pending(U.ENGINEERINGBAY),
@@ -778,13 +785,14 @@ class MacroExecutor:
             self._supply_cache[type_id] = cost
         return cost
 
-    def _recent_trade(self, now: float, net_value: float) -> float:
-        """Change in (killed - lost) over the last 60 seconds."""
-        self._trade_history.append((now, net_value))
-        cutoff = now - 60.0
-        while len(self._trade_history) > 1 and self._trade_history[1][0] <= cutoff:
-            self._trade_history.pop(0)
-        return net_value - self._trade_history[0][1]
+    @staticmethod
+    def _sliding_delta(history: list[tuple[float, float]], now: float, value: float, window: float = 60.0) -> float:
+        """Change in ``value`` over the last ``window`` seconds."""
+        history.append((now, value))
+        cutoff = now - window
+        while len(history) > 1 and history[1][0] <= cutoff:
+            history.pop(0)
+        return value - history[0][1]
 
     def _enemy_bases_count(self) -> int:
         townhalls = {

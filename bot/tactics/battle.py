@@ -133,12 +133,31 @@ class BattleChoice:
         self.rows: list[tuple[float, np.ndarray, np.ndarray, int, float]] = []
         self.scores: list[tuple[float, float, float]] = []
         self._until = -math.inf
+        self._decided_at = -math.inf
+        self._last_health = 1.0
+        self._last_enemy = 0.0
+        self._last_guns = 0.0
         self._choice = RULES
+
+    def _battle_shock(self, battle: Battle, now: float) -> bool:
+        """Wake early if a fight suddenly turns (ambush, storm/baneling hit, new tanks)."""
+        if now - self._decided_at < 1.5:
+            return False
+        enemy_now = battle.enemy_ground + battle.enemy_air
+        return (
+            (self._last_health - battle.health >= 0.25)
+            or (enemy_now - self._last_enemy >= 12.0)
+            or (battle.guns > self._last_guns)
+        )
 
     def pick(self, battle: Battle, *, at_home: bool, now: float) -> int:
         mask = legal(battle, at_home=at_home)
-        if now < self._until and mask[self._choice]:
+        if now < self._until and mask[self._choice] and not self._battle_shock(battle, now):
             return self._choice
+        self._decided_at = now
+        self._last_health = battle.health
+        self._last_enemy = battle.enemy_ground + battle.enemy_air
+        self._last_guns = battle.guns
         self._until = now + DECIDE_EVERY_SECONDS
         x = encode(battle)
         p = np.zeros(len(OPTIONS))

@@ -165,6 +165,10 @@ class MacroState:
     army_value_lost: float = 0.0
     """Minerals and gas of all army units lost so far, and of all we killed."""
     value_killed: float = 0.0
+    worker_delta: float = 0.0
+    """Change in our worker count over the last 60 seconds."""
+    army_delta: float = 0.0
+    """Change in our army supply over the last 60 seconds."""
     medivacs: int = 0
     can_drop: bool = False
     """Whether Medivacs and Marines stand ready for a drop."""
