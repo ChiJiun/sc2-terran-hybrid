@@ -70,26 +70,55 @@ def load(folders: list[str]) -> Choices:
     return Choices(*(np.concatenate(column) for column in zip(*parts)))
 
 
-def fit(data: Choices, *, hidden: int = 48, epochs: int = 300, decay: float = 1e-3,
+def fit(data: Choices, *, hidden: int = 32, epochs: int = 60, decay: float = 5e-2,
+        adv_decay: float = 0.5, margin: float = 0.15, ipw_cap: float = 5.0,
         seed: int = 0) -> BattleNet:
+    """Dueling advantage fit Q(x, a) = V(x) + A(x, a) with A(x, RULES) = 0.
+
+    Uses capped inverse-propensity weighting and a conservative margin on
+    non-rule actions to prevent off-policy overestimation (winner's curse),
+    then folds V + A back into a standard 2-layer BattleNet for ONNX export.
+    """
     torch.manual_seed(seed)
-    net = nn.Sequential(nn.Linear(len(FEATURES), hidden), nn.Tanh(), nn.Linear(hidden, len(OPTIONS)))
+    enc = nn.Sequential(nn.Linear(len(FEATURES), hidden), nn.Tanh())
+    v_head = nn.Linear(hidden, 1)
+    a_head = nn.Linear(hidden, len(OPTIONS))
     x = torch.as_tensor(data.x, dtype=torch.float32)
     choice = torch.as_tensor(data.choice, dtype=torch.long)
     gain = torch.as_tensor(data.gain, dtype=torch.float32)
-    optim = torch.optim.AdamW(net.parameters(), lr=3e-3, weight_decay=decay)
+    weights = torch.as_tensor(
+        np.minimum(1.0 / np.maximum(data.p, 0.05), ipw_cap), dtype=torch.float32
+    )
+    weights = weights / weights.mean()
+    optim = torch.optim.AdamW([
+        {"params": list(enc.parameters()) + list(v_head.parameters()), "weight_decay": decay},
+        {"params": a_head.parameters(), "weight_decay": adv_decay},
+    ], lr=3e-3)
     for _ in range(epochs):
         for rows in torch.randperm(len(x)).split(512):
-            told = net(x[rows]).gather(1, choice[rows, None])[:, 0]
-            loss = nn.functional.smooth_l1_loss(told, gain[rows])
+            h = enc(x[rows])
+            a = a_head(h)
+            a = a - a[:, RULES : RULES + 1]
+            q = v_head(h) + a
+            told = q.gather(1, choice[rows, None])[:, 0]
+            loss = (
+                nn.functional.smooth_l1_loss(told, gain[rows], reduction="none") * weights[rows]
+            ).mean()
             optim.zero_grad()
             loss.backward()
             optim.step()
-    first, last = net[0], net[2]
-    return BattleNet({
-        "w1": first.weight.detach().numpy().T.copy(), "b1": first.bias.detach().numpy().copy(),
-        "w2": last.weight.detach().numpy().T.copy(), "b2": last.bias.detach().numpy().copy(),
-    })
+    with torch.no_grad():
+        w1 = enc[0].weight.detach().numpy().T.copy()
+        b1 = enc[0].bias.detach().numpy().copy()
+        vw, vb = v_head.weight.detach().numpy().T, v_head.bias.detach().numpy()
+        aw, ab = a_head.weight.detach().numpy().T, a_head.bias.detach().numpy()
+        aw = aw - aw[:, RULES : RULES + 1]
+        ab = ab - ab[RULES : RULES + 1]
+        ab_m = ab.copy()
+        for i in range(len(OPTIONS)):
+            if i != RULES:
+                ab_m[i] -= margin
+        return BattleNet({"w1": w1, "b1": b1, "w2": (vw + aw).copy(), "b2": (vb + ab_m).copy()})
 
 
 def value(data: Choices, picks: np.ndarray) -> float:

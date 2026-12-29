@@ -68,11 +68,11 @@ def _play_one(task: dict) -> dict:
     from sc2.main import run_game
     from sc2.maps import Map
     from sc2.player import Bot, Computer
-    from bot.hybrid_bot import HybridBot
+    from bot.hybrid_bot import TerranHybridBot
 
     t0 = time.perf_counter()
     try:
-        bot = HybridBot(micro_mode="rl", surrenders=True)
+        bot = TerranHybridBot(micro_mode="rl", surrenders=True)
         result = run_game(
             Map(Path(task["map_path"])),
             [
@@ -140,10 +140,20 @@ def main() -> int:
     print(f"=== Retail 5.0.16 bench: jobs={args.jobs}, games={args.games}, diff={args.difficulty}, win={args.width}x{args.height} ===", flush=True)
     t_start = time.perf_counter()
     results = []
+    pending = list(tasks)
+    free_slots = list(range(args.jobs))
+    in_flight: dict = {}
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        futs = [pool.submit(_play_one, t) for t in tasks]
-        for f in as_completed(futs):
-            r = f.result()
+        while pending or in_flight:
+            while pending and free_slots:
+                slot = free_slots.pop(0)
+                t = pending.pop(0)
+                t["slot"] = slot
+                in_flight[pool.submit(_play_one, t)] = slot
+            done = next(as_completed(list(in_flight)))
+            slot = in_flight.pop(done)
+            free_slots.append(slot)
+            r = done.result()
             results.append(r)
             status = r["result"] if not r["error"] else f"ERR({r['error']})"
             print(
