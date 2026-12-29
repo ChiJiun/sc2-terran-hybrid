@@ -564,6 +564,7 @@ class MacroExecutor:
             enemy_army_supply_known=known,
             enemy_bases=self._enemy_bases_count(),
             enemy_high_tech=self._enemy_high_tech_count(),
+            **self._enemy_intel_summary(),
             enemy_viking_tech=self.memory is not None and self.memory.has_any(VIKING_PREY_TECH),
             marines=marines,
             marauders=marauders,
@@ -808,6 +809,52 @@ class MacroExecutor:
             U.ULTRALISK, U.GHOST, U.BATTLECRUISER,
         }
         return sum(1 for u in self.bot.enemy_units if u.type_id in high)
+
+    def _enemy_intel_summary(self) -> dict[str, int]:
+        """Pro-level scouting summary from visible/remembered enemy units & structures."""
+        b = self.bot
+        atk_lvl = 0
+        arm_lvl = 0
+        workers_seen = 0
+        for u in b.enemy_units:
+            if u.is_snapshot:
+                continue
+            if u.type_id in _ENEMY_WORKERS:
+                workers_seen += 1
+            elif not u.is_structure:
+                atk_lvl = max(atk_lvl, int(getattr(u, "attack_upgrade_level", 0)))
+                arm_lvl = max(arm_lvl, int(getattr(u, "armor_upgrade_level", 0)))
+        self._max_enemy_atk = max(getattr(self, "_max_enemy_atk", 0), atk_lvl)
+        self._max_enemy_arm = max(getattr(self, "_max_enemy_arm", 0), arm_lvl)
+
+        gas_types = {U.REFINERY, U.REFINERYRICH, U.ASSIMILATOR, U.ASSIMILATORRICH, U.EXTRACTOR, U.EXTRACTORRICH}
+        prod_types = {
+            U.BARRACKS, U.FACTORY, U.STARPORT, U.GATEWAY, U.WARPGATE,
+            U.ROBOTICSFACILITY, U.STARGATE, U.HATCHERY, U.LAIR, U.HIVE,
+        }
+        tech_types = {
+            U.TWILIGHTCOUNCIL, U.DARKSHRINE, U.TEMPLARARCHIVE, U.ROBOTICSBAY, U.FLEETBEACON,
+            U.BANELINGNEST, U.ROACHWARREN, U.HYDRALISKDEN, U.SPIRE, U.GREATERSPIRE,
+            U.INFESTATIONPIT, U.LURKERDENMP, U.ULTRALISKCAVERN,
+            U.ARMORY, U.GHOSTACADEMY, U.FUSIONCORE,
+        }
+        refineries = prod = tech = 0
+        for s in b.enemy_structures:
+            tid = s.type_id
+            if tid in gas_types:
+                refineries += 1
+            elif tid in prod_types:
+                prod += 1
+            elif tid in tech_types:
+                tech += 1
+        return {
+            "enemy_attack_upgrade": self._max_enemy_atk,
+            "enemy_armor_upgrade": self._max_enemy_arm,
+            "enemy_workers_seen": workers_seen,
+            "enemy_refineries": refineries,
+            "enemy_prod_buildings": prod,
+            "enemy_tech_buildings": tech,
+        }
 
     def enemy_army_supply_known(self) -> float:
         """Supply of the enemy army we know of: units seen in the last two

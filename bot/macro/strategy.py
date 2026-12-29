@@ -72,6 +72,9 @@ FEATURES: tuple[str, ...] = (
     "distance", "attacking", "rush_active", "makes_tanks", "makes_mech", "in_opening",
     *(f"rule_{head}_{o}" for head, options in HEADS.items() if head not in NOTHING_ELSE for o in options[1:]),
     "enemy_bases", "recent_trade", "enemy_high_tech", "worker_delta", "army_delta",
+    "enemy_attack_upgrade", "enemy_armor_upgrade", "enemy_workers_seen",
+    "enemy_refineries", "enemy_prod_buildings", "enemy_tech_buildings",
+    "saturation_ratio", "bank_ratio",
 )
 """New ones go at the end; models and games from before them can go on."""
 
@@ -121,6 +124,14 @@ def features(
         float(s.enemy_high_tech) / 10.0,
         float(s.worker_delta) / 20.0 + 1.5,
         float(s.army_delta) / 50.0 + 1.5,
+        float(s.enemy_attack_upgrade) / 3.0,
+        float(s.enemy_armor_upgrade) / 3.0,
+        float(s.enemy_workers_seen) / 40.0,
+        float(s.enemy_refineries) / 6.0,
+        float(s.enemy_prod_buildings) / 10.0,
+        float(s.enemy_tech_buildings) / 4.0,
+        float(s.workers) / max(1.0, float(s.ideal_workers or (s.bases * 22) or 16)),
+        float(s.minerals + s.vespene) / max(200.0, float(s.supply_used) * 25.0),
     ]
     return np.clip(np.array(row, dtype=np.float32), 0.0, 3.0)
 

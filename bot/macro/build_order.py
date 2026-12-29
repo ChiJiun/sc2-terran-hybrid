@@ -198,6 +198,12 @@ class MacroState:
     enemy_bases: int = 0
     recent_trade: float = 0.0
     enemy_high_tech: int = 0
+    enemy_attack_upgrade: int = 0
+    enemy_armor_upgrade: int = 0
+    enemy_workers_seen: int = 0
+    enemy_refineries: int = 0
+    enemy_prod_buildings: int = 0
+    enemy_tech_buildings: int = 0
     enemy_viking_tech: bool = False
     """A building seen that makes Colossi, Carriers or the like possible."""
     marines: int = 0
