@@ -163,26 +163,50 @@ def per_head(advantage: torch.Tensor, free: torch.Tensor) -> torch.Tensor:
     return out / ((out ** 2).sum() / free.sum().clamp(min=1)).sqrt().clamp(min=1e-6)
 
 
-def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: float = 3e-3, epochs: int = 100, clip: float = 0.5,
-           entropy: float = 0.003, max_kl: float = 0.1, trace: float = TRACE) -> tuple[StrategyNet, dict[str, float]]:
+def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: float = 2e-3, epochs: int = 80, clip: float = 0.2,
+           entropy: float = 0.003, max_kl: float = 0.03, trace: float = TRACE,
+           winrate_model=None, kl_beta: float = 0.08) -> tuple[StrategyNet, dict[str, float]]:
     """One improvement step from games played by ``net``, or by models close to
-    it: what ``net`` would do more often than they did counts for more."""
+    it: what ``net`` would do more often than they did counts for more.
+
+    When ``winrate_model`` is supplied, uses calibrated ``winrate.onnx`` as the
+    TD(lambda) Critic instead of fitting a noisy linear model on a small batch.
+    Adds an AlphaStar-style KL anchor toward the rule-advice prior (``kl_beta``)
+    so heads only deviate from rules when backed by consistent advantage.
+    """
     free = torch.stack([m.sum(1) > 1 for m in g.masks.split(SIZES, dim=1)], 1).float()
-    advantage = per_head(credit(expected_result(g, earlier), g, trace), free)
+    if winrate_model is not None:
+        chance = torch.tensor(winrate_model.chance(g.x.numpy()), dtype=torch.float32)
+    else:
+        chance = expected_result(g, earlier)
+    advantage = per_head(credit(chance, g, trace), free)
     model = Trainable(net)
+    prior_model = Trainable(StrategyNet.fresh(decides=net.decides))
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     with torch.no_grad():
         start = model(g.x, g.masks, g.choice)[0]
+        prior_parts = [torch.log_softmax(p, dim=1) for p in prior_model.logits(g.x, g.masks).split(SIZES, dim=1)]
+        prior_probs = [lp.exp() for lp in prior_parts]
     weight = (start.sum(1) - g.log_p).exp().clamp(max=2.0)
     kl = 0.0
     for epoch in range(epochs):
-        log_p, spread = model(g.x, g.masks, g.choice)
+        logits_all = model.logits(g.x, g.masks)
+        log_p_list, spread, kl_prior = [], 0.0, 0.0
+        for head, part in enumerate(logits_all.split(SIZES, dim=1)):
+            each = torch.log_softmax(part, dim=1)
+            log_p_list.append(each.gather(1, g.choice[:, head:head + 1]).squeeze(1))
+            spread = spread - (each.exp() * each.clamp(min=-30)).sum(1)
+            if kl_beta > 0.0:
+                kl_prior = kl_prior + (prior_probs[head] * (prior_parts[head] - each).clamp(-30, 30)).sum(1)
+        log_p = torch.stack(log_p_list, 1)
         kl = float((weight * (start - log_p).sum(1)).detach().mean())
         if kl > max_kl:
             break
         ratio = (log_p - start).exp()
         gain = torch.minimum(ratio * advantage, ratio.clamp(1 - clip, 1 + clip) * advantage).sum(1)
         loss = -(weight * gain).mean() - entropy * spread.mean()
+        if kl_beta > 0.0:
+            loss = loss + kl_beta * kl_prior.mean()
         opt.zero_grad()
         loss.backward()
         nn.utils.clip_grad_norm_(model.parameters(), 0.5)
@@ -310,6 +334,8 @@ def main() -> None:
     step.add_argument("out")
     step.add_argument("games", type=Path, nargs="+", help="games of this model, or of ones close to it")
     step.add_argument("--earlier", type=Path, nargs="+", default=[], help="games of older models, only to judge positions by")
+    step.add_argument("--winrate-critic", type=str, default="", help="calibrated winrate.onnx for TD(lambda) Critic")
+    step.add_argument("--kl-beta", type=float, default=0.08, help="AlphaStar KL anchor weight to rule-advice prior")
     args = parser.parse_args()
     if args.command == "fresh":
         StrategyNet.fresh().save(args.out)
@@ -330,7 +356,15 @@ def main() -> None:
                     print(f"{name:6} {head:7} {mean:.0%} | " + ", ".join(f"{o} {r:.0%} of {n}" for o, (r, n) in right.items()))
         return
     games = load_games(*args.games)
-    net, report = update(StrategyNet.load(args.model), games, load_games(*args.earlier) if args.earlier else None)
+    critic = None
+    if args.winrate_critic:
+        from bot.macro.winrate import WinRate
+        critic = WinRate.load(args.winrate_critic)
+    net, report = update(
+        StrategyNet.load(args.model), games,
+        load_games(*args.earlier) if args.earlier else None,
+        winrate_model=critic, kl_beta=args.kl_beta,
+    )
     net.save(args.out)
     print(" ".join(f"{k}={v:.3g}" for k, v in report.items()))
     at = 0
