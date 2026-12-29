@@ -11,6 +11,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import os
 import sys
 import time
@@ -24,6 +25,97 @@ if str(ROOT) not in sys.path:
 DEFAULT_SC2PATH = r"D:\ProgramData\StarCraft II"
 DEFAULT_MAPS = ("AutomatonLE", "KairosJunctionLE", "BlueshiftLE")
 DEFAULT_RACES = ("Terran", "Protoss", "Zerg")
+
+ULTRA_LOW_OVERRIDES: dict[str, str] = {
+    "ambientenvironmentmap": "false",
+    "creepnormalmap": "false",
+    "creepQuality": "0",
+    "creepselfshadow": "false",
+    "creeptrans": "false",
+    "creepUseGroundNormalTexture": "false",
+    "foliagedensity": "0.000000",
+    "foliagequality": "0",
+    "frameratecap": "5",
+    "frameratecapglue": "5",
+    "GraphicsOptionEffectsDetail": "0",
+    "GraphicsOptionLightingQuality": "0",
+    "GraphicsOptionModelQuality": "0",
+    "GraphicsOptionOverallQualityVer7[21]": "0",
+    "GraphicsOptionPhysicsQuality": "0",
+    "GraphicsOptionPortraits": "0",
+    "GraphicsOptionPostProcessing": "0",
+    "GraphicsOptionReflections": "0",
+    "GraphicsOptionShaderDetail": "0",
+    "GraphicsOptionShadowQuality": "0",
+    "GraphicsOptionSSAO": "0",
+    "GraphicsOptionTerrainQuality": "0",
+    "GraphicsOptionTextureQuality[2]": "0",
+    "lightingLevel": "0",
+    "localShadows": "false",
+    "particlelod": "0",
+    "particleobjects": "0.000000",
+    "particleterrain": "0.000000",
+    "physicsClothEnabled": "false",
+    "physicsdensity": "0",
+    "physicsMaxComplexRagdolls": "0",
+    "physicsRagdollsEnabled": "false",
+    "ribbonlod": "0",
+    "shadowmapsize": "256",
+    "soundchannels": "16",
+    "SoundQuality": "0",
+    "splatlod": "0",
+    "TerrainTextureSize": "128",
+    "texQualityLevel": "0",
+    "treadlod": "0",
+    "waterrendertargetsize": "256",
+}
+
+
+def _find_variables_txt() -> Path | None:
+    home = Path.home()
+    for rel in (
+        Path("OneDrive") / "文件" / "StarCraft II" / "Variables.txt",
+        Path("OneDrive") / "Documents" / "StarCraft II" / "Variables.txt",
+        Path("Documents") / "StarCraft II" / "Variables.txt",
+    ):
+        p = home / rel
+        if p.exists():
+            return p
+    return None
+
+
+@contextmanager
+def _ultra_low_graphics(enabled: bool):
+    """Temporarily switch Variables.txt to ultra-low graphics and restore on exit."""
+    if not enabled:
+        yield
+        return
+    path = _find_variables_txt()
+    if path is None:
+        yield
+        return
+    original = path.read_bytes()
+    try:
+        lines = original.decode("utf-8", errors="replace").splitlines()
+        seen: set[str] = set()
+        out: list[str] = []
+        for line in lines:
+            if "=" in line:
+                k, _ = line.split("=", 1)
+                if k in ULTRA_LOW_OVERRIDES:
+                    out.append(f"{k}={ULTRA_LOW_OVERRIDES[k]}")
+                    seen.add(k)
+                    continue
+            out.append(line)
+        for k, v in ULTRA_LOW_OVERRIDES.items():
+            if k not in seen:
+                out.append(f"{k}={v}")
+        path.write_text("\r\n".join(out) + "\r\n", encoding="utf-8")
+        print(f"Applied ultra-low graphics overrides to {path} (will auto-restore on exit)", flush=True)
+        yield
+    finally:
+        path.write_bytes(original)
+        print(f"Restored original {path}", flush=True)
 
 
 def _find_map(name: str) -> Path:
@@ -114,6 +206,7 @@ def main() -> int:
     ap.add_argument("--height", type=int, default=240)
     ap.add_argument("--sc2path", default=os.environ.get("SC2PATH", DEFAULT_SC2PATH))
     ap.add_argument("--record-dir", default="", help="optional STRATEGY_RECORD directory")
+    ap.add_argument("--keep-gfx", action="store_true", help="do not override Variables.txt to ultra-low")
     args = ap.parse_args()
 
     if args.record_dir:
@@ -143,7 +236,7 @@ def main() -> int:
     pending = list(tasks)
     free_slots = list(range(args.jobs))
     in_flight: dict = {}
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+    with _ultra_low_graphics(not args.keep_gfx), ProcessPoolExecutor(max_workers=args.jobs) as pool:
         while pending or in_flight:
             while pending and free_slots:
                 slot = free_slots.pop(0)
