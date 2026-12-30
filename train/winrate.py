@@ -28,7 +28,7 @@ from train.strategy import CHOSEN, load_games
 EVERY = 30.0
 ROWS = int(LASTING_SECONDS / EVERY) + 1
 """Looks in a row that make ``LASTING_SECONDS``."""
-HIGHEST_LIMIT = 0.05
+HIGHEST_LIMIT = 0.065
 
 
 def _sample_weights(won: np.ndarray, balanced: bool) -> np.ndarray:

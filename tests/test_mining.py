@@ -94,3 +94,57 @@ def test_assign_patches_fills_near_patches_to_two_first():
         assert counts[p] == 2
     for p in range(4, 8):
         assert counts[p] == 1
+
+
+def test_refineries_rebalance_four_and_two_to_three_and_three():
+    pytest.importorskip("sc2")
+    from sc2.position import Point2
+    from bot.macro.executor import MacroExecutor
+
+    class Many(list):
+        amount = property(len)
+        ready = property(lambda self: self)
+
+        def closer_than(self, radius, pos):
+            return Many([m for m in self if m.position.distance_to(pos.position) <= radius])
+
+        def closest_to(self, unit):
+            return min(self, key=lambda m: m.position.distance_to(unit.position))
+
+    sent_min, sent_gas = [], []
+    p0 = Point2((10.0, 10.0))
+    # 4 hurried SCVs on gas1 (tag=101), 2 on gas2 (tag=102), 16 on minerals (tag=5)
+    workers = Many()
+    for i in range(4):
+        workers.append(SimpleNamespace(
+            tag=i, position=p0, order_target=p0, orders=[SimpleNamespace(target=p0), SimpleNamespace(target=101)],
+            is_carrying_resource=False, is_carrying_vespene=False,
+            distance_to=lambda g, i=i: float(i),
+            gather=lambda target, i=i: (sent_gas if target.tag in (101, 102) else sent_min).append((i, target.tag)),
+        ))
+    for i in range(4, 6):
+        workers.append(SimpleNamespace(
+            tag=i, position=p0, order_target=102, orders=[SimpleNamespace(target=102)],
+            is_carrying_resource=False, is_carrying_vespene=False,
+            distance_to=lambda g, i=i: float(i),
+            gather=lambda target, i=i: (sent_gas if target.tag in (101, 102) else sent_min).append((i, target.tag)),
+        ))
+    for i in range(6, 22):
+        workers.append(SimpleNamespace(
+            tag=i, position=p0, order_target=p0, orders=[SimpleNamespace(target=p0), SimpleNamespace(target=5)],
+            is_carrying_resource=False, is_carrying_vespene=False,
+            distance_to=lambda g, i=i: float(i),
+            gather=lambda target, i=i: (sent_gas if target.tag in (101, 102) else sent_min).append((i, target.tag)),
+        ))
+
+    gas1 = SimpleNamespace(tag=101, position=p0, has_vespene=True, surplus_harvesters=1, assigned_harvesters=4)
+    gas2 = SimpleNamespace(tag=102, position=p0, has_vespene=True, surplus_harvesters=-1, assigned_harvesters=2)
+    mineral = SimpleNamespace(tag=5, position=p0)
+    ex = MacroExecutor.__new__(MacroExecutor)
+    ex.bot = SimpleNamespace(workers=workers, gas_buildings=Many([gas1, gas2]), mineral_field=Many([mineral]))
+    ex._busy = set
+    ex.fill_refineries()
+
+    # One excess SCV pulled off gas1 (4 -> 3) and one hurried mineral SCV sent to gas2 (2 -> 3)
+    assert len(sent_min) == 1 and sent_min[0][1] == 5
+    assert len(sent_gas) == 1 and sent_gas[0][1] == 102

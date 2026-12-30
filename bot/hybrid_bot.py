@@ -1339,6 +1339,10 @@ class TerranHybridBot(BotAI):
         halls = self.townhalls.ready or self.townhalls
         front = min(halls, key=lambda t: (t.position.distance_to(enemy), t.tag))
         wanted = front.position.towards(self.game_info.map_center, 8)
+        near_res = getattr(self, "resources", None)
+        near_res = near_res.closer_than(10.0, front) if near_res is not None else []
+        if near_res and wanted.distance_to(near_res.center) < 6.5:
+            wanted = front.position.towards(near_res.center, -8)
         guns = self.executor.guns if self.executor is not None else []
         return Point2(clear_spot(tuple(wanted), tuple(front.position), guns)) if guns else wanted
 

@@ -25,6 +25,7 @@ from sc2.position import Point2
 
 from bot.macro import mining, placement
 from bot.macro.bases import Site, rank_sites
+from bot.tactics.drop import edge_route
 from bot.macro.build_order import Intent, MacroState
 from bot.macro.evacuate import Evacuation
 from bot.macro.repair import Damaged, assign
@@ -1297,16 +1298,26 @@ class MacroExecutor:
                 worker.gather(max(patches, key=lambda m: m.mineral_contents))
         idle = [w for w in b.workers.idle if w.tag not in busy]
         if home and idle:
-            # Wake idle workers toward the most under-saturated base first.
+            # Wake idle workers toward the most under-saturated base, pairing
+            # them 2-per-close-patch instead of stacking onto one mineral field.
             under = sorted(
                 halls,
                 key=lambda th: sum(1 for w in b.workers if w.distance_to(th) < 12.0) - th.ideal_harvesters,
             )
-            for worker in idle:
-                target_hall = under[0]
-                patches = [m for m in b.mineral_field if home.get(m.tag) is target_hall]
-                if patches:
-                    worker.gather(max(patches, key=lambda m: m.mineral_contents))
+            target_hall = under[0]
+            patches = [m for m in b.mineral_field if home.get(m.tag) is target_hall]
+            if patches:
+                patch_by_tag = {m.tag: m for m in patches}
+                hx, hy = target_hall.position.x, target_hall.position.y
+                patch_tuples = [
+                    (m.tag, (m.position.x, m.position.y), math.dist((hx, hy), (m.position.x, m.position.y)))
+                    for m in patches
+                ]
+                plan = mining.assign_patches(
+                    [(w.tag, (w.position.x, w.position.y)) for w in idle], patch_tuples, cap=2
+                )
+                for worker in idle:
+                    worker.gather(patch_by_tag.get(plan.get(worker.tag), max(patches, key=lambda m: m.mineral_contents)))
         self._balance_minerals(halls, home, busy)
         if home or not idle:
             return
@@ -1317,10 +1328,19 @@ class MacroExecutor:
         for i, worker in enumerate(idle):
             worker.gather(patches[i % patches.amount])
 
+    @staticmethod
+    def _targets_any(worker, tags: set[int]) -> bool:
+        if getattr(worker, "order_target", None) in tags:
+            return True
+        for order in getattr(worker, "orders", ()) or ():
+            if getattr(order, "target", None) in tags:
+                return True
+        return False
+
     def _balance_minerals(self, halls, home: dict, busy: set[int]) -> None:
         """Transfer excess mineral SCVs from oversaturated/mined-out bases to
         under-saturated bases. Needed because ``hurry_miners`` puts SCVs on a
-        move order, hiding them from ``python-sc2``'s ``surplus_harvesters``."""
+        2-order move+smart queue, hiding ``order_target`` from ``surplus_harvesters``."""
         if len(halls) < 2:
             return
         b = self.bot
@@ -1329,7 +1349,7 @@ class MacroExecutor:
             w for w in b.workers
             if w.tag not in busy
             and not w.is_carrying_resource
-            and (w.order_target in fields or w.is_idle)
+            and (self._targets_any(w, fields) or w.is_idle)
         ]
         by_hall: dict[int, list] = {th.tag: [] for th in halls}
         for w in miners:
@@ -1352,7 +1372,9 @@ class MacroExecutor:
             patches = [m for m in b.mineral_field if home.get(m.tag) is r_hall]
             if not patches:
                 continue
-            target_patch = max(patches, key=lambda m: m.mineral_contents)
+            hx, hy = r_hall.position.x, r_hall.position.y
+            ordered = sorted(patches, key=lambda m: (math.dist((hx, hy), (m.position.x, m.position.y)), -m.mineral_contents))
+            pi = 0
             for i in range(len(donors)):
                 if need <= 0:
                     break
@@ -1362,30 +1384,49 @@ class MacroExecutor:
                     if not pool:
                         break
                     w = pool.pop()
-                    w.gather(target_patch)
+                    w.gather(ordered[pi % len(ordered)])
+                    pi += 1
                     need -= 1
                     surplus -= 1
                 donors[i] = (d_hall, pool, surplus)
 
     def fill_refineries(self) -> None:
-        """Three SCVs in every refinery.
+        """Keep exactly three SCVs in every active refinery (pull >3, fill <3).
 
         ``distribute_workers`` only sends the ones a townhall has too many of,
-        and an SCV on a move order (see ``hurry_miners``) does not count as
-        mining, so with hurried miners there never are too many.
+        and an SCV on a ``hurry_miners`` move+smart queue has ``order_target``
+        set to a ``Point2``, so we inspect the full order queue and also pull
+        excess workers off 4/3 refineries so another refinery is never left at 2/3.
         """
         b = self.bot
         busy = self._busy()
         fields = {m.tag for m in b.mineral_field}
+        # 1. Pull excess SCVs off over-assigned (e.g. 4/3) refineries first
+        for g in b.gas_buildings.ready:
+            excess = g.surplus_harvesters
+            if excess <= 0:
+                continue
+            on_gas = [
+                w for w in b.workers
+                if w.tag not in busy
+                and self._targets_any(w, {g.tag})
+                and not getattr(w, "is_carrying_vespene", False)
+            ]
+            near_minerals = b.mineral_field.closer_than(12.0, g) or b.mineral_field
+            for w in on_gas[:excess]:
+                if near_minerals:
+                    w.gather(near_minerals.closest_to(w))
+        # 2. Fill under-assigned (<3/3) refineries from mineral miners (incl. hurried ones)
         miners = [
             w for w in b.workers
-            if w.tag not in busy and w.order_target in fields and not w.is_carrying_resource
+            if w.tag not in busy and self._targets_any(w, fields) and not w.is_carrying_resource
         ]
-        spare = b.workers.amount - sum(g.assigned_harvesters for g in b.gas_buildings) - _ON_MINERALS_FIRST
+        capped_gas = sum(min(3, g.assigned_harvesters) for g in b.gas_buildings)
+        spare = b.workers.amount - capped_gas - _ON_MINERALS_FIRST
         for g in b.gas_buildings.ready:
-            if not g.has_vespene:
+            if not g.has_vespene or g.surplus_harvesters >= 0:
                 continue
-            for _ in range(min(-g.surplus_harvesters, spare, len(miners))):
+            for _ in range(min(-g.surplus_harvesters, max(0, spare), len(miners))):
                 worker = min(miners, key=lambda w: (w.distance_to(g), w.tag))
                 miners.remove(worker)
                 spare -= 1
@@ -1688,9 +1729,23 @@ class MacroExecutor:
         ]
         near = [w for w in free if w.distance_to(self.proxy_site) < 25.0]
         if free and not near:
+            area = getattr(getattr(b, "game_info", None), "playable_area", None)
             for w in free:
                 if w.is_idle or w.is_gathering or w.is_returning:
-                    w.move(self.proxy_site)  # sent back to mine between two buildings
+                    # Walk proxy builders along the map edge so opponents do not
+                    # spot them crossing mid-map early.
+                    if area is not None and w.distance_to(self.proxy_site) > 45.0:
+                        pts = edge_route(
+                            (w.position.x, w.position.y),
+                            (self.proxy_site.x, self.proxy_site.y),
+                            (area.x, area.y, area.x + area.width, area.y + area.height),
+                        )
+                        target = Point2(pts[0]) if w.distance_to(Point2(pts[0])) > 6.0 else (
+                            Point2(pts[1]) if len(pts) > 1 else self.proxy_site
+                        )
+                    else:
+                        target = self.proxy_site
+                    w.move(target)  # sent back to mine between two buildings
             return  # still walking: do not spend the money at home instead
         site = await b.find_placement(building, self.proxy_site, max_distance=12, placement_step=2)
         if site is None or self._site_taken((site.x, site.y)):
@@ -1808,7 +1863,26 @@ class MacroExecutor:
         if need_next:
             self._map_scout_goal = lookout.pick((u.position.x, u.position.y), spots, now)
             self._map_scout_since = now
-            u.move(Point2(self._map_scout_goal))
+            area = getattr(getattr(self.bot, "game_info", None), "playable_area", None)
+            dist_goal = math.hypot(u.position.x - self._map_scout_goal[0], u.position.y - self._map_scout_goal[1])
+            if area is not None and dist_goal > 40.0:
+                pts = edge_route(
+                    (u.position.x, u.position.y),
+                    self._map_scout_goal,
+                    (area.x, area.y, area.x + area.width, area.y + area.height),
+                )
+                self._map_scout_route = Route(pts, arrive=5.0, limit=18.0, first_limit=30.0)
+            else:
+                self._map_scout_route = Route([self._map_scout_goal], arrive=5.0, limit=25.0, first_limit=25.0)
+        route = getattr(self, "_map_scout_route", None)
+        if route is not None:
+            nxt = route.next((u.position.x, u.position.y), now)
+            if nxt is not None:
+                point = Point2(nxt)
+                if u.is_idle or not isinstance(u.order_target, Point2) or u.order_target.distance_to(point) > 2.0:
+                    u.move(point)
+            elif u.is_idle and self._map_scout_goal is not None:
+                u.move(Point2(self._map_scout_goal))
         elif u.is_idle and self._map_scout_goal is not None:
             u.move(Point2(self._map_scout_goal))
 
@@ -2054,6 +2128,21 @@ class MacroExecutor:
         for depot in b.structures(U.SUPPLYDEPOT).ready:
             depot(AbilityId.MORPH_SUPPLYDEPOT_LOWER)
 
+        # Keep each finished Townhall's worker rally pointed at a live local mineral
+        # patch so newly trained SCVs start mining on frame 0 instead of standing idle.
+        rallied = getattr(self, "_hall_rallied", None)
+        if rallied is None:
+            rallied = self._hall_rallied = {}
+        live_minerals = {m.tag for m in getattr(b, "mineral_field", ())}
+        for th in getattr(b, "townhalls", ()).ready if hasattr(b, "townhalls") else ():
+            if rallied.get(th.tag) in live_minerals:
+                continue
+            near_m = b.mineral_field.closer_than(10.0, th) if live_minerals else []
+            if near_m:
+                best_m = max(near_m, key=lambda m: m.mineral_contents)
+                th(AbilityId.RALLY_WORKERS, best_m)
+                rallied[th.tag] = best_m.tag
+
         if not b.workers:
             return
         builders = [w for w in b.workers if w.is_constructing_scv]
@@ -2234,11 +2323,49 @@ class MacroExecutor:
             for s in b.structures
             if s.type_id in (U.BARRACKS, U.FACTORY, U.STARPORT, U.ENGINEERINGBAY, U.ARMORY)
         ] + list(self._recent_sites)
-        # The lattice first; when it is full or the terrain is awkward, any
-        # spot near it. Only when neither leaves a way out for Siege Tanks do
-        # we settle for one that Marines fit through.
+        # Build production lattices at the main AND on the non-mineral side of
+        # every ready expansion, checking mineral lines across ALL bases so
+        # Barracks and their add-ons never land in an expansion's mineral lane.
         paths = self._worker_paths()
-        lattice, nearby = placement.production_sites(origin), placement.nearby_sites(origin)
+        base_lines: list[tuple[tuple[float, float], tuple[float, float]]] = [(hall, resources)]
+        origins: list[tuple[float, float]] = [origin]
+        resources_obj = getattr(b, "resources", None)
+        for th in b.townhalls.ready:
+            near_res = resources_obj.closer_than(10.0, th) if resources_obj is not None else []
+            if near_res:
+                th_xy = (th.position.x, th.position.y)
+                rc = (near_res.center.x, near_res.center.y)
+                if math.dist(th_xy, hall) > 3.0:
+                    base_lines.append((th_xy, rc))
+                    away = th.position.towards(near_res.center, -10.0)
+                    origins.append((away.x, away.y))
+
+        # Reserve future expansion mineral lanes (nearest 2 unbuilt bases) so a
+        # mid-game Barracks (like the AutomatonLE 05:18 Barracks at (52,65) before
+        # the 06:00 3rd base at (56,65)) never lands in a future mineral line.
+        exp_list = getattr(b, "expansion_locations_list", ()) or ()
+        if exp_list and resources_obj is not None:
+            unbuilt = [
+                p for p in exp_list
+                if all(p.distance_to(th.position) > 6.0 for th in b.townhalls)
+            ]
+            unbuilt.sort(key=lambda p: p.distance_to(hall_pos))
+            for exp_pos in unbuilt[:2]:
+                near_res = resources_obj.closer_than(10.0, exp_pos)
+                if near_res:
+                    base_lines.append(((exp_pos.x, exp_pos.y), (near_res.center.x, near_res.center.y)))
+
+        def clear_of_all_minerals(p: tuple[float, float]) -> bool:
+            add = placement.addon_site(p)
+            if placement.blocks_mining(p, 1.5, paths) or placement.blocks_mining(add, 1.0, paths):
+                return False
+            return not any(
+                placement.in_mineral_line(p, th_xy, rc) or placement.in_mineral_line(add, th_xy, rc)
+                for th_xy, rc in base_lines
+            )
+
+        lattice = [p for org in origins for p in placement.production_sites(org)]
+        nearby = [p for org in origins for p in placement.nearby_sites(org)]
         for sites, body in (
             (lattice, placement.TANK_BODY), (nearby, placement.TANK_BODY), (lattice, 1), (nearby, 1)
         ):
@@ -2246,9 +2373,7 @@ class MacroExecutor:
                 Point2(p)
                 for p in sites
                 if not self._site_taken(p) and not self._under_fire(Point2(p))
-                and not placement.in_mineral_line(p, hall, resources)
-                and not placement.blocks_mining(p, 1.5, paths)
-                and not placement.blocks_mining(placement.addon_site(p), 1.0, paths)
+                and clear_of_all_minerals(p)
                 and not any(placement.footprints_clash(p, q) for q in existing)
             ]
             if candidates:
@@ -2263,16 +2388,16 @@ class MacroExecutor:
                 for pos, good in zip(candidates, ok):
                     if good and not placement.makes_pocket((pos.x, pos.y), self._open_cell, body):
                         return pos
-        # Nothing suitable: let the API search. It knows nothing of mining, so
-        # look around every other base too before settling for such a spot.
+        # Nothing suitable: let the API search around non-mineral sides first.
         fallback = None
-        for near in [Point2(origin)] + [
+        search_roots = [Point2(org) for org in origins] + [
             th.position.towards(b.game_info.map_center, 9.0) for th in b.townhalls.ready
-        ]:
+        ]
+        for near in search_roots:
             spot = await b.find_placement(
                 building, near, max_distance=30, placement_step=4, addon_place=True
             )
-            if spot is not None and not placement.blocks_mining((spot.x, spot.y), 1.5, paths):
+            if spot is not None and clear_of_all_minerals((spot.x, spot.y)):
                 return spot
             fallback = fallback or spot
         return fallback

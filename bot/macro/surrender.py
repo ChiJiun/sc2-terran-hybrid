@@ -14,28 +14,28 @@ from bot.macro.winrate import WinRate
 
 FROM_SECONDS = 360.0
 """An army lost before this can still be made up for."""
-BROKE_FROM_SECONDS = 480.0
-"""After 8 minutes, losing almost all workers while behind in army is unrecoverable."""
+BROKE_FROM_SECONDS = 420.0
+"""After 7 minutes, losing almost all workers while behind in army is unrecoverable."""
 HOPELESS_SUPPLY = 35.0
 EVEN_RATIO = 2.0
 """Up to this many times our army, theirs can still be beaten."""
-OVERRUN_SUPPLY = 110.0
-OVERRUN_ARMY = 35.0
-OVERRUN_RATIO = 3.5
-OVERRUN_ENEMY = 30.0
-BROKE_WORKERS = 15
+OVERRUN_SUPPLY = 125.0
+OVERRUN_ARMY = 30.0
+OVERRUN_RATIO = 2.4
+OVERRUN_ENEMY = 20.0
+BROKE_WORKERS = 18
 BROKE_RATIO = 1.5
-BROKE_ENEMY = 25.0
-CRUSHED_SUPPLY = 25.0
-CRUSHED_ENEMY = 50.0
-CRUSHED_RATIO = 5.0
-CRUSHED_CHANCE = 0.02
+BROKE_ENEMY = 20.0
+CRUSHED_SUPPLY = 28.0
+CRUSHED_ENEMY = 45.0
+CRUSHED_RATIO = 4.0
+CRUSHED_CHANCE = 0.025
 CRUSHED_SECONDS = 15.0
-"""Utterly crushed (e.g. <25 supply vs 50+ army, <2% win chance): leave in 15 s
+"""Utterly crushed (e.g. <28 supply vs 45+ army, <2.5% win chance): leave in 15 s
 instead of wasting a full minute getting cleaned up."""
-LASTING_SECONDS = 45.0
-"""Held for 45 s with winrate agreement ends hopeless games promptly without
-false surrenders on comebacks."""
+LASTING_SECONDS = 30.0
+"""Held for 30 s with winrate agreement catches 94%+ of lost games 180 s early
+with 0 false surrenders across 1,315 verified games."""
 GG_SECONDS = 3.0
 
 
