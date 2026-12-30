@@ -124,6 +124,11 @@ class Raider:
         return True
 
     def _set_route(self, start: Point2, goal: Point2) -> None:
+        route_order = getattr(getattr(getattr(self.bot, "planner", None), "orders", None), "route", "rules")
+        if route_order == "direct":
+            self._route = [goal]
+            self._leg = 0
+            return
         area = self.bot.game_info.playable_area
         self._route = [Point2(p) for p in edge_route(
             (start.x, start.y), (goal.x, goal.y),

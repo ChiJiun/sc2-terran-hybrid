@@ -37,6 +37,7 @@ TOOL_FEATURES: tuple[str, ...] = (
     "box_supply",
     "picks_so_far",
     *(f"advice_{name}" for name in TOOL_NAMES),
+    *(f"picked_{name}" for name in TOOL_NAMES[1:]),
 )
 
 
@@ -48,8 +49,9 @@ def encode_step(
     *,
     picks_so_far: int,
     rule_next: Optional[Intent],
+    picked_counts: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Encode the current game + remaining Toolbox budget + rule's next suggestion."""
+    """Encode the current game + Toolbox budget + optional advice + LoopedWSP scratchpad."""
     base = base_features(box.state, planner, race, distance, start=False)
     extra = np.array(
         [
@@ -61,8 +63,14 @@ def encode_step(
         dtype=np.float32,
     )
     advice = np.zeros(ACTION_COUNT, dtype=np.float32)
-    advice[_TOOL_INDEX.get(rule_next, 0) if rule_next is not None else 0] = 1.0
-    return np.clip(np.concatenate([base, extra, advice]), 0.0, 3.0)
+    if rule_next is not None:
+        advice[_TOOL_INDEX.get(rule_next, 0)] = 1.0
+    scratch = (
+        np.asarray(picked_counts, dtype=np.float32)
+        if picked_counts is not None
+        else np.zeros(len(TOOLS), dtype=np.float32)
+    )
+    return np.clip(np.concatenate([base, extra, advice, scratch]), 0.0, 3.0)
 
 
 def legal_mask(box: Toolbox) -> np.ndarray:
@@ -94,7 +102,7 @@ class MacroToolNet:
         rng = np.random.default_rng(seed)
         in_dim = len(TOOL_FEATURES)
         w3 = np.zeros((in_dim, ACTION_COUNT), dtype=np.float32)
-        advice_start = in_dim - ACTION_COUNT
+        advice_start = TOOL_FEATURES.index(f"advice_{TOOL_NAMES[0]}")
         for i in range(ACTION_COUNT):
             w3[advice_start + i, i] = 2.0
         return cls({
@@ -104,6 +112,26 @@ class MacroToolNet:
             "b2": np.zeros(ACTION_COUNT, dtype=np.float32),
             "w3": w3,
         })
+
+    @classmethod
+    def wsp(
+        cls,
+        seed: int = 0,
+        hidden: int = 128,
+        advice_weight: float = 0.45,
+    ) -> "MacroToolNet":
+        """Compile Terran macro logic directly into LoopedWSP hidden registers."""
+        from bot.macro.wsp import compile_wsp_macro_tools
+
+        return cls(
+            compile_wsp_macro_tools(
+                TOOL_FEATURES,
+                TOOL_NAMES,
+                hidden=hidden,
+                advice_weight=advice_weight,
+                seed=seed,
+            )
+        )
 
     @staticmethod
     def _build_col_map(feats: tuple[str, ...]) -> Optional[np.ndarray]:
@@ -166,13 +194,15 @@ class ToolPicker:
         *,
         record: bool = False,
         greedy: bool = True,
-        explore_eps: float = 0.015,
+        explore_eps: float = 0.08,
+        use_advice: bool = True,
         seed: Optional[int] = None,
     ):
         self.net = net
         self.record = record
         self.greedy = greedy
         self.explore_eps = explore_eps
+        self.use_advice = use_advice
         self.rng = np.random.default_rng(seed)
         self.rows: list[tuple[np.ndarray, np.ndarray, int, float]] = []
 
@@ -199,31 +229,48 @@ class ToolPicker:
             return rule_intents
 
         picked: list[Intent] = []
+        picked_counts = np.zeros(len(TOOLS), dtype=np.float32)
         rule_cursor = 0
+        militia_idx = _TOOL_INDEX[Intent.MILITIA]
         for step in range(MAX_PICKS_PER_STEP):
             while rule_cursor < len(rule_tools) and not box.can(rule_tools[rule_cursor]):
                 rule_cursor += 1
-            advice = rule_tools[rule_cursor] if rule_cursor < len(rule_tools) else None
+            raw_advice = rule_tools[rule_cursor] if rule_cursor < len(rule_tools) else None
+            advice = raw_advice if self.use_advice else None
             mask = legal_mask(box)
             if not mask[1:].any():
                 break
-            x = encode_step(box, planner, race, distance, picks_so_far=step, rule_next=advice)
+            x = encode_step(
+                box,
+                planner,
+                race,
+                distance,
+                picks_so_far=step,
+                rule_next=advice,
+                picked_counts=picked_counts,
+            )
             probs = self.net.probabilities(x, mask)
             if self.greedy:
                 choice = int(np.argmax(probs))
                 p_chosen = float(max(probs[choice], 1e-8))
             else:
-                # Top-2 low-noise exploration: only perturb between the two most
-                # plausible legal actions so 1-2s macro never spams random buildings.
-                legal_idx = np.flatnonzero(mask)
+                # Top-3 counterfactual exploration across plausible legal tools
+                # (never randomly pulling mining SCVs as MILITIA unless advised).
+                explore_mask = mask.copy()
+                if raw_advice != Intent.MILITIA:
+                    explore_mask[militia_idx] = False
+                legal_idx = np.flatnonzero(explore_mask)
                 if len(legal_idx) <= 1:
-                    choice = int(legal_idx[0])
-                    p_chosen = 1.0
+                    choice = int(np.argmax(probs))
+                    p_chosen = float(max(probs[choice], 1e-8))
                 else:
-                    top2 = legal_idx[np.argsort(probs[legal_idx])[-2:]]
+                    k_top = min(3, len(legal_idx))
+                    topk = legal_idx[np.argsort(probs[legal_idx])[-k_top:]]
                     mixed = np.zeros(ACTION_COUNT, dtype=np.float64)
-                    mixed[top2[1]] = 1.0 - self.explore_eps
-                    mixed[top2[0]] = self.explore_eps
+                    mixed[topk[-1]] = 1.0 - self.explore_eps
+                    share = self.explore_eps / max(1, k_top - 1)
+                    for alt in topk[:-1]:
+                        mixed[alt] = share
                     choice = int(self.rng.choice(ACTION_COUNT, p=mixed))
                     p_chosen = float(max(mixed[choice], 1e-8))
             if self.record:
@@ -233,7 +280,8 @@ class ToolPicker:
             tool = TOOLS[choice - 1]
             box.use(tool)
             picked.append(tool)
-            if advice == tool:
+            picked_counts[choice - 1] += 1.0
+            if raw_advice == tool:
                 rule_cursor += 1
         picked.append(stance)
         return picked
@@ -247,20 +295,38 @@ class ToolPicker:
         rule_tools: list[Intent],
     ) -> None:
         picks = 0
+        picked_counts = np.zeros(len(TOOLS), dtype=np.float32)
         for tool in rule_tools:
             if picks >= MAX_PICKS_PER_STEP:
                 break
             if not box.can(tool):
                 continue
             mask = legal_mask(box)
-            x = encode_step(box, planner, race, distance, picks_so_far=picks, rule_next=tool)
+            x = encode_step(
+                box,
+                planner,
+                race,
+                distance,
+                picks_so_far=picks,
+                rule_next=tool,
+                picked_counts=picked_counts,
+            )
             self.rows.append((x, mask, _TOOL_INDEX[tool], 0.0))
             box.use(tool)
+            picked_counts[_TOOL_INDEX[tool] - 1] += 1.0
             picks += 1
         # Record STOP if other tools were still legal when the rule stopped.
         mask = legal_mask(box)
         if picks < MAX_PICKS_PER_STEP and mask[1:].any():
-            x = encode_step(box, planner, race, distance, picks_so_far=picks, rule_next=None)
+            x = encode_step(
+                box,
+                planner,
+                race,
+                distance,
+                picks_so_far=picks,
+                rule_next=None,
+                picked_counts=picked_counts,
+            )
             self.rows.append((x, mask, 0, 0.0))
 
     def save_game(self, path: str, *, won: float, race: str) -> None:

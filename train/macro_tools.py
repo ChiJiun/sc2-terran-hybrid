@@ -35,16 +35,39 @@ def _align_tool_recording(data, *, kmeans_bundle: dict | None = None) -> tuple[n
     raw_x = data["x"].astype(np.float32)
     base_x = backfill_strategy_features(raw_x[:, :box_start], base_rec, kmeans_bundle=kmeans_bundle)
     rec_map = {name: i for i, name in enumerate(rec_feats)}
-    tail_cols = np.zeros((n, len(TOOL_FEATURES) - len(BASE_FEATURES)), dtype=np.float32)
-    for j, tname in enumerate(TOOL_FEATURES[len(BASE_FEATURES) :]):
+    tail_names = TOOL_FEATURES[len(BASE_FEATURES) :]
+    tail_cols = np.zeros((n, len(tail_names)), dtype=np.float32)
+    for j, tname in enumerate(tail_names):
         idx = rec_map.get(tname)
         if idx is not None:
             tail_cols[:, j] = raw_x[:, idx]
+
+    actions_arr = data["actions"].astype(np.int64)
+    # Reconstruct LoopedWSP working-memory registers (picked_<TOOL>) on older recordings
+    first_picked_name = f"picked_{TOOL_NAMES[1]}"
+    if first_picked_name in tail_names and first_picked_name not in rec_map:
+        p_start = tail_names.index(first_picked_name)
+        n_tools = len(TOOL_NAMES) - 1
+        picks_idx = rec_map.get("picks_so_far")
+        picks_k = (
+            np.round(raw_x[:, picks_idx] * 8.0).astype(np.int64)
+            if picks_idx is not None
+            else np.zeros(n, dtype=np.int64)
+        )
+        running = np.zeros(n_tools, dtype=np.float32)
+        for i in range(n):
+            if picks_k[i] == 0:
+                running[:] = 0.0
+            tail_cols[i, p_start : p_start + n_tools] = np.minimum(running, 3.0)
+            act = int(actions_arr[i])
+            if 1 <= act <= n_tools:
+                running[act - 1] += 1.0
+
     x_out = np.hstack([base_x, tail_cols]).astype(np.float32)
     masks = data["masks"].astype(bool)
     if len(rec_tools) < len(TOOL_NAMES):
         masks = np.hstack([masks, np.zeros((n, len(TOOL_NAMES) - len(rec_tools)), dtype=bool)])
-    return x_out, masks, data["actions"].astype(np.int64)
+    return x_out, masks, actions_arr
 
 
 def load_dataset(*folders: str, kmeans_bundle: dict | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -131,25 +154,40 @@ def fit_awr(
     game_ids: np.ndarray,
     winrate_model,
     *,
-    tau: float = 0.5,
+    init: MacroToolNet | None = None,
+    hidden: int = 128,
+    advice_dropout: float = 0.50,
+    advice_l2: float = 2e-3,
+    tau: float = 0.45,
     epochs: int = 30,
-    lr: float = 3e-3,
+    lr: float = 2.5e-3,
     batch_size: int = 512,
     seed: int = 0,
 ) -> tuple[MacroToolNet, dict[str, float]]:
-    """Advantage-Weighted Regression (AWR) using calibrated ``winrate.onnx`` TD(lambda) advantages.
+    """Diff-LoopedWSP + Advantage-Weighted Regression (AWR) with Advice Dropout.
 
-    Avoids importance-sampling ratio explosion on 500-step macro trajectories while
-    upweighting tool sequences that increased win probability ``Delta V_t > 0``.
+    Starts from closed-form LoopedWSP weight-space registers (``MacroToolNet.wsp``)
+    and randomly masks ``advice_*`` columns with probability ``advice_dropout``
+    on every mini-batch so the network internalizes strategic logic directly from
+    raw game-state + working-memory registers instead of copying ``build_order.py``.
     """
     torch.manual_seed(seed)
-    base = MacroToolNet.fresh(seed=seed)
+    base = init if init is not None else MacroToolNet.wsp(seed=seed, hidden=hidden)
     w1 = nn.Parameter(torch.tensor(base.weights["w1"], dtype=torch.float32))
     b1 = nn.Parameter(torch.tensor(base.weights["b1"], dtype=torch.float32))
     w2 = nn.Parameter(torch.tensor(base.weights["w2"], dtype=torch.float32))
     b2 = nn.Parameter(torch.tensor(base.weights["b2"], dtype=torch.float32))
     w3 = nn.Parameter(torch.tensor(base.weights["w3"], dtype=torch.float32))
-    opt = torch.optim.Adam([w1, b1, w2, b2, w3], lr=lr, weight_decay=1e-4)
+    opt = torch.optim.Adam(
+        [
+            {"params": [w1, b1, w2, b2], "weight_decay": 1e-4},
+            {"params": [w3], "weight_decay": 0.0},
+        ],
+        lr=lr,
+    )
+
+    adv_start = TOOL_FEATURES.index(f"advice_{TOOL_NAMES[0]}")
+    adv_end = adv_start + ACTION_COUNT
 
     raw_adv = td_advantages(x, won, game_ids, winrate_model)
     norm_adv = (raw_adv - float(raw_adv.mean())) / (float(raw_adv.std()) + 1e-6)
@@ -170,9 +208,14 @@ def fit_awr(
         for start in range(0, n, batch_size):
             idx = order[start : start + batch_size]
             bx, bm, ba, bw = tx[idx], tmask[idx], tact[idx], tw[idx]
+            if advice_dropout > 0.0:
+                bx = bx.clone()
+                drop = torch.rand(len(bx)) < advice_dropout
+                bx[drop, adv_start:adv_end] = 0.0
             logits = (torch.tanh(bx @ w1 + b1) @ w2 + b2 + bx @ w3).masked_fill(~bm, -1e9)
             ce = nn.functional.cross_entropy(logits, ba, reduction="none")
-            loss = (ce * bw).mean()
+            adv_pen = advice_l2 * (w3[adv_start:adv_end] ** 2).mean()
+            loss = (ce * bw).mean() + adv_pen
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -181,6 +224,10 @@ def fit_awr(
     with torch.no_grad():
         all_logits = (torch.tanh(tx @ w1 + b1) @ w2 + b2 + tx @ w3).masked_fill(~tmask, -1e9)
         agreement = float((all_logits.argmax(dim=-1) == tact).float().mean().item())
+        tx_auto = tx.clone()
+        tx_auto[:, adv_start:adv_end] = 0.0
+        auto_logits = (torch.tanh(tx_auto @ w1 + b1) @ w2 + b2 + tx_auto @ w3).masked_fill(~tmask, -1e9)
+        autonomous = float((auto_logits.argmax(dim=-1) == tact).float().mean().item())
 
     net = MacroToolNet({
         "w1": w1.detach().numpy(),
@@ -189,7 +236,13 @@ def fit_awr(
         "b2": b2.detach().numpy(),
         "w3": w3.detach().numpy(),
     })
-    return net, {"rows": float(n), "games": float(len(np.unique(game_ids))), "loss": loss_val, "agreement": agreement}
+    return net, {
+        "rows": float(n),
+        "games": float(len(np.unique(game_ids))),
+        "loss": loss_val,
+        "agreement": agreement,
+        "autonomous_no_advice": autonomous,
+    }
 
 
 def load_games(*folders: str, kmeans_bundle: dict | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

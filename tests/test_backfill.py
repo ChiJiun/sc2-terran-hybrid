@@ -51,8 +51,8 @@ def test_backfill_reconstructs_archetype_and_economy_ratios() -> None:
     planner.rush_active = True
     full = features(state, planner, "Protoss", 130.0)
 
-    # Simulate an older recording lacking the last 10 features (saturation, bank, winrate_*, arch_*)
-    cutoff = len(FEATURES) - 10
+    # Simulate an older recording lacking the last 18 features (saturation..rule_route_*)
+    cutoff = len(FEATURES) - 18
     old_names = FEATURES[:cutoff]
     old_x = full[None, :cutoff].copy()
     reconstructed = backfill_strategy_features(old_x, old_names)
@@ -61,12 +61,42 @@ def test_backfill_reconstructs_archetype_and_economy_ratios() -> None:
     f_idx = {n: i for i, n in enumerate(FEATURES)}
     assert np.isclose(reconstructed[0, f_idx["saturation_ratio"]], 30.0 / 44.0, atol=1e-4)
     assert np.isclose(reconstructed[0, f_idx["bank_ratio"]], 600.0 / (40.0 * 25.0), atol=1e-4)
+    assert np.isclose(reconstructed[0, f_idx["net_trade_total"]], 1.5, atol=1e-4)
+    assert np.isclose(reconstructed[0, f_idx["trade_efficiency"]], 1.0, atol=1e-4)
+    assert reconstructed[0, f_idx["production_capacity"]] > 0.25
     arch_probs = np.array([reconstructed[0, f_idx[f"arch_{n}"]] for n in (
         "economic", "one_base_allin", "two_base_timing", "tech_harass", "air_control", "mech_heavy"
     )])
     assert np.isclose(float(arch_probs.sum()), 1.0, atol=1e-4)
     # 1 base + 2 proxies + rush_active at 180s -> ONE_BASE_ALLIN dominates
     assert int(np.argmax(arch_probs)) == 1
+
+
+def test_race_aware_lesson_loader_masks_only_tvt_army_in_pro_files(tmp_path) -> None:
+    from bot.macro.strategy import HEADS, SIZES
+    from train.strategy import load_lessons
+
+    x = np.zeros((2, len(FEATURES)), dtype=np.float32)
+    x[0, FEATURES.index("against_terran")] = 1.0
+    x[1, FEATURES.index("against_zerg")] = 1.0
+    masks = np.ones((2, sum(SIZES)), dtype=bool)
+    choice = np.ones((2, len(HEADS)), dtype=np.int64)
+    pro_file = tmp_path / "pros_2024.npz"
+    np.savez(
+        pro_file,
+        x=x,
+        masks=masks,
+        choice=choice,
+        won=np.array([1.0, 1.0], dtype=np.float32),
+        game=np.array([0, 1], dtype=np.int64),
+        features=np.array(FEATURES),
+    )
+    lessons = load_lessons((pro_file, 1.0), mask_tvt_army=True)
+    army_idx = list(HEADS).index("army")
+    growth_idx = list(HEADS).index("growth")
+    assert int(lessons.choice[0, army_idx]) == -1
+    assert int(lessons.choice[0, growth_idx]) == 1
+    assert int(lessons.choice[1, army_idx]) == 1
 
 
 def test_range_splash_aware_low_hp_only_pulls_back_against_shorter_non_splash() -> None:

@@ -530,12 +530,18 @@ class MacroExecutor:
             medivacs=medivacs,
             vikings=vikings,
             army_value_lost=score.lost_minerals_army + score.lost_vespene_army,
+            economy_value_lost=score.lost_minerals_economy + score.lost_vespene_economy,
             value_killed=score.killed_value_units + score.killed_value_structures,
             recent_trade=self._sliding_delta(
                 self._trade_history,
                 float(b.time),
                 (score.killed_value_units + score.killed_value_structures)
-                - (score.lost_minerals_army + score.lost_vespene_army),
+                - (
+                    score.lost_minerals_army
+                    + score.lost_vespene_army
+                    + score.lost_minerals_economy
+                    + score.lost_vespene_economy
+                ),
             ),
             worker_delta=self._sliding_delta(self._worker_history, float(b.time), float(b.workers.amount)),
             army_delta=self._sliding_delta(
@@ -1340,31 +1346,50 @@ class MacroExecutor:
     def _balance_minerals(self, halls, home: dict, busy: set[int]) -> None:
         """Transfer excess mineral SCVs from oversaturated/mined-out bases to
         under-saturated bases. Needed because ``hurry_miners`` puts SCVs on a
-        2-order move+smart queue, hiding ``order_target`` from ``surplus_harvesters``."""
+        2-order move+smart queue, hiding ``order_target`` from ``surplus_harvesters``.
+
+        Counts all mineral harvesters assigned to each base (including returning
+        minerals or en-route to that base's patches), while only pulling local
+        non-carrying miners so workers never oscillate between bases.
+        """
         if len(halls) < 2:
             return
         b = self.bot
-        fields = set(home)
-        miners = [
-            w for w in b.workers
-            if w.tag not in busy
-            and not w.is_carrying_resource
-            and (self._targets_any(w, fields) or w.is_idle)
-        ]
-        by_hall: dict[int, list] = {th.tag: [] for th in halls}
-        for w in miners:
-            th = min(halls, key=lambda h: w.distance_to(h))
-            if w.distance_to(th) < 12.0:
-                by_hall[th.tag].append(w)
+        count_by_hall: dict[int, int] = {th.tag: 0 for th in halls}
+        pool_by_hall: dict[int, list] = {th.tag: [] for th in halls}
+        gas_tags = {g.tag for g in getattr(b, "gas_buildings", ())}
+        for w in b.workers:
+            if w.tag in busy or w.is_constructing_scv:
+                continue
+            if getattr(w, "is_carrying_vespene", False) or (gas_tags and self._targets_any(w, gas_tags)):
+                continue
+            assigned_th = None
+            for order in getattr(w, "orders", ()) or ():
+                tgt = getattr(order, "target", None)
+                if tgt in home:
+                    assigned_th = home[tgt]
+                    break
+            if assigned_th is None and getattr(w, "order_target", None) in home:
+                assigned_th = home[w.order_target]
+            if assigned_th is None:
+                nearest = min(halls, key=lambda h: w.distance_to(h))
+                if w.distance_to(nearest) < 12.0 and (
+                    getattr(w, "is_carrying_minerals", False) or w.is_idle
+                ):
+                    assigned_th = nearest
+            if assigned_th is not None:
+                count_by_hall[assigned_th.tag] += 1
+                if not w.is_carrying_resource and w.distance_to(assigned_th) < 12.0:
+                    pool_by_hall[assigned_th.tag].append(w)
         donors = [
-            (th, by_hall[th.tag], len(by_hall[th.tag]) - th.ideal_harvesters)
+            (th, pool_by_hall[th.tag], count_by_hall[th.tag] - th.ideal_harvesters)
             for th in halls
-            if len(by_hall[th.tag]) > th.ideal_harvesters
+            if count_by_hall[th.tag] > th.ideal_harvesters and pool_by_hall[th.tag]
         ]
         receivers = [
-            (th, th.ideal_harvesters - len(by_hall[th.tag]))
+            (th, th.ideal_harvesters - count_by_hall[th.tag])
             for th in halls
-            if th.ideal_harvesters > len(by_hall[th.tag])
+            if th.ideal_harvesters > count_by_hall[th.tag]
         ]
         if not donors or not receivers:
             return
@@ -1379,10 +1404,8 @@ class MacroExecutor:
                 if need <= 0:
                     break
                 d_hall, pool, surplus = donors[i]
-                take = min(need, surplus)
+                take = min(need, surplus, len(pool))
                 for _ in range(take):
-                    if not pool:
-                        break
                     w = pool.pop()
                     w.gather(ordered[pi % len(ordered)])
                     pi += 1
@@ -1730,11 +1753,12 @@ class MacroExecutor:
         near = [w for w in free if w.distance_to(self.proxy_site) < 25.0]
         if free and not near:
             area = getattr(getattr(b, "game_info", None), "playable_area", None)
+            route_order = getattr(getattr(getattr(b, "planner", None), "orders", None), "route", "rules")
+            use_flank = route_order == "flank" or (route_order == "rules" and True)
             for w in free:
                 if w.is_idle or w.is_gathering or w.is_returning:
-                    # Walk proxy builders along the map edge so opponents do not
-                    # spot them crossing mid-map early.
-                    if area is not None and w.distance_to(self.proxy_site) > 45.0:
+                    # Route choice (direct vs flank edge_route) is controlled by strategy.onnx.
+                    if area is not None and use_flank and w.distance_to(self.proxy_site) > 40.0:
                         pts = edge_route(
                             (w.position.x, w.position.y),
                             (self.proxy_site.x, self.proxy_site.y),
@@ -1850,12 +1874,15 @@ class MacroExecutor:
         ]
         # Always include a move-out watchpoint just outside the enemy natural so
         # a 2-base timing push is spotted the moment it leaves home.
+        front_watch: Optional[tuple[float, float]] = None
         if self.enemy_natural is not None:
             watch = self.enemy_natural.towards(self.bot.start_location, 14.0)
-            spots.insert(0, (float(watch.x), float(watch.y)))
+            front_watch = (float(watch.x), float(watch.y))
+            spots.insert(0, front_watch)
         if not spots:
             return
-        need_next = self._map_scout_goal is None or (now - self._map_scout_since > 25.0)
+        goal_limit = getattr(self, "_map_scout_limit", 25.0)
+        need_next = self._map_scout_goal is None or (now - self._map_scout_since > goal_limit)
         if not need_next and self._map_scout_goal is not None:
             if math.hypot(u.position.x - self._map_scout_goal[0], u.position.y - self._map_scout_goal[1]) < 6.0:
                 lookout.mark(self._map_scout_goal, now)
@@ -1865,15 +1892,29 @@ class MacroExecutor:
             self._map_scout_since = now
             area = getattr(getattr(self.bot, "game_info", None), "playable_area", None)
             dist_goal = math.hypot(u.position.x - self._map_scout_goal[0], u.position.y - self._map_scout_goal[1])
-            if area is not None and dist_goal > 40.0:
+            is_front = front_watch is not None and math.hypot(
+                self._map_scout_goal[0] - front_watch[0],
+                self._map_scout_goal[1] - front_watch[1],
+            ) < 2.0
+            route_order = getattr(getattr(getattr(self.bot, "planner", None), "orders", None), "route", "rules")
+            want_flank = (
+                not is_front
+                and (
+                    (route_order == "flank" and dist_goal > 30.0)
+                    or (route_order == "rules" and dist_goal > 55.0)
+                )
+            )
+            if area is not None and want_flank:
                 pts = edge_route(
                     (u.position.x, u.position.y),
                     self._map_scout_goal,
                     (area.x, area.y, area.x + area.width, area.y + area.height),
                 )
-                self._map_scout_route = Route(pts, arrive=5.0, limit=18.0, first_limit=30.0)
+                self._map_scout_route = Route(pts, arrive=5.0, limit=22.0, first_limit=30.0)
+                self._map_scout_limit = 45.0
             else:
-                self._map_scout_route = Route([self._map_scout_goal], arrive=5.0, limit=25.0, first_limit=25.0)
+                self._map_scout_route = Route([self._map_scout_goal], arrive=5.0, limit=30.0, first_limit=30.0)
+                self._map_scout_limit = 30.0
         route = getattr(self, "_map_scout_route", None)
         if route is not None:
             nxt = route.next((u.position.x, u.position.y), now)

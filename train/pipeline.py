@@ -40,8 +40,9 @@ import numpy as np
 
 from bot.macro.archetype import ARCHETYPES, NUM_ARCHETYPES, fit_kmeans
 from bot.macro.backfill import extract_enemy_manifold_features
-from bot.macro.strategy import FEATURES, StrategyNet
+from bot.macro.strategy import FEATURES, HEADS, StrategyNet
 from bot.macro.winrate import WinRate
+from bot.macro.wsp import compile_wsp_strategy_heads
 from train.export import export_battle, export_macro_tools, export_strategy, export_winrate
 from train.macro_tools import fit_awr, load_games as load_tool_games
 from train.strategy import imitate as imitate_strategy, load_games, load_lessons, update as update_strategy
@@ -130,8 +131,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
     x_all, won_all, game_all = g_all.x.numpy(), g_all.won.numpy(), g_all.game.numpy()
 
     print("\n=== STAGE 2: Calibrated 2-Layer Winrate Critic (6-Fold Game-Grouped CV) ===", flush=True)
-    wr_npz = out_dir / "winrate_v150.npz"
-    wr_onnx = out_dir / "winrate_v150.onnx"
+    tag = args.tag
+    wr_npz = out_dir / f"winrate_{tag}.npz"
+    wr_onnx = out_dir / f"winrate_{tag}.onnx"
     if args.reuse_stage2 and wr_npz.exists():
         wr_model = WinRate.load(str(wr_npz))
         print(f"  reusing fitted {wr_npz} (give_up_below={wr_model.give_up_below:.4f})", flush=True)
@@ -182,7 +184,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
     export_winrate(wr_model, str(wr_onnx))
     print(f"  exported -> {wr_onnx} ({wr_onnx.stat().st_size / 1024:.1f} KiB)", flush=True)
 
-    print("\n=== STAGE 3A: Strategy Pro-Replay Prior + Potential-Based TD(lambda) KL-PPO ===", flush=True)
+    print("\n=== STAGE 3A: Diff-LoopedWSP + Pro-Replay Prior + TD(lambda) KL-PPO ===", flush=True)
     base_strat = StrategyNet.load(args.base_strategy) if args.base_strategy else StrategyNet.fresh().deciding()
     # Resize base_strat weights if FEATURES grew since base_strategy was saved
     if base_strat.weights["w1"].shape[0] < len(FEATURES):
@@ -191,6 +193,13 @@ def run_pipeline(args: argparse.Namespace) -> int:
         w["w1"] = np.vstack([w["w1"], np.zeros((pad, w["w1"].shape[1]), dtype=np.float32)])
         w["w3"] = np.vstack([w["w3"], np.zeros((pad, w["w3"].shape[1]), dtype=np.float32)])
         base_strat = StrategyNet(w, decides=base_strat.decides)
+    if base_strat.decides:
+        # Program newly added deciding heads (tempo, route) via WSP weight compilation
+        # so option-0 RULES bias does not dominate when option 0 is masked out.
+        base_strat = StrategyNet(
+            compile_wsp_strategy_heads(base_strat.weights, FEATURES, HEADS),
+            decides=True,
+        )
 
     prior_strat = base_strat
     if args.pro_lessons:
@@ -200,12 +209,12 @@ def run_pipeline(args: argparse.Namespace) -> int:
             if Path(p_str).exists():
                 lesson_specs.append((Path(p_str), float(w_str or 1.0)))
         if lesson_specs:
-            lessons = load_lessons(*lesson_specs, kmeans_bundle=km)
-            # Gentle pro-replay distillation (steps=400, lr=5e-4) preserving opening/worker rules
+            lessons = load_lessons(*lesson_specs, kmeans_bundle=km, mask_tvt_army=True)
+            # Gentle race-aware pro-replay distillation preserving TvT Mech + opening/worker rules
             prior_strat = imitate_strategy(base_strat, lessons, steps=400, lr=5e-4, keep=2.0)
             prior_npz = out_dir / "strategy_pro_prior.npz"
             prior_strat.save(str(prior_npz))
-            print(f"  distilled pro+bot replay prior on {len(lessons.x)} positions -> {prior_npz}", flush=True)
+            print(f"  distilled race-aware pro+bot replay prior on {len(lessons.x)} positions -> {prior_npz}", flush=True)
 
     recent_dirs = [Path(p) for p in args.recent_strategy_dirs if Path(p).exists()]
     g_recent = load_games(*(recent_dirs or league_dirs or strat_dirs), kmeans_bundle=km)
@@ -217,8 +226,8 @@ def run_pipeline(args: argparse.Namespace) -> int:
         kl_beta=args.kl_beta,
         prior=prior_strat,
     )
-    strat_npz = out_dir / "strategy_v150.npz"
-    strat_onnx = out_dir / "strategy_v150.onnx"
+    strat_npz = out_dir / f"strategy_{tag}.npz"
+    strat_onnx = out_dir / f"strategy_{tag}.onnx"
     updated_strat.save(str(strat_npz))
     export_strategy(updated_strat, str(strat_onnx))
     print(f"  strategy RL: {s_rep} -> {strat_onnx} ({strat_onnx.stat().st_size / 1024:.1f} KiB)", flush=True)
@@ -226,11 +235,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
     if args.macro_tool_dirs:
         valid_tdirs = [p for p in args.macro_tool_dirs if Path(p).exists()]
         if valid_tdirs:
-            print("\n=== STAGE 3B: Macro-Tools TD(lambda) Advantage-Weighted Regression (AWR) ===", flush=True)
+            print("\n=== STAGE 3B: Diff-LoopedWSP + Advice-Dropout Macro-Tools TD(lambda) AWR ===", flush=True)
             tx, tmasks, tacts, _, twon, tgids = load_tool_games(*valid_tdirs, kmeans_bundle=km)
-            tnet, trep = fit_awr(tx, tmasks, tacts, twon, tgids, wr_model, tau=0.6, epochs=25, lr=2.5e-3)
-            tool_npz = out_dir / "macro_tools_v150.npz"
-            tool_onnx = out_dir / "macro_tools_v150.onnx"
+            tnet, trep = fit_awr(
+                tx, tmasks, tacts, twon, tgids, wr_model,
+                advice_dropout=0.50, tau=0.45, epochs=25, lr=2.5e-3,
+            )
+            tool_npz = out_dir / f"macro_tools_{tag}.npz"
+            tool_onnx = out_dir / f"macro_tools_{tag}.onnx"
             tnet.save(str(tool_npz))
             export_macro_tools(tnet, str(tool_onnx))
             print(f"  macro_tools AWR: {trep} -> {tool_onnx} ({tool_onnx.stat().st_size / 1024:.1f} KiB)", flush=True)
@@ -248,6 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-strategy", default="")
     p.add_argument("--macro-tool-dirs", nargs="*", default=[])
     p.add_argument("--kl-beta", type=float, default=0.08)
+    p.add_argument("--tag", default="v151")
     p.add_argument("--reuse-stage2", action="store_true")
     return p
 

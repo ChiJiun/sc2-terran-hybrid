@@ -290,3 +290,62 @@ def test_the_energy_order_spends_it_on_mules_or_keeps_one_to_look():
     look = ordered(energy="look")
     assert look.scans_wanted(s) == 1 and look.mules_wanted(s, 1) == 0
     assert ordered(energy="mules").scans_wanted(state(orbital_energy_charges=1, hidden_threat=True)) == 1
+
+
+def test_late_game_gas_overflow_and_air_pivot_work_even_when_model_orders_army():
+    from bot.macro.scouting import Composition
+
+    planner = ordered(army="standard")
+    rich_gas = state(game_seconds=600.0, bases=3, minerals=350, vespene=900)
+    planner.plan(rich_gas)
+    assert planner.cfg.max_tanks == planner.cfg.late_tanks
+    assert planner.cfg.max_factories >= 2
+
+    mech_vs_sky = ordered(army="mech")
+    sky = state(game_seconds=600.0, enemy_composition=Composition(air=24.0, other=4.0))
+    mech_vs_sky.plan(sky)
+    assert not mech_vs_sky.is_mech
+
+
+def test_mech_builds_standby_starport_at_three_factories_and_reacts_to_single_air_prey():
+    from bot.macro.scouting import Composition
+
+    planner = MacroPlanner(OPENINGS["mech"])
+    assert planner.viking_target(state(enemy_composition=Composition(air=2.0, viking_prey=2.0))) == 2
+    s = state(
+        game_seconds=360.0,
+        minerals=600,
+        vespene=400,
+        bases=2,
+        barracks=2,
+        factories=3,
+        tanks=3,
+        starports=0,
+    )
+    assert Intent.BUILD_STARPORT in planner.plan(s)
+
+
+def test_mixed_strategy_keeps_opening_variety_without_midgame_stance_flipping():
+    net = StrategyNet.fresh().deciding()
+    # Set opening logits close (standard=1.0, tanks=0.55 -> ratio ~0.64 >= 0.45)
+    net.weights["w3"][:] = 0.0
+    net.weights["b2"][:] = 0.0
+    net.weights["b2"][1] = 1.0   # opening: standard
+    net.weights["b2"][4] = 0.55  # opening: tanks
+    at_stance = sum(SIZES[:list(HEADS).index("stance")])
+    net.weights["b2"][at_stance + 1] = 1.0   # stance: attack
+    net.weights["b2"][at_stance + 2] = 0.45  # stance: hold (~36% vs 64%, ratio 0.58 < 0.92)
+
+    openings = {
+        Strategist(net, explore=False, seed=k).open(MacroState(), MacroPlanner(), "Protoss", 130.0)
+        for k in range(40)
+    }
+    assert {"standard", "tanks"} <= openings
+
+    stances = {
+        Strategist(net, explore=False, seed=k).orders(
+            state(game_seconds=400.0, army_supply=40.0), MacroPlanner(), "Protoss", 130.0
+        ).stance
+        for k in range(40)
+    }
+    assert stances == {"attack"}

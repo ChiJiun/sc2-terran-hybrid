@@ -94,6 +94,7 @@ LEAGUE_PROFILES: dict[str, dict[str, str | None]] = {
     "cheese_worker_rush": {"sparring": "worker_rush"},
     "cheese_probe_duel": {"sparring": "probe_duel"},
     "cheese_reaper_hellion": {"sparring": "reaper_hellion"},
+    "cheese_blink_phoenix": {"sparring": "blink_phoenix"},
 }
 
 
@@ -248,6 +249,9 @@ def _build_pinned_bot(profile: dict[str, str | None], *, record_dir: str = ""):
 
 
 def _play_match_isolated(job: dict) -> dict:
+    if os.environ.get("SC2PATH", "").startswith("/"):
+        os.environ.setdefault("SC2_WSL_DETECT", "0")
+        os.environ.setdefault("SC2PF", "Linux")
     from sc2 import maps
     from sc2.data import Race
     from sc2.main import run_game
@@ -307,7 +311,9 @@ def _worker_entry(job: dict, q) -> None:
 def _play_match_with_timeout(job: dict) -> dict:
     import multiprocessing as mp
 
-    ctx = mp.get_context("fork" if os.name != "nt" else "spawn")
+    # Always use 'spawn' (never 'fork' inside ThreadPoolExecutor!), so each 1v1
+    # worker gets a clean interpreter, fresh Portconfig() RNG, and no thread-fork deadlock.
+    ctx = mp.get_context("spawn")
     q = ctx.Queue()
     p = ctx.Process(target=_worker_entry, args=(job, q))
     t0 = time.perf_counter()

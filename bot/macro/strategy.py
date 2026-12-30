@@ -25,6 +25,10 @@ if TYPE_CHECKING:
     from bot.macro.build_order import MacroPlanner, MacroState
 
 RULES = "rules"
+_LEGACY_ADVICE_HEADS: tuple[str, ...] = (
+    "opening", "army", "growth", "stance", "air", "workers", "energy",
+)
+"""Heads whose ``rule_*`` features sit in the legacy middle block of ``FEATURES``."""
 HEADS: dict[str, tuple[str, ...]] = {
     "opening": (RULES, "standard", "proxy", "marines", "tanks", "mech"),
     "army": (RULES, "standard", "tanks", "mech"),
@@ -34,9 +38,13 @@ HEADS: dict[str, tuple[str, ...]] = {
     "air": (RULES, "none", "vikings", "fleet"),
     "workers": (RULES, "stay", "leave"),
     "energy": (RULES, "mules", "look"),
+    "tempo": (RULES, "standard", "greedy", "all_in"),
+    "route": (RULES, "direct", "flank"),
 }
 NOTHING_ELSE = frozenset({"trick"})
 """Heads whose option 0 means "nothing special" and stays on offer."""
+_TAIL_ADVICE_HEADS: tuple[str, ...] = ("tempo", "route")
+"""Newer deciding heads whose ``rule_*`` features are appended at the end of ``FEATURES``."""
 """``growth`` is where spare money goes: a base, a Barracks, or only units.
 New heads and options go at the end, so that a model from before them can go on."""
 SIZES = [len(options) for options in HEADS.values()]
@@ -50,8 +58,23 @@ things out goes from Factories to Barracks and back, pays for both and learns
 nothing about either."""
 RULES_BIAS = 2.5
 PLAY_WITHIN = 0.5
-"""In a real game only options at least this likely, relative to the best one,
-are drawn from: varied enough to be hard to read, never a wild guess."""
+"""Default relative-probability threshold for mixed-strategy heads."""
+HEAD_PLAY_WITHIN: dict[str, float] = {
+    "opening": 0.45,
+    "army": 0.75,
+    "growth": 0.90,
+    "stance": 0.92,
+    "trick": 0.45,
+    "air": 0.90,
+    "workers": 0.92,
+    "energy": 0.90,
+    "tempo": 0.55,
+    "route": 0.55,
+}
+"""Separate strategic mixed-strategy diversity (``opening``, ``trick``, and
+150 s committed ``army``) from 30 s operational heads (``stance``, ``growth``,
+``air``, ``workers``, ``energy``) so winning pushes are never randomly recalled
+mid-map when ``hold`` sits at 35-45%."""
 
 _SCALES: dict[str, float] = {
     "game_seconds": 600, "minerals": 1000, "vespene": 500, "supply_used": 200, "workers": 60,
@@ -72,12 +95,14 @@ FEATURES: tuple[str, ...] = (
     *(f"reads_{o.lower()}" for o in _OPENINGS),
     *(f"against_{r.lower()}" for r in _RACES),
     "distance", "attacking", "rush_active", "makes_tanks", "makes_mech", "in_opening",
-    *(f"rule_{head}_{o}" for head, options in HEADS.items() if head not in NOTHING_ELSE for o in options[1:]),
+    *(f"rule_{head}_{o}" for head in _LEGACY_ADVICE_HEADS for o in HEADS[head][1:]),
     "enemy_bases", "recent_trade", "enemy_high_tech", "worker_delta", "army_delta",
     "enemy_attack_upgrade", "enemy_armor_upgrade", "enemy_workers_seen",
     "enemy_refineries", "enemy_prod_buildings", "enemy_tech_buildings",
     "saturation_ratio", "bank_ratio", "winrate_ema", "winrate_delta_30s",
     *(f"arch_{a.lower()}" for a in ARCHETYPES),
+    "net_trade_total", "trade_efficiency", "production_capacity",
+    *(f"rule_{head}_{o}" for head in _TAIL_ADVICE_HEADS for o in HEADS[head][1:]),
 )
 """New ones go at the end; models and games from before them can go on."""
 
@@ -93,6 +118,8 @@ class Orders:
     air: str = RULES
     workers: str = RULES
     energy: str = RULES
+    tempo: str = RULES
+    route: str = RULES
 
 
 def known_features(names) -> int:
@@ -119,7 +146,7 @@ def features(
     advice = planner.advice(s, race, start=start)
     row += [
         float(advice.get(head) == o)
-        for head, options in HEADS.items() if head not in NOTHING_ELSE for o in options[1:]
+        for head in _LEGACY_ADVICE_HEADS for o in HEADS[head][1:]
     ]
     row += [
         float(s.enemy_bases) / 4.0,
@@ -153,6 +180,17 @@ def features(
         enemy_army_delta_60s=float(s.army_delta),
     ))
     row += [float(p) for p in arch_p]
+    total_lost = float(s.army_value_lost) + float(getattr(s, "economy_value_lost", 0.0))
+    killed = float(s.value_killed)
+    row += [
+        (killed - total_lost) / 10000.0 + 1.5,
+        (killed + 500.0) / max(500.0, total_lost + 500.0),
+        float(planner.supply_growth_per_second(s)) * 2.0,
+    ]
+    row += [
+        float(advice.get(head) == o)
+        for head in _TAIL_ADVICE_HEADS for o in HEADS[head][1:]
+    ]
     return np.clip(np.array(row, dtype=np.float32), 0.0, 3.0)
 
 
@@ -172,7 +210,7 @@ def _possible(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[
     masks = [np.zeros(n, dtype=bool) for n in SIZES]
     for mask in masks:
         mask[0] = True
-    opening, army, growth, stance, trick, air, workers, energy = masks
+    opening, army, growth, stance, trick, air, workers, energy, tempo, route = masks
     if start:
         opening[:] = True
         return masks
@@ -183,11 +221,13 @@ def _possible(s: "MacroState", planner: "MacroPlanner", *, start: bool) -> list[
     if s.barracks >= 1:
         workers[:] = True
         energy[:] = True
+        route[:] = True
     calm = not (s.enemy_in_our_base or s.proxies or planner.rush_active)
     if s.barracks >= 1 and calm:
         growth[1] = s.bases_pending == 0
         growth[2] = s.barracks + s.barracks_pending < cfg.max_barracks_floating
         growth[3] = True
+        tempo[:] = True
     if calm:
         stance[1] = s.army_supply > cfg.retreat_army_supply
         stance[2] = s.supply_used < cfg.max_out_supply
@@ -363,8 +403,9 @@ class Strategist:
             army[self._army] = True
             asked_army = False
         choice, log_p = [], 0.0
-        for p in self.net.probabilities(x, masks):
-            drawn = p if self.explore else np.where(p >= PLAY_WITHIN * p.max(), p, 0.0)
+        for head, p in zip(HEADS, self.net.probabilities(x, masks)):
+            within = HEAD_PLAY_WITHIN.get(head, PLAY_WITHIN)
+            drawn = p if self.explore else np.where(p >= within * p.max(), p, 0.0)
             i = int(self.rng.choice(len(p), p=drawn / drawn.sum()))
             choice.append(i)
             log_p += math.log(p[i])

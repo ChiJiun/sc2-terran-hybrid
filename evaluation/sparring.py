@@ -540,6 +540,102 @@ class ReaperHellion(_Partner):
                     r.attack(self.enemy_start_locations[0])
 
 
+class BlinkPhoenix(_Partner):
+    """Two-base Protoss 3-Gateway Blink Stalker + Stargate Phoenix pressure,
+    modeled on aggressive AI Arena ladder PvT openings (e.g. mini-puck)."""
+
+    plays = Race.Protoss
+    max_workers = 40
+
+    async def on_step(self, iteration: int) -> None:
+        from sc2.ids.upgrade_id import UpgradeId
+
+        if not self.townhalls:
+            self.attack_with(self.units(U.STALKER) | self.units(U.PHOENIX), reissue=iteration % 20 == 0)
+            return
+        self.make_workers(U.PROBE)
+        if iteration % 8 == 0:
+            await self.distribute_workers()
+        nexus = self.townhalls.first
+        pylons = self.structures(U.PYLON)
+        if (not pylons or self.supply_left < 5) and not self.already_pending(U.PYLON) and self.can_afford(U.PYLON):
+            await self.build(U.PYLON, near=nexus.position.towards(self.game_info.map_center, 7))
+        if not pylons.ready:
+            return
+        power = pylons.ready.first
+        gates = self.structures(U.GATEWAY) | self.structures(U.WARPGATE)
+        cyber = self.structures(U.CYBERNETICSCORE)
+        if not gates and not self.already_pending(U.GATEWAY) and self.can_afford(U.GATEWAY):
+            await self.build(U.GATEWAY, near=power)
+        if gates and not cyber and not self.already_pending(U.CYBERNETICSCORE) and self.can_afford(U.CYBERNETICSCORE):
+            await self.build(U.CYBERNETICSCORE, near=power)
+        if (
+            self.time >= 95.0
+            and self.townhalls.amount + self.already_pending(U.NEXUS) < 2
+            and self.can_afford(U.NEXUS)
+        ):
+            await self.expand_now()
+        gases = self.structures(U.ASSIMILATOR)
+        want_gas = 2 if self.townhalls.amount < 2 else 4
+        if gates and len(gases) + self.already_pending(U.ASSIMILATOR) < want_gas and self.can_afford(U.ASSIMILATOR):
+            for th in self.townhalls.ready:
+                for g in self.vespene_geyser.closer_than(10.0, th):
+                    if not gases.closer_than(1.0, g):
+                        w = self.select_build_worker(g.position)
+                        if w:
+                            w.build_gas(g)
+                        break
+        if cyber.ready:
+            if not self.structures(U.STARGATE) and not self.already_pending(U.STARGATE) and self.can_afford(U.STARGATE):
+                await self.build(U.STARGATE, near=power)
+            if (
+                not self.structures(U.TWILIGHTCOUNCIL)
+                and not self.already_pending(U.TWILIGHTCOUNCIL)
+                and self.can_afford(U.TWILIGHTCOUNCIL)
+            ):
+                await self.build(U.TWILIGHTCOUNCIL, near=power)
+            if len(gates) + self.already_pending(U.GATEWAY) < 4 and self.can_afford(U.GATEWAY):
+                await self.build(U.GATEWAY, near=power)
+        twi = self.structures(U.TWILIGHTCOUNCIL).ready
+        if twi and UpgradeId.BLINKTECH not in self.state.upgrades and twi.idle and self.can_afford(UpgradeId.BLINKTECH):
+            twi.first.research(UpgradeId.BLINKTECH)
+
+        for sg in self.structures(U.STARGATE).ready.idle:
+            if self.units(U.PHOENIX).amount < 6 and self.can_afford(U.PHOENIX):
+                sg.train(U.PHOENIX)
+        for gate in self.structures(U.GATEWAY).ready.idle:
+            if cyber.ready and self.can_afford(U.STALKER):
+                gate.train(U.STALKER)
+
+        if iteration % 8 == 0:
+            phoenixes = self.units(U.PHOENIX)
+            air_prey = [e for e in self.enemy_units if e.is_flying and not e.is_snapshot]
+            workers = [e for e in self.enemy_units if e.type_id == U.SCV and not e.is_snapshot]
+            for ph in phoenixes:
+                if ph.shield_percentage < 0.2 and ph.health_percentage < 0.6:
+                    ph.move(nexus.position)
+                elif air_prey:
+                    ph.attack(min(air_prey, key=ph.distance_to))
+                elif workers and ph.energy >= 50:
+                    w = min(workers, key=ph.distance_to)
+                    if ph.distance_to(w) <= 5.0:
+                        ph(AbilityId.GRAVITONBEAM_GRAVITONBEAM, w)
+                    else:
+                        ph.move(w.position)
+                elif len(phoenixes) >= 2 and ph.is_idle:
+                    ph.attack(self.enemy_start_locations[0])
+
+            stalkers = self.units(U.STALKER)
+            has_blink = UpgradeId.BLINKTECH in self.state.upgrades
+            if len(stalkers) >= 5 or self.time > 330.0:
+                for st in stalkers:
+                    if has_blink and st.shield < 15 and st.health < 65:
+                        back = st.position.towards(nexus.position, 7.0)
+                        st(AbilityId.EFFECT_BLINK_STALKER, back)
+                    elif st.is_idle or iteration % 32 == 0:
+                        st.attack(self.target)
+
+
 PARTNERS = {
     "cannon": CannonRush,
     "cannon_creep": CannonCreep,
@@ -548,6 +644,7 @@ PARTNERS = {
     "proxy_bunker": ProxyBunker,
     "main_bunker": MainBunker,
     "reaper_hellion": ReaperHellion,
+    "blink_phoenix": BlinkPhoenix,
     "twelve_pool": TwelvePool,
     "worker_rush": WorkerRush,
     "probe_duel": ProbeDuel,

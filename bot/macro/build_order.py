@@ -164,6 +164,8 @@ class MacroState:
     vikings: int = 0
     army_value_lost: float = 0.0
     """Minerals and gas of all army units lost so far, and of all we killed."""
+    economy_value_lost: float = 0.0
+    """Minerals and gas of workers and economy structures lost so far."""
     value_killed: float = 0.0
     worker_delta: float = 0.0
     """Change in our worker count over the last 60 seconds."""
@@ -901,6 +903,22 @@ class MacroPlanner:
         asked, self.orders = self.orders, Orders()
         try:
             vikings = self.viking_target(s)
+            if self.cfg.until_seconds < math.inf:
+                tempo_adv = "all_in"
+            elif (
+                s.enemy_opening is Opening.ECONOMIC
+                and s.bases == 2
+                and not self.rush_active
+                and s.game_seconds < 260.0
+            ):
+                tempo_adv = "greedy"
+            else:
+                tempo_adv = "standard"
+            route_adv = (
+                "flank"
+                if (s.enemy_army_supply_known >= 20.0 or s.enemy_bases >= 3)
+                else "direct"
+            )
             return {
                 "army": "mech" if self.is_mech else "tanks" if self.cfg.max_tanks else "standard",
                 "growth": (
@@ -911,6 +929,8 @@ class MacroPlanner:
                 "air": "none" if not vikings else "vikings" if vikings <= SOME_VIKINGS else "fleet",
                 "workers": "leave" if self.cfg.evacuate else "stay",
                 "energy": "look" if self._must_look(s) else "mules",
+                "tempo": tempo_adv,
+                "route": route_adv,
             }
         finally:
             self.orders = asked
@@ -928,14 +948,18 @@ class MacroPlanner:
         """Switch to other units when the game has gone past the ones we make.
 
         Both changes are for good: Factories are too dear to go back and forth.
+        Safety transitions (pivoting Mech out against mass air, or spending
+        massive late-game gas banks on Siege Tanks) still apply on top of a
+        model-chosen ``standard``/``mech`` order so pure Bio never floats 1500+
+        gas with 0 Tanks.
         """
-        cfg = self.cfg
-        if cfg.until_seconds == math.inf and self.orders.army != RULES:
+        if self.cfg.until_seconds == math.inf and self.orders.army != RULES:
             if self.orders.army != self._army_ordered:
                 self._army_ordered = self.orders.army
                 self.cfg = with_changes(replace(OPENINGS[self.orders.army]), self.changes)
-            return
-        self._army_ordered = RULES
+        else:
+            self._army_ordered = RULES
+        cfg = self.cfg
         if s.game_seconds < cfg.change_from_seconds or cfg.until_seconds < math.inf:
             return
         c = s.enemy_composition
@@ -945,9 +969,14 @@ class MacroPlanner:
                 # Tanks cannot shoot up. Marines can, and the Thors stay.
                 self.cfg = with_changes(replace(OPENINGS["standard"]), self.changes)
         elif not cfg.max_tanks and not air_force:
-            if s.minerals >= cfg.bank_minerals and s.vespene >= cfg.bank_vespene:
-                # More money than the Barracks can spend: better units, not more.
-                self.cfg = replace(cfg, max_tanks=cfg.late_tanks, max_factories=2)
+            gas_overflow = s.bases >= 3 and s.vespene >= 650
+            if (s.minerals >= cfg.bank_minerals and s.vespene >= cfg.bank_vespene) or gas_overflow:
+                # More money/gas than Barracks alone can spend: add Siege Tanks.
+                self.cfg = replace(
+                    cfg,
+                    max_tanks=cfg.late_tanks,
+                    max_factories=max(cfg.max_factories, 2),
+                )
 
     def is_emergency(self, s: MacroState) -> bool:
         if not s.enemy_in_our_base:
@@ -1166,6 +1195,8 @@ class MacroPlanner:
             # Without a new base the income ends, so neither a small raid nor
             # an early warning is a reason to wait.
             return not self.is_emergency(s)
+        if self.orders.tempo == "all_in" and total >= 2 and s.game_seconds < 540.0:
+            return False
         if self.orders.growth in ("barracks", "army"):
             return False
         if self.orders.growth == "expand" and s.barracks >= 1:
@@ -1183,6 +1214,8 @@ class MacroPlanner:
         if total <= 1:
             return s.supply_used >= cfg.expand_at_supply and (s.barracks + s.barracks_pending) >= 1
         if total == 2:
+            if self.orders.tempo == "greedy":
+                return s.workers >= 26 or s.game_seconds >= 215.0
             return s.workers >= cfg.third_base_workers or s.game_seconds >= cfg.third_base_seconds
         # Later bases: when mining is saturated or running dry, or money piles up.
         saturated = s.ideal_workers > 0 and s.workers >= s.ideal_workers
@@ -1233,6 +1266,8 @@ class MacroPlanner:
             target = cfg.two_base_barracks_late
         else:
             target = cfg.two_base_barracks
+        if self.orders.tempo == "all_in" and total_bases == 2 and s.game_seconds < 540.0 and not self.is_mech:
+            target = max(target, cfg.two_base_barracks_late + 1)
         have = s.barracks + s.barracks_pending
         if (
             s.minerals >= cfg.float_minerals
@@ -1430,6 +1465,10 @@ class MacroPlanner:
             want(Intent.BUILD_STARPORT)
         elif s.factories >= 1 and s.starports_pending == 0:
             ports = math.ceil(self.viking_target(s) / 4)
+            if self.is_mech and s.factories >= 3 and s.tanks >= 3:
+                # Once 3-Factory Tank ground defence is up, keep 1 Starport ready
+                # so Viking/Raven response never lags enemy air by 36 seconds.
+                ports = max(ports, 1)
             if self.air_response and (s.enemy_viking_tech or self.orders.air == "fleet"):
                 ports = max(ports, 2)
             if s.starports < min(cfg.max_starports, ports):
@@ -1469,7 +1508,8 @@ class MacroPlanner:
 
     def viking_target(self, s: MacroState) -> int:
         prey = s.enemy_composition.viking_prey
-        seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= 4.0 else 0
+        prey_floor = 2.0 if self.is_mech else 4.0
+        seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= prey_floor else 0
         if self.orders.air == "none":
             return 0
         if self.orders.air == "vikings":
@@ -1554,8 +1594,13 @@ class MacroPlanner:
     def attack_threshold(self, s: MacroState) -> float:
         """Army supply needed to start an attack."""
         cfg = self.cfg
+        base_attack = (
+            cfg.attack_army_supply * 0.68
+            if (self.orders.tempo == "all_in" and s.game_seconds < 540.0)
+            else cfg.attack_army_supply
+        )
         needed = max(
-            cfg.attack_army_supply,
+            base_attack,
             cfg.attack_enemy_margin * s.enemy_army_supply_known,
             cfg.after_failure_factor * self._failed_peak,
         )

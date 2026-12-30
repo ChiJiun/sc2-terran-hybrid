@@ -143,6 +143,60 @@ def backfill_strategy_features(
                 p_prior = p_prior / max(1e-8, float(p_prior.sum()))
             out[i, arch_indices] = p_prior
 
+    # 4. Backfill non-saturating cumulative trade balance, exchange ratio, and production capacity
+    if "net_trade_total" not in present or "trade_efficiency" not in present:
+        killed = raw_col("value_killed", 0.0)
+        army_lost = raw_col("army_value_lost", 0.0)
+        w_delta = (
+            (out[:, f_idx["worker_delta"]] - 1.5) * 20.0
+            if "worker_delta" in present
+            else np.zeros(n, dtype=np.float32)
+        )
+        eco_lost_est = np.maximum(0.0, -w_delta) * 50.0
+        tot_lost = army_lost + eco_lost_est
+        if "net_trade_total" not in present and "net_trade_total" in f_idx:
+            out[:, f_idx["net_trade_total"]] = np.clip((killed - tot_lost) / 10000.0 + 1.5, 0.0, 3.0)
+        if "trade_efficiency" not in present and "trade_efficiency" in f_idx:
+            out[:, f_idx["trade_efficiency"]] = np.clip(
+                (killed + 500.0) / np.maximum(500.0, tot_lost + 500.0), 0.0, 3.0
+            )
+
+    if "production_capacity" not in present and "production_capacity" in f_idx:
+        bases = raw_col("bases", 1.0)
+        rax = raw_col("barracks", 0.0)
+        fac = raw_col("factories", 0.0)
+        ports = raw_col("starports", 0.0)
+        # Matches MacroPlanner.supply_growth_per_second (~1/12 per base, ~0.095 per Rax w/ addon mix, 1/18 per Factory/Starport)
+        sup_rate = bases / 12.0 + rax * 0.095 + fac / 18.0 + ports / 18.0
+        out[:, f_idx["production_capacity"]] = np.clip(sup_rate * 2.0, 0.0, 3.0)
+
+    # 5. Backfill rule_tempo_* and rule_route_* teacher advice features
+    tempo_cols = ("rule_tempo_standard", "rule_tempo_greedy", "rule_tempo_all_in")
+    if any(c in f_idx and c not in present for c in tempo_cols):
+        t_sec = raw_col("game_seconds", 0.0)
+        bases_r = np.round(raw_col("bases", 1.0))
+        in_op = out[:, f_idx["in_opening"]] > 0.5 if "in_opening" in present else np.zeros(n, dtype=bool)
+        econ = out[:, f_idx["reads_economic"]] > 0.5 if "reads_economic" in present else np.zeros(n, dtype=bool)
+        rush = out[:, f_idx["rush_active"]] > 0.5 if "rush_active" in present else np.zeros(n, dtype=bool)
+        is_allin = in_op
+        is_greedy = (~is_allin) & econ & (bases_r == 2) & (~rush) & (t_sec < 260.0)
+        is_std = (~is_allin) & (~is_greedy)
+        out[:, f_idx["rule_tempo_standard"]] = is_std.astype(np.float32)
+        out[:, f_idx["rule_tempo_greedy"]] = is_greedy.astype(np.float32)
+        out[:, f_idx["rule_tempo_all_in"]] = is_allin.astype(np.float32)
+
+    route_cols = ("rule_route_direct", "rule_route_flank")
+    if any(c in f_idx and c not in present for c in route_cols):
+        e_known = raw_col("enemy_army_supply_known", 0.0)
+        ebases_r = (
+            np.round(out[:, f_idx["enemy_bases"]] * 4.0)
+            if "enemy_bases" in present
+            else np.ones(n, dtype=np.float32)
+        )
+        is_flank = (e_known >= 20.0) | (ebases_r >= 3.0)
+        out[:, f_idx["rule_route_flank"]] = is_flank.astype(np.float32)
+        out[:, f_idx["rule_route_direct"]] = (~is_flank).astype(np.float32)
+
     return np.clip(out, 0.0, 3.0)
 
 

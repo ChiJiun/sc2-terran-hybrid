@@ -196,13 +196,17 @@ def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: floa
         chance = expected_result(g, earlier)
     advantage = per_head(credit(chance, g, trace), free)
     model = Trainable(net)
-    prior_net = prior if prior is not None else (StrategyNet.fresh().deciding() if net.decides else StrategyNet.fresh())
-    prior_model = Trainable(prior_net)
+    use_prior = prior is not None and kl_beta > 0.0
+    prior_Parts_probs = None
+    if use_prior:
+        prior_model = Trainable(prior)
+        with torch.no_grad():
+            prior_parts = [torch.log_softmax(p, dim=1) for p in prior_model.logits(g.x, g.masks).split(SIZES, dim=1)]
+            prior_probs = [lp.exp() for lp in prior_parts]
+            prior_Parts_probs = (prior_parts, prior_probs)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     with torch.no_grad():
         start = model(g.x, g.masks, g.choice)[0]
-        prior_parts = [torch.log_softmax(p, dim=1) for p in prior_model.logits(g.x, g.masks).split(SIZES, dim=1)]
-        prior_probs = [lp.exp() for lp in prior_parts]
     weight = (start.sum(1) - g.log_p).exp().clamp(max=2.0)
     kl = 0.0
     for epoch in range(epochs):
@@ -212,8 +216,9 @@ def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: floa
             each = torch.log_softmax(part, dim=1)
             log_p_list.append(each.gather(1, g.choice[:, head:head + 1]).squeeze(1))
             spread = spread - (each.exp() * each.clamp(min=-30)).sum(1)
-            if kl_beta > 0.0:
-                kl_prior = kl_prior + (prior_probs[head] * (prior_parts[head] - each).clamp(-30, 30)).sum(1)
+            if prior_Parts_probs is not None:
+                p_parts, p_probs = prior_Parts_probs
+                kl_prior = kl_prior + (p_probs[head] * (p_parts[head] - each).clamp(-30, 30)).sum(1)
         log_p = torch.stack(log_p_list, 1)
         kl = float((weight * (start - log_p).sum(1)).detach().mean())
         if kl > max_kl:
@@ -221,7 +226,7 @@ def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: floa
         ratio = (log_p - start).exp()
         gain = torch.minimum(ratio * advantage, ratio.clamp(1 - clip, 1 + clip) * advantage).sum(1)
         loss = -(weight * gain).mean() - entropy * spread.mean()
-        if kl_beta > 0.0:
+        if prior_Parts_probs is not None:
             loss = loss + kl_beta * kl_prior.mean()
         opt.zero_grad()
         loss.backward()
@@ -246,21 +251,101 @@ class Lessons:
 LOSER_WEIGHT = 0.25
 
 
-def load_lessons(*files: tuple[Path, float], kmeans_bundle: dict | None = None) -> Lessons:
-    """Each file with how much one of its positions counts (backfills older feature schemas)."""
+def load_lessons(
+    *files: tuple[Path, float],
+    kmeans_bundle: dict | None = None,
+    mask_tvt_army: bool = False,
+) -> Lessons:
+    """Each file with how much one of its positions counts (backfills older feature schemas).
+
+    When ``mask_tvt_army`` is True, human pro TvT ``army`` labels are left open
+    (``-1``) so behavioral cloning transfers TvP/TvZ compositions and all-race
+    macro/stance/drop timings without overwriting our bot's stronger TvT Mech
+    execution prior.
+    """
     rows: dict[str, list] = {k: [] for k in ("x", "masks", "choice", "weight", "won", "game")}
     games = 0
+    head_names = list(HEADS)
+    tvt_col = FEATURES.index("against_terran")
+    army_head = head_names.index("army")
+    tempo_head = head_names.index("tempo") if "tempo" in head_names else -1
+    route_head = head_names.index("route") if "route" in head_names else -1
+    t_col = FEATURES.index("game_seconds")
+    b_col = FEATURES.index("bases")
+    bp_col = FEATURES.index("bases_pending")
+    rax_col = FEATURES.index("barracks")
+    fac_col = FEATURES.index("factories")
+    atk_col = FEATURES.index("attacking")
+    eknown_col = FEATURES.index("enemy_army_supply_known")
+    ebases_col = FEATURES.index("enemy_bases")
+
     for path, weight in files:
         with np.load(path, allow_pickle=False) as d:
             known_features(d["features"])
             n = len(d["x"])
             x = backfill_strategy_features(d["x"], d["features"], kmeans_bundle=kmeans_bundle)
-            masks, choice = d["masks"], d["choice"]
-            for size in SIZES[choice.shape[1]:]:
+            masks, choice = d["masks"].copy(), d["choice"].copy()
+            orig_heads = choice.shape[1]
+            for size in SIZES[orig_heads:]:
                 masks = np.hstack([masks, np.eye(1, size, dtype=bool).repeat(n, 0)])
                 choice = np.hstack([choice, np.full((n, 1), -1, dtype=choice.dtype)])
             if masks.shape[1] != sum(SIZES):
                 raise ValueError(f"{path} was made for other options")
+
+            # Derive pro-player tempo (standard / greedy / all_in) and route
+            # (direct / flank) labels directly from historical replay trajectories!
+            g_arr = d["game"]
+            t_sec = x[:, t_col] * 600.0
+            b_tot = x[:, b_col] * 4.0 + x[:, bp_col]
+            is_calm = (x[:, FEATURES.index("enemy_in_our_base")] < 0.5) & (x[:, FEATURES.index("rush_active")] < 0.5)
+            has_rax = (x[:, rax_col] * 8.0) >= 0.9
+            if tempo_head >= orig_heads and n > 0:
+                t_off = sum(SIZES[:tempo_head])
+                active_rows = has_rax & is_calm & (t_sec >= 25.0)
+                masks[active_rows, t_off] = False
+                masks[active_rows, t_off + 1 : t_off + SIZES[tempo_head]] = True
+                # Vectorized per-game tempo classification across replay games
+                for gid in np.unique(g_arr):
+                    g_sel = g_arr == gid
+                    gt = t_sec[g_sel]
+                    gb = b_tot[g_sel]
+                    fast_3cc = bool(((gt <= 275.0) & (gb >= 2.8)).any())
+                    two_base_push = (not fast_3cc) and bool(
+                        (
+                            (gt >= 320.0)
+                            & (gb <= 2.2)
+                            & (
+                                (x[g_sel, atk_col] > 0.5)
+                                | (x[g_sel, rax_col] * 8.0 >= 4.8)
+                                | (x[g_sel, fac_col] * 4.0 >= 2.8)
+                            )
+                        ).any()
+                    )
+                    if fast_3cc:
+                        label = 2  # greedy
+                        win_mask = g_sel & active_rows & (t_sec <= 360.0)
+                        choice[win_mask, tempo_head] = label
+                        rest_mask = g_sel & active_rows & (t_sec > 360.0)
+                        choice[rest_mask, tempo_head] = 1  # standard
+                    elif two_base_push:
+                        label = 3  # all_in
+                        win_mask = g_sel & active_rows & (t_sec <= 540.0)
+                        choice[win_mask, tempo_head] = label
+                    else:
+                        choice[g_sel & active_rows, tempo_head] = 1  # standard
+
+            if route_head >= orig_heads and n > 0:
+                r_off = sum(SIZES[:route_head])
+                r_rows = has_rax & (t_sec >= 60.0)
+                masks[r_rows, r_off] = False
+                masks[r_rows, r_off + 1 : r_off + SIZES[route_head]] = True
+                flank = (x[:, eknown_col] * 100.0 >= 20.0) | (x[:, ebases_col] * 4.0 >= 2.8)
+                choice[r_rows & (~flank), route_head] = 1  # direct
+                choice[r_rows & flank, route_head] = 2      # flank
+
+            if mask_tvt_army and "pros" in path.name.lower():
+                tvt_rows = x[:, tvt_col] > 0.5
+                choice[tvt_rows, army_head] = -1
             rows["x"].append(x)
             rows["masks"].append(masks)
             rows["choice"].append(choice)
@@ -386,7 +471,15 @@ def main() -> None:
     if args.winrate_critic:
         from bot.macro.winrate import WinRate
         critic = WinRate.load(args.winrate_critic)
-    prior_net = StrategyNet.load(args.prior) if args.prior else None
+    prior_net = (
+        StrategyNet.load(args.prior)
+        if args.prior
+        else (
+            (StrategyNet.fresh().deciding() if StrategyNet.load(args.model).decides else StrategyNet.fresh())
+            if args.kl_beta > 0.0
+            else None
+        )
+    )
     net, report = update(
         StrategyNet.load(args.model), games,
         load_games(*args.earlier) if args.earlier else None,

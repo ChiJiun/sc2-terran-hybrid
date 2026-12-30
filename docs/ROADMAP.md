@@ -1,6 +1,6 @@
 # 目標與規劃
 
-最後更新：2026-12-30（`v1.5.0` 發布）。每次發布時更新這份文件。
+最後更新：2026-12-30（`v1.5.1` 發布）。每次發布時更新這份文件。
 
 ## 最終目標
 
@@ -210,7 +210,22 @@
 - **跨族偷襲＋Exploiter 大聯賽（32 場，16 對手池）**：`cheese_cannon`、`cheese_proxy_gate`、`cheese_twelve_pool`、`cheese_worker_rush` **合計 16/16（100% 全勝）**、`exploiter_proxy` 2/4；`rules`/`exploiter_mech_air`/`exploiter_2base_tanks` 鎖定為下輪 PFSP 核心陪練（87% 權重）。
 - **核心升級**：`strategy_v3_league.onnx`（聯賽強化）、`policy_smart32.onnx`（240 回合微操 `124→135`，對蟑螂 `40/40`）、`winrate.onnx`（94 特徵含 6 大對手原型，1,315 場 ECE `0.0109`、0 誤投）、反應式 TvT 維京偵測、醫療艇交戰救坦克／掠奪者、瓦斯 `4/2→3/3` 自動平衡、保留未來 2 座未開分礦礦道線、近礦 `cap=2` 喚醒配對與 `RALLY_WORKERS`、`edge_route()` 繞道偵查／野兵營、H-TERRAN v2 四階段管線（`docs/ARCHITECTURE_V2.md`、`train/pipeline.py`、`bot/macro/backfill.py`）。
 
-### v1.5.1：人類大局思維 × 機器微操上限（下一階段）
+### v1.5.1：把寫死的規則交給模型（已完成並發布）
+
+- **標準 54 場考場**：**`48W–1T–5L（88.9%）`**，`CheatMoney 27/27`、`CheatInsane 21/27`，0 錯誤；15 場聯賽 `9W–3T–3L`（`cheese_blink_phoenix 3/3`、`rules 2/3`、`exploiter_mech_air 2/3`、`exploiter_2base_tanks 1W2T`、`cheese_reaper_hellion 1W1T1L`）。
+- **Diff-LoopedWSP**（`bot/macro/wsp.py`，參考 MBZUAI Looped Weight-Space Programming）：32 條經營規則編譯進 `macro_tools.onnx` 前 32 顆 `tanh` 神經元；`picked_<TOOL>` 迴圈工作記憶；50% Advice-Dropout；遮掉規則建議自主吻合度 `90.0%`。
+- **`strategy.onnx` 10 頭**：新增 `tempo`、`route`，標籤由 25.3 萬筆職業回放局勢自動標註。
+- **修正**：`change_army()` 死碼、30 秒執行頭過度隨機（改為開局／空投保留混合、其餘近貪婪）、防死神首槍兵、TvT 機械化待命星際港、`_balance_minerals()` 計數、偵查繞道只對遠端目標。
+- **尚未解決**：`cheese_reaper_hellion` 1W1T1L、`exploiter_2base_tanks` 兩和（鏡像僵局）、`CheatInsane` TvT/TvZ 在 LeyLines／Pylon 仍各有敗場。
+
+### v1.5.2：下一階段
+
+1. 以 `exploiter_2base_tanks`／`cheese_reaper_hellion`／`rules` 為 PFSP 核心，用新 10 頭 `strategy.onnx` 與 Advice-Dropout `macro_tools.onnx` 重新收集聯賽軌跡再訓練。
+2. 將 `battle.onnx`／`policy.onnx` 的剩餘寫死門檻（殘血後拉、繞道、空投時機）依同一套 Diff-WSP 編譯後再微調。
+3. 把 `autonomous_no_advice` 從 90% 推向 95%+，之後逐步降低 `advice_*` 權重直到完全移除。
+4. 防死神／快攻的 EV 衡量與失敗轉營運，Windows 零售版多開極限實測。
+
+### v1.5.1（原計畫，保留對照）
 
 1. **防死神開局（Reaper-safe Opening）**：第一座兵營在未確認對手經濟開局且 `marines == 0` 時，先產 1–2 隻陸戰隊再掛反應爐（解決 `TestTripel` 回放 `02:13` 空窗被屠農）。
 2. **新增 `ReaperHellion` 與 `BlinkPhoenix` Exploiter**：納入 `evaluation/sparring.py` + `evaluation/league.py`，壓測爆死神轉惡狼與兩礦閃追＋鳳凰。
