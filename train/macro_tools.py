@@ -13,22 +13,53 @@ import numpy as np
 import torch
 from torch import nn
 
+from bot.macro.backfill import backfill_strategy_features
+from bot.macro.strategy import FEATURES as BASE_FEATURES
 from bot.macro.tool_policy import ACTION_COUNT, TOOL_FEATURES, TOOL_NAMES, MacroToolNet
 from train.export import export_macro_tools
 
 
-def load_dataset(*folders: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _align_tool_recording(data, *, kmeans_bundle: dict | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """Align & backfill an older macro-tool recording to current ``TOOL_FEATURES`` and ``TOOL_NAMES``."""
+    rec_tools = tuple(str(t) for t in data["tools"])
+    if rec_tools != TOOL_NAMES[: len(rec_tools)]:
+        return None
+    rec_feats = tuple(str(f) for f in data["features"])
+    if "box_minerals" not in rec_feats:
+        return None
+    n = len(data["actions"])
+    if n == 0:
+        return None
+    box_start = rec_feats.index("box_minerals")
+    base_rec = rec_feats[:box_start]
+    raw_x = data["x"].astype(np.float32)
+    base_x = backfill_strategy_features(raw_x[:, :box_start], base_rec, kmeans_bundle=kmeans_bundle)
+    rec_map = {name: i for i, name in enumerate(rec_feats)}
+    tail_cols = np.zeros((n, len(TOOL_FEATURES) - len(BASE_FEATURES)), dtype=np.float32)
+    for j, tname in enumerate(TOOL_FEATURES[len(BASE_FEATURES) :]):
+        idx = rec_map.get(tname)
+        if idx is not None:
+            tail_cols[:, j] = raw_x[:, idx]
+    x_out = np.hstack([base_x, tail_cols]).astype(np.float32)
+    masks = data["masks"].astype(bool)
+    if len(rec_tools) < len(TOOL_NAMES):
+        masks = np.hstack([masks, np.zeros((n, len(TOOL_NAMES) - len(rec_tools)), dtype=bool)])
+    return x_out, masks, data["actions"].astype(np.int64)
+
+
+def load_dataset(*folders: str, kmeans_bundle: dict | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     xs, masks, acts = [], [], []
     for folder in folders:
         for path in sorted(Path(folder).rglob("*.npz")):
             with np.load(path, allow_pickle=False) as data:
-                if tuple(data["features"]) != TOOL_FEATURES or tuple(data["tools"]) != TOOL_NAMES:
+                if not {"x", "masks", "actions", "tools", "features"} <= set(data.files):
                     continue
-                if len(data["actions"]) == 0:
+                aligned = _align_tool_recording(data, kmeans_bundle=kmeans_bundle)
+                if aligned is None:
                     continue
-                xs.append(data["x"].astype(np.float32))
-                masks.append(data["masks"].astype(bool))
-                acts.append(data["actions"].astype(np.int64))
+                xs.append(aligned[0])
+                masks.append(aligned[1])
+                acts.append(aligned[2])
     if not xs:
         raise ValueError("no compatible macro-tool recordings found")
     return np.concatenate(xs), np.concatenate(masks), np.concatenate(acts)
@@ -82,6 +113,65 @@ def fit(
         preds = all_logits.argmax(dim=-1)
         agreement = float((preds == tact).float().mean().item())
 
+def fit_awr(
+    x: np.ndarray,
+    masks: np.ndarray,
+    actions: np.ndarray,
+    won: np.ndarray,
+    game_ids: np.ndarray,
+    winrate_model,
+    *,
+    tau: float = 0.5,
+    epochs: int = 30,
+    lr: float = 3e-3,
+    batch_size: int = 512,
+    seed: int = 0,
+) -> tuple[MacroToolNet, dict[str, float]]:
+    """Advantage-Weighted Regression (AWR) using calibrated ``winrate.onnx`` TD(lambda) advantages.
+
+    Avoids importance-sampling ratio explosion on 500-step macro trajectories while
+    upweighting tool sequences that increased win probability ``Delta V_t > 0``.
+    """
+    torch.manual_seed(seed)
+    base = MacroToolNet.fresh(seed=seed)
+    w1 = nn.Parameter(torch.tensor(base.weights["w1"], dtype=torch.float32))
+    b1 = nn.Parameter(torch.tensor(base.weights["b1"], dtype=torch.float32))
+    w2 = nn.Parameter(torch.tensor(base.weights["w2"], dtype=torch.float32))
+    b2 = nn.Parameter(torch.tensor(base.weights["b2"], dtype=torch.float32))
+    w3 = nn.Parameter(torch.tensor(base.weights["w3"], dtype=torch.float32))
+    opt = torch.optim.Adam([w1, b1, w2, b2, w3], lr=lr, weight_decay=1e-4)
+
+    raw_adv = td_advantages(x, won, game_ids, winrate_model)
+    norm_adv = (raw_adv - float(raw_adv.mean())) / (float(raw_adv.std()) + 1e-6)
+    # Blend TD(lambda) advantage with game outcome so winning trajectories dominate
+    sample_w = np.clip(np.exp(norm_adv / max(0.1, tau)) * (0.6 + 0.8 * won), 0.2, 3.0).astype(np.float32)
+    sample_w = sample_w / float(sample_w.mean())
+
+    tx = torch.tensor(x, dtype=torch.float32)
+    tmask = torch.tensor(masks, dtype=torch.bool)
+    tact = torch.tensor(actions, dtype=torch.long)
+    tw = torch.tensor(sample_w, dtype=torch.float32)
+
+    n = len(actions)
+    perm_rng = np.random.default_rng(seed)
+    loss_val = 0.0
+    for _ in range(epochs):
+        order = perm_rng.permutation(n)
+        for start in range(0, n, batch_size):
+            idx = order[start : start + batch_size]
+            bx, bm, ba, bw = tx[idx], tmask[idx], tact[idx], tw[idx]
+            logits = (torch.tanh(bx @ w1 + b1) @ w2 + b2 + bx @ w3).masked_fill(~bm, -1e9)
+            ce = nn.functional.cross_entropy(logits, ba, reduction="none")
+            loss = (ce * bw).mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            loss_val = float(loss.item())
+
+    with torch.no_grad():
+        all_logits = (torch.tanh(tx @ w1 + b1) @ w2 + b2 + tx @ w3).masked_fill(~tmask, -1e9)
+        agreement = float((all_logits.argmax(dim=-1) == tact).float().mean().item())
+
     net = MacroToolNet({
         "w1": w1.detach().numpy(),
         "b1": b1.detach().numpy(),
@@ -89,24 +179,26 @@ def fit(
         "b2": b2.detach().numpy(),
         "w3": w3.detach().numpy(),
     })
-    return net, {"rows": float(n), "loss": loss_val, "agreement": agreement}
+    return net, {"rows": float(n), "games": float(len(np.unique(game_ids))), "loss": loss_val, "agreement": agreement}
 
 
-def load_games(*folders: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def load_games(*folders: str, kmeans_bundle: dict | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Load recorded games including log_p, per-game outcome ``won``, and ``game_id``."""
     xs, masks, acts, log_ps, wons, gids = [], [], [], [], [], []
     gid = 0
     for folder in folders:
         for path in sorted(Path(folder).rglob("*.npz")):
             with np.load(path, allow_pickle=False) as data:
-                if tuple(data["features"]) != TOOL_FEATURES or tuple(data["tools"]) != TOOL_NAMES:
+                if not {"x", "masks", "actions", "tools", "features", "won"} <= set(data.files):
                     continue
-                n = len(data["actions"])
-                if n == 0:
+                aligned = _align_tool_recording(data, kmeans_bundle=kmeans_bundle)
+                if aligned is None:
                     continue
-                xs.append(data["x"].astype(np.float32))
-                masks.append(data["masks"].astype(bool))
-                acts.append(data["actions"].astype(np.int64))
+                x_out, m_out, a_out = aligned
+                n = len(a_out)
+                xs.append(x_out)
+                masks.append(m_out)
+                acts.append(a_out)
                 lp = data["log_p"].astype(np.float32) if "log_p" in data else np.zeros(n, dtype=np.float32)
                 log_ps.append(lp)
                 wons.append(np.full(n, float(data["won"]), dtype=np.float32))

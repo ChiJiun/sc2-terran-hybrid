@@ -26,6 +26,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from bot.macro.backfill import backfill_strategy_features
 from bot.macro.strategy import FEATURES, HEADS, SIZES, StrategyNet, known_features
 
 
@@ -43,22 +44,36 @@ class Games:
         return int(self.game.max()) + 1
 
 
-def load_games(*folders: Path) -> Games:
+def load_games(*folders: Path, kmeans_bundle: dict | None = None) -> Games:
     rows: dict[str, list] = {k: [] for k in ("x", "masks", "choice", "log_p", "won", "game")}
-    for path in (p for folder in folders for p in sorted(folder.glob("*.npz"))):
-        with np.load(path, allow_pickle=False) as d:
-            known = known_features(d["features"])
-            n = len(d["x"])
-            x = np.pad(d["x"], ((0, 0), (0, len(FEATURES) - known)))
-            masks, choice = d["masks"], d["choice"]
-            for size in SIZES[choice.shape[1]:]:
-                # A head added since: there was only the rules to pick.
-                masks = np.hstack([masks, np.eye(1, size, dtype=bool).repeat(n, 0)])
-                choice = np.hstack([choice, np.zeros((n, 1), dtype=choice.dtype)])
-            for k, v in (("x", x), ("masks", masks), ("choice", choice), ("log_p", d["log_p"])):
-                rows[k].append(v)
-            rows["won"].append(np.full(n, float(d["won"])))
-            rows["game"].append(np.full(n, len(rows["game"])))
+    seen_paths: set[Path] = set()
+    for folder in folders:
+        candidates = [folder] if folder.is_file() else sorted(folder.rglob("*.npz"))
+        for path in candidates:
+            rp = path.resolve()
+            if rp in seen_paths:
+                continue
+            seen_paths.add(rp)
+            try:
+                with np.load(path, allow_pickle=False) as d:
+                    if not {"x", "masks", "choice", "log_p", "won", "features"} <= set(d.files):
+                        continue
+                    known_features(d["features"])
+                    n = len(d["x"])
+                    if n == 0:
+                        continue
+                    x = backfill_strategy_features(d["x"], d["features"], kmeans_bundle=kmeans_bundle)
+                    masks, choice = d["masks"], d["choice"]
+                    for size in SIZES[choice.shape[1]:]:
+                        # A head added since: there was only the rules to pick.
+                        masks = np.hstack([masks, np.eye(1, size, dtype=bool).repeat(n, 0)])
+                        choice = np.hstack([choice, np.zeros((n, 1), dtype=choice.dtype)])
+                    for k, v in (("x", x), ("masks", masks), ("choice", choice), ("log_p", d["log_p"])):
+                        rows[k].append(v)
+                    rows["won"].append(np.full(n, float(d["won"])))
+                    rows["game"].append(np.full(n, len(rows["game"])))
+            except ValueError:
+                continue
     if not rows["x"]:
         raise SystemExit(f"no recorded games in {', '.join(map(str, folders))}")
     joined = {k: np.concatenate(v) for k, v in rows.items()}
@@ -165,14 +180,14 @@ def per_head(advantage: torch.Tensor, free: torch.Tensor) -> torch.Tensor:
 
 def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: float = 2e-3, epochs: int = 80, clip: float = 0.2,
            entropy: float = 0.003, max_kl: float = 0.03, trace: float = TRACE,
-           winrate_model=None, kl_beta: float = 0.08) -> tuple[StrategyNet, dict[str, float]]:
+           winrate_model=None, kl_beta: float = 0.08, prior: StrategyNet | None = None) -> tuple[StrategyNet, dict[str, float]]:
     """One improvement step from games played by ``net``, or by models close to
     it: what ``net`` would do more often than they did counts for more.
 
     When ``winrate_model`` is supplied, uses calibrated ``winrate.onnx`` as the
     TD(lambda) Critic instead of fitting a noisy linear model on a small batch.
-    Adds an AlphaStar-style KL anchor toward the rule-advice prior (``kl_beta``)
-    so heads only deviate from rules when backed by consistent advantage.
+    Adds an AlphaStar-style KL anchor toward ``prior`` (or rule-advice prior when
+    ``prior`` is None) so heads only deviate when backed by consistent advantage.
     """
     free = torch.stack([m.sum(1) > 1 for m in g.masks.split(SIZES, dim=1)], 1).float()
     if winrate_model is not None:
@@ -181,7 +196,7 @@ def update(net: StrategyNet, g: Games, earlier: Games | None = None, *, lr: floa
         chance = expected_result(g, earlier)
     advantage = per_head(credit(chance, g, trace), free)
     model = Trainable(net)
-    prior_net = StrategyNet.fresh().deciding() if net.decides else StrategyNet.fresh()
+    prior_net = prior if prior is not None else (StrategyNet.fresh().deciding() if net.decides else StrategyNet.fresh())
     prior_model = Trainable(prior_net)
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     with torch.no_grad():
@@ -231,16 +246,25 @@ class Lessons:
 LOSER_WEIGHT = 0.25
 
 
-def load_lessons(*files: tuple[Path, float]) -> Lessons:
-    """Each file with how much one of its positions counts."""
+def load_lessons(*files: tuple[Path, float], kmeans_bundle: dict | None = None) -> Lessons:
+    """Each file with how much one of its positions counts (backfills older feature schemas)."""
     rows: dict[str, list] = {k: [] for k in ("x", "masks", "choice", "weight", "won", "game")}
     games = 0
     for path, weight in files:
         with np.load(path, allow_pickle=False) as d:
-            if tuple(d["features"]) != FEATURES or d["masks"].shape[1] != sum(SIZES):
-                raise ValueError(f"{path} was made for other features or options")
-            for k in ("x", "masks", "choice", "won"):
-                rows[k].append(d[k])
+            known_features(d["features"])
+            n = len(d["x"])
+            x = backfill_strategy_features(d["x"], d["features"], kmeans_bundle=kmeans_bundle)
+            masks, choice = d["masks"], d["choice"]
+            for size in SIZES[choice.shape[1]:]:
+                masks = np.hstack([masks, np.eye(1, size, dtype=bool).repeat(n, 0)])
+                choice = np.hstack([choice, np.full((n, 1), -1, dtype=choice.dtype)])
+            if masks.shape[1] != sum(SIZES):
+                raise ValueError(f"{path} was made for other options")
+            rows["x"].append(x)
+            rows["masks"].append(masks)
+            rows["choice"].append(choice)
+            rows["won"].append(d["won"])
             rows["weight"].append(np.where(d["won"], weight, weight * LOSER_WEIGHT))
             rows["game"].append(d["game"] + games)
             games += int(d["game"].max()) + 1
@@ -335,8 +359,9 @@ def main() -> None:
     step.add_argument("out")
     step.add_argument("games", type=Path, nargs="+", help="games of this model, or of ones close to it")
     step.add_argument("--earlier", type=Path, nargs="+", default=[], help="games of older models, only to judge positions by")
-    step.add_argument("--winrate-critic", type=str, default="", help="calibrated winrate.onnx for TD(lambda) Critic")
-    step.add_argument("--kl-beta", type=float, default=0.08, help="AlphaStar KL anchor weight to rule-advice prior")
+    step.add_argument("--winrate-critic", "--winrate", dest="winrate_critic", type=str, default="", help="calibrated winrate.onnx for TD(lambda) Critic")
+    step.add_argument("--kl-beta", type=float, default=0.08, help="AlphaStar KL anchor weight to prior")
+    step.add_argument("--prior", type=str, default="", help="optional supervised/previous StrategyNet prior for KL anchor")
     args = parser.parse_args()
     if args.command == "fresh":
         StrategyNet.fresh().save(args.out)
@@ -361,10 +386,11 @@ def main() -> None:
     if args.winrate_critic:
         from bot.macro.winrate import WinRate
         critic = WinRate.load(args.winrate_critic)
+    prior_net = StrategyNet.load(args.prior) if args.prior else None
     net, report = update(
         StrategyNet.load(args.model), games,
         load_games(*args.earlier) if args.earlier else None,
-        winrate_model=critic, kl_beta=args.kl_beta,
+        winrate_model=critic, kl_beta=args.kl_beta, prior=prior_net,
     )
     net.save(args.out)
     print(" ".join(f"{k}={v:.3g}" for k, v in report.items()))

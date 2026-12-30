@@ -71,16 +71,23 @@ def legal_mask(box: Toolbox) -> np.ndarray:
 
 
 class MacroToolNet:
-    """2-layer tanh MLP with linear skip, loadable from ``.onnx`` or ``.npz``."""
+    """2-layer tanh MLP with linear skip, loadable from ``.onnx`` or ``.npz``.
+
+    Supports schema-safe feature projection (``col_map``) so an older model
+    trained before new features were appended to ``BASE_FEATURES`` continues to
+    run without breaking or misaligning ``box_*`` / ``advice_*`` columns.
+    """
 
     def __init__(
         self,
         weights: Optional[dict[str, np.ndarray]] = None,
         *,
         onnx_model=None,
+        col_map: Optional[np.ndarray] = None,
     ):
         self.weights = weights or {}
         self._onnx = onnx_model
+        self._col_map = col_map
 
     @classmethod
     def fresh(cls, seed: int = 0, hidden: int = 96) -> "MacroToolNet":
@@ -98,22 +105,35 @@ class MacroToolNet:
             "w3": w3,
         })
 
+    @staticmethod
+    def _build_col_map(feats: tuple[str, ...]) -> Optional[np.ndarray]:
+        if feats == TOOL_FEATURES:
+            return None
+        cur_idx = {name: i for i, name in enumerate(TOOL_FEATURES)}
+        if not all(f in cur_idx for f in feats):
+            raise ValueError("macro-tool model requires unknown features")
+        return np.array([cur_idx[f] for f in feats], dtype=np.int64)
+
     @classmethod
     def load(cls, path: str) -> "MacroToolNet":
         if str(path).lower().endswith(".onnx"):
             from bot.onnx_net import OnnxModel
 
             model = OnnxModel(path)
-            feats = model.meta("features")
-            tools = model.meta("tools")
-            if tuple(feats or ()) != TOOL_FEATURES or tuple(tools or ()) != TOOL_NAMES:
+            feats = tuple(str(f) for f in (model.meta("features") or ()))
+            tools = tuple(str(t) for t in (model.meta("tools") or ()))
+            if not feats or tools != TOOL_NAMES:
                 raise ValueError(f"{path} was made for other macro-tool features or actions")
-            return cls(None, onnx_model=model)
+            col_map = cls._build_col_map(feats)
+            return cls(None, onnx_model=model, col_map=col_map)
         with np.load(path, allow_pickle=False) as data:
-            if tuple(data["features"]) != TOOL_FEATURES or tuple(data["tools"]) != TOOL_NAMES:
+            feats = tuple(str(f) for f in data["features"])
+            tools = tuple(str(t) for t in data["tools"])
+            if not feats or tools != TOOL_NAMES:
                 raise ValueError(f"{path} was made for other macro-tool features or actions")
+            col_map = cls._build_col_map(feats)
             weights = {k: data[k] for k in ("w1", "b1", "w2", "b2", "w3") if k in data}
-            return cls(weights)
+            return cls(weights, col_map=col_map)
 
     def save(self, path: str) -> None:
         np.savez(
@@ -124,13 +144,14 @@ class MacroToolNet:
         )
 
     def probabilities(self, x: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        xin = x[..., self._col_map] if self._col_map is not None else x
         if self._onnx is not None:
-            logits = self._onnx.run(x)
+            logits = self._onnx.run(xin)
         else:
             w = self.weights
-            logits = np.tanh(x @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
+            logits = np.tanh(xin @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
             if "w3" in w:
-                logits = logits + x @ w["w3"]
+                logits = logits + xin @ w["w3"]
         masked = np.where(mask, logits, -np.inf)
         shifted = np.exp(masked - masked.max())
         return shifted / shifted.sum()

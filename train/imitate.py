@@ -115,11 +115,34 @@ def relabel(data: dict, radius: float, *, low_hp: float = 0.0, pullback_radius: 
     return labels
 
 
-def overlay_low_hp(data: dict, low_hp: float, *, pullback_radius: float = 6.5) -> np.ndarray:
+def overlay_low_hp(
+    data: dict,
+    low_hp: float,
+    *,
+    pullback_radius: float = 6.5,
+    range_splash_aware: bool = True,
+) -> np.ndarray:
     """Keep existing labels (e.g. KeepRange + ATTACK_BEST) and only override
-    wounded units on weapon cooldown to step away from the nearest enemy."""
+    wounded units on weapon cooldown to step away from the nearest enemy.
+
+    When ``range_splash_aware`` is True (default), pullback is gated on two
+    game-theoretic invariants read directly from ``TACTIC_SLICE``:
+      1. No splash attacker threatens the unit (``enemy_splash == 0`` and
+         global ``splash_alert == 0``), so we never give up DPS against Colossi
+         or Siege Tanks while still eating splash damage.
+      2. Nearest enemy has strictly shorter reach than our unit
+         (``enemy_reach < own_reach - 1e-3``, e.g. Zerglings, Zealots, Roaches),
+         so stepping behind full-HP teammates breaks enemy range without losing
+         even-range gun-line trades.
+    """
     from bot.micro.actions import MicroAction, compass as _compass
-    from bot.micro.encoder import ENEMY_SLICE, VISION_RADIUS
+    from bot.micro.encoder import (
+        ENEMY_SLICE,
+        NUM_ENEMY_SLOTS,
+        TACTIC_ENEMY_DIMS,
+        TACTIC_SLICE,
+        VISION_RADIUS,
+    )
 
     obs, mask = data["obs"], data["mask"]
     labels = data["label"].astype(np.int64).copy()
@@ -133,6 +156,14 @@ def overlay_low_hp(data: dict, low_hp: float, *, pullback_radius: float = 6.5) -
         & ((dist <= pullback_radius) | aimed_at)
         & (~mask[:, int(MicroAction.STIM)])
     )
+    if range_splash_aware and obs.shape[1] > TACTIC_SLICE.start + 1 + NUM_ENEMY_SLOTS * TACTIC_ENEMY_DIMS + 2:
+        t0 = TACTIC_SLICE.start
+        own_r = obs[:, t0]
+        foe_r = obs[:, t0 + 1]
+        foe_splash = obs[:, t0 + 2] > 0.5
+        splash_alert = obs[:, t0 + 1 + NUM_ENEMY_SLOTS * TACTIC_ENEMY_DIMS + 2] > 0.5
+        shorter_non_splash = (foe_r < own_r - 1e-3) & (~foe_splash) & (~splash_alert)
+        hurt_pull = hurt_pull & shorter_non_splash
     for i in np.flatnonzero(hurt_pull):
         labels[i] = _compass(-dx[i], -dy[i])
     return labels
