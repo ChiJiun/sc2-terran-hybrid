@@ -13,7 +13,7 @@ Each 1v1 match spawns 2 SC2 processes, so ``--jobs 6`` saturates 12 CPU threads.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import os
@@ -299,6 +299,49 @@ def _play_match_isolated(job: dict) -> dict:
     }
 
 
+def _worker_entry(job: dict, q) -> None:
+    q.put(_play_match_isolated(job))
+
+
+def _play_match_with_timeout(job: dict) -> dict:
+    import multiprocessing as mp
+
+    ctx = mp.get_context("fork" if os.name != "nt" else "spawn")
+    q = ctx.Queue()
+    p = ctx.Process(target=_worker_entry, args=(job, q))
+    t0 = time.perf_counter()
+    p.start()
+    wall_timeout = max(480.0, float(job["limit"]) * 0.75)
+    p.join(timeout=wall_timeout)
+    if p.is_alive():
+        p.kill()
+        p.join(timeout=5.0)
+        return {
+            "opponent": job["opponent"],
+            "map": job["map"],
+            "seed": job["seed"],
+            "result": "Error",
+            "won": False,
+            "tie": False,
+            "game_s": 0.0,
+            "wall_s": round(time.perf_counter() - t0, 1),
+            "error": f"TimeoutError: match exceeded {wall_timeout:.0f}s wall limit",
+        }
+    if not q.empty():
+        return q.get()
+    return {
+        "opponent": job["opponent"],
+        "map": job["map"],
+        "seed": job["seed"],
+        "result": "Error",
+        "won": False,
+        "tie": False,
+        "game_s": 0.0,
+        "wall_s": round(time.perf_counter() - t0, 1),
+        "error": f"WorkerExited: code {p.exitcode}",
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--opponents", default="rules,exploiter_mech_air,exploiter_2base_tanks,exploiter_proxy")
@@ -335,8 +378,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     print(f"=== v1.5.0 League: {len(jobs)} matches ({len(opps)} opponents x {len(map_list)} maps x {args.games}) with {args.jobs} jobs ===", flush=True)
     rows = []
-    with ProcessPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        futs = [pool.submit(_play_match_isolated, j) for j in jobs]
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        futs = [pool.submit(_play_match_with_timeout, j) for j in jobs]
         for f in as_completed(futs):
             r = f.result()
             rows.append(r)
