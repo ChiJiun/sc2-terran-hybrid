@@ -1,6 +1,6 @@
 # 目標與規劃
 
-最後更新：2026-12-30（`v1.4.3` 發布）。每次發布時更新這份文件。
+最後更新：2026-12-30（`v1.5.0` 發布）。每次發布時更新這份文件。
 
 ## 最終目標
 
@@ -204,18 +204,19 @@
   - 擴展全族 8 種範圍技能閃躲（蟑螂腐蝕膽汁、心靈風暴、自爆球、核彈、敵方解放者防禦圈、死神 KD8 等）。
   - 新增 `evaluation/league.py` 與 `tests/test_league.py`，正式啟動 `v1.5.0` 聯賽與 Exploiter 階段。
 
-### v1.5.0：自我對打、特化 Exploiter 聯賽與戰損微操強化（進行中）
+### v1.5.0：聯賽強化戰略、射程／濺射閘門微操與跨族偷襲全勝（已完成並發布）
 
-- **Round 1 聯賽與 Exploiter 正面對決基準（已完成，2026-12-30，`evaluation/league.py`，24 場 / 0 錯誤，同步錄製 RL 軌跡至 `/home/user/sc2/league_data/round1`）**：
-  - `v1.4.3` vs `exploiter_2base_tanks`：**3W – 2T – 1L（50.0%，PFSP 權重 `0.136`）**
-  - `v1.4.3` vs `rules`（純規則鏡像）：**2W – 1T – 3L（33.3%，PFSP 權重 `0.242`）**
-  - `v1.4.3` vs `exploiter_proxy`（前置野兵營）：**2W – 0T – 4L（33.3%，PFSP 權重 `0.242`）**
-  - `v1.4.3` vs `exploiter_mech_air`（維京制空＋坦克）：**1W – 0T – 5L（16.7%，PFSP 權重 `0.379`）** — 精準揪出與真人 TvT 敗局一致的最大盲點！下一步將以 PFSP 加權混合聯賽＋內建電腦對局續訓 `strategy.onnx` / `macro_tools.onnx`（學會偵查到制空威脅時動態轉維京，而非無條件早出拖慢地面節奏），並實作殘血後拉與醫療艇交戰即時載卸。
-- **新舊版本直接對戰（基準＋對手池）**：直接拿新版對打舊發布版（例如 `v1.4.3 vs rules / v1.3.2`），既能直接驗證真實壓制力（補足作弊 AI 基準的盲點），也把各舊版本放進自我對打的對手池，避免只會打自己或遺忘舊打法。
-- 對手與隊友會控兵之後，人族自我對打，並混入舊版本，避免只會打自己。
-- **Exploiter 特化陪練模型（借鏡 AlphaStar）**：用同樣輕量的 ONNX 架構訓練只以「打爆現行主模型」為唯一目標的特化對手（例如前置一波、雙線空投、純空軍、特定時機進攻）；每找出一個能拉低主模型勝率的套路就凍結收進對手池，讓主模型針對弱點修補，形成持續進化循環。
-- 學出奇招與應付奇招。
-- 外部陪練，例如 [DI-star](https://github.com/opendilab/DI-star)。它公開的模型只練過蟲族對蟲族，對人族可能不如宣稱的強。
+- **標準 54 場考場（Linux 4.10.0，0 錯誤）**：RC **`48W–1T–5L（88.9%）`**（`CheatInsane 21/27 = 77.8%` 新高），修正後終驗 **`44W–2T–8L（81.5%）`**；雙輪合計 **`92/108（85.2%）`**、**`CheatMoney 54/54（100.0% 零敗！）`**。
+- **跨族偷襲＋Exploiter 大聯賽（32 場，16 對手池）**：`cheese_cannon`、`cheese_proxy_gate`、`cheese_twelve_pool`、`cheese_worker_rush` **合計 16/16（100% 全勝）**、`exploiter_proxy` 2/4；`rules`/`exploiter_mech_air`/`exploiter_2base_tanks` 鎖定為下輪 PFSP 核心陪練（87% 權重）。
+- **核心升級**：`strategy_v3_league.onnx`（聯賽強化）、`policy_smart32.onnx`（240 回合微操 `124→135`，對蟑螂 `40/40`）、`winrate.onnx`（94 特徵含 6 大對手原型，1,315 場 ECE `0.0109`、0 誤投）、反應式 TvT 維京偵測、醫療艇交戰救坦克／掠奪者、瓦斯 `4/2→3/3` 自動平衡、保留未來 2 座未開分礦礦道線、近礦 `cap=2` 喚醒配對與 `RALLY_WORKERS`、`edge_route()` 繞道偵查／野兵營、H-TERRAN v2 四階段管線（`docs/ARCHITECTURE_V2.md`、`train/pipeline.py`、`bot/macro/backfill.py`）。
+
+### v1.5.1：人類大局思維 × 機器微操上限（下一階段）
+
+1. **防死神開局（Reaper-safe Opening）**：第一座兵營在未確認對手經濟開局且 `marines == 0` 時，先產 1–2 隻陸戰隊再掛反應爐（解決 `TestTripel` 回放 `02:13` 空窗被屠農）。
+2. **新增 `ReaperHellion` 與 `BlinkPhoenix` Exploiter**：納入 `evaluation/sparring.py` + `evaluation/league.py`，壓測爆死神轉惡狼與兩礦閃追＋鳳凰。
+3. **策略多元性、all-in 期望值權衡與失敗轉營運**：保留 `proxy` / `marines` / `2base_allin` / `reaper_hellion` 供 `strategy.onnx` 依偵查 EV 衡量；將 `direct` vs `flank` 做成可選工具；導入受控混合策略採樣與奇襲止損轉 `standard`/`mech` 營運。
+4. **PFSP 聯賽強化與晚期高瓦斯轉機械／空軍**；**建築學規則補強**（二礦前緣堵口網格與礦區／氣礦防空覆蓋）。
+5. **Windows 零售版 5.0.16 多開極限實測**（6 → 8 → 10 開）。
 
 ### v1.5.0 之後：四階段現代化訓練藍圖（先特徵／監督／非監督收斂，再進 RL）
 
