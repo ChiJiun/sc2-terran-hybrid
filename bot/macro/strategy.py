@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Optional
 
 import numpy as np
 
+from bot.macro.archetype import ARCHETYPES, ScoutSnapshot, classify_archetype
+
 if TYPE_CHECKING:
     from bot.macro.build_order import MacroPlanner, MacroState
 
@@ -75,6 +77,7 @@ FEATURES: tuple[str, ...] = (
     "enemy_attack_upgrade", "enemy_armor_upgrade", "enemy_workers_seen",
     "enemy_refineries", "enemy_prod_buildings", "enemy_tech_buildings",
     "saturation_ratio", "bank_ratio", "winrate_ema", "winrate_delta_30s",
+    *(f"arch_{a.lower()}" for a in ARCHETYPES),
 )
 """New ones go at the end; models and games from before them can go on."""
 
@@ -135,6 +138,21 @@ def features(
         float(s.winrate_ema),
         float(s.winrate_delta_30s) + 1.5,
     ]
+    c_total = max(1e-6, float(c.total))
+    arch_p = classify_archetype(ScoutSnapshot(
+        game_seconds=float(s.game_seconds),
+        enemy_bases=int(s.enemy_bases),
+        enemy_army_supply=float(c.total),
+        enemy_armored_share=float(c.armored) / c_total if c.total > 0 else 0.0,
+        enemy_air_share=float(c.air) / c_total if c.total > 0 else 0.0,
+        enemy_viking_prey=float(c.viking_prey),
+        enemy_cloak_tech=bool(s.cloak_tech_seen),
+        enemy_viking_tech=bool(s.enemy_viking_tech),
+        rush_active=bool(planner.rush_active),
+        proxies=int(s.proxies),
+        enemy_army_delta_60s=float(s.army_delta),
+    ))
+    row += [float(p) for p in arch_p]
     return np.clip(np.array(row, dtype=np.float32), 0.0, 3.0)
 
 
