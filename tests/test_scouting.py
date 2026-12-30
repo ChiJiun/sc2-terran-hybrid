@@ -181,7 +181,10 @@ def test_a_ring_starts_on_the_side_we_come_from():
 def test_a_scouted_rush_changes_the_build_before_anyone_arrives(opening: Opening):
     rich = dict(minerals=900)
     calm = MacroPlanner().plan(early(**rich))
-    assert Intent.EXPAND in calm and Intent.TRAIN_MARINE not in calm
+    assert Intent.EXPAND in calm and Intent.BUILD_BUNKER not in calm
+    # Reaper-safe opening trains a first Marine before attaching a Reactor
+    # when the enemy is not yet confirmed economic.
+    assert Intent.TRAIN_MARINE in calm
     p = MacroPlanner()
     plan = p.plan(early(enemy_opening=opening, **rich))
     assert p.rush_active

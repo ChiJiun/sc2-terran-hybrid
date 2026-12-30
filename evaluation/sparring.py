@@ -475,6 +475,71 @@ class MainBunker(ProxyBunker):
     in_main = True
 
 
+class ReaperHellion(_Partner):
+    """Double-gas 4-Barracks mass Reaper transitioning into Factory Hellions,
+    inspired by aggressive AI Arena ladder TvT openings (e.g. TestTripel)."""
+
+    plays = Race.Terran
+    max_workers = 22
+
+    async def on_step(self, iteration: int) -> None:
+        if not self.townhalls:
+            self.attack_with(self.units(U.REAPER) | self.units(U.HELLION), reissue=iteration % 20 == 0)
+            return
+        self.make_workers(U.SCV)
+        if iteration % 8 == 0:
+            await self.distribute_workers()
+        home = self.townhalls.first
+        depots = self.structures(U.SUPPLYDEPOT) | self.structures(U.SUPPLYDEPOTLOWERED)
+        if self.supply_left < 4 and not self.already_pending(U.SUPPLYDEPOT) and self.can_afford(U.SUPPLYDEPOT):
+            await self.build(U.SUPPLYDEPOT, near=home.position.towards(self.game_info.map_center, 6))
+        for d in self.structures(U.SUPPLYDEPOT).ready:
+            d(AbilityId.MORPH_SUPPLYDEPOT_LOWER)
+
+        barracks = self.structures(U.BARRACKS)
+        if depots.ready and len(barracks) + self.already_pending(U.BARRACKS) < 4 and self.can_afford(U.BARRACKS):
+            await self.build(U.BARRACKS, near=home.position.towards(self.game_info.map_center, 9))
+        if barracks and self.gas_buildings.amount + self.already_pending(U.REFINERY) < 2 and self.can_afford(U.REFINERY):
+            geysers = self.vespene_geyser.closer_than(10.0, home)
+            for g in geysers:
+                if not self.gas_buildings.closer_than(1.0, g):
+                    worker = self.select_build_worker(g.position)
+                    if worker:
+                        worker.build_gas(g)
+                    break
+        if (
+            self.time >= 170.0
+            and not self.structures(U.FACTORY)
+            and not self.already_pending(U.FACTORY)
+            and self.can_afford(U.FACTORY)
+        ):
+            await self.build(U.FACTORY, near=home.position.towards(self.game_info.map_center, 11))
+        if (
+            self.time >= 300.0
+            and self.townhalls.amount + self.already_pending(U.COMMANDCENTER) < 2
+            and self.can_afford(U.COMMANDCENTER)
+        ):
+            await self.expand_now()
+
+        for rax in barracks.ready.idle:
+            if self.can_afford(U.REAPER):
+                rax.train(U.REAPER)
+        for fac in self.structures(U.FACTORY).ready.idle:
+            if self.can_afford(U.HELLION):
+                fac.train(U.HELLION)
+
+        if iteration % 8 == 0:
+            raiders = self.units(U.REAPER) | self.units(U.HELLION)
+            enemy_workers = [e for e in self.enemy_units if e.type_id in (U.SCV, U.PROBE, U.DRONE)]
+            for r in raiders:
+                if r.health_percentage < 0.35 and r.type_id == U.REAPER:
+                    r.move(home.position)
+                elif enemy_workers:
+                    r.attack(min(enemy_workers, key=r.distance_to))
+                elif r.is_idle:
+                    r.attack(self.enemy_start_locations[0])
+
+
 PARTNERS = {
     "cannon": CannonRush,
     "cannon_creep": CannonCreep,
@@ -482,6 +547,7 @@ PARTNERS = {
     "proxy_barracks": ProxyBarracks,
     "proxy_bunker": ProxyBunker,
     "main_bunker": MainBunker,
+    "reaper_hellion": ReaperHellion,
     "twelve_pool": TwelvePool,
     "worker_rush": WorkerRush,
     "probe_duel": ProbeDuel,

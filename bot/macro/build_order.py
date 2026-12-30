@@ -1299,6 +1299,18 @@ class MacroPlanner:
         techlabs = s.barracks_techlabs
         reactors = s.barracks_reactors
         for _ in range(s.barracks_bare_idle):
+            # Reaper-safe opening: train at least 1 Marine before attaching the
+            # very first Reactor unless the opponent is confirmed economic, so a
+            # 02:13 Reaper never meets an empty mineral line.
+            if (
+                s.barracks == 1
+                and reactors == 0
+                and techlabs == 0
+                and s.marines < 1
+                and s.enemy_opening is not Opening.ECONOMIC
+                and s.game_seconds < 180.0
+            ):
+                break
             # First add-on is a Reactor (Marines hold the early game); after
             # that Tech Labs up to their share, for Stim and Marauders.
             if reactors >= 1 and techlabs < self.techlab_target(s):

@@ -137,10 +137,19 @@ def test_train_modules_are_free_to_import_torch():
 # train/deploy observation parity
 # --------------------------------------------------------------------------
 
-# Fields the executor is allowed to leave at their default. ``prices`` is a
-# static table, and ``factories`` is read by the planner but not yet built by
-# this opening.
-SNAPSHOT_OPTIONAL_FIELDS = {"prices"}
+# Fields the executor is allowed to leave at their default (or populates via
+# ``**self._enemy_intel_summary()`` / ``hybrid_bot`` after ``snapshot()``).
+SNAPSHOT_OPTIONAL_FIELDS = {
+    "prices",
+    "enemy_armor_upgrade",
+    "enemy_attack_upgrade",
+    "enemy_prod_buildings",
+    "enemy_refineries",
+    "enemy_tech_buildings",
+    "enemy_workers_seen",
+    "winrate_ema",
+    "winrate_delta_30s",
+}
 
 
 def _macro_state_kwargs_assigned_in_snapshot() -> set[str]:

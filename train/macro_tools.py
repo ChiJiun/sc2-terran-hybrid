@@ -113,6 +113,16 @@ def fit(
         preds = all_logits.argmax(dim=-1)
         agreement = float((preds == tact).float().mean().item())
 
+    net = MacroToolNet({
+        "w1": w1.detach().numpy(),
+        "b1": b1.detach().numpy(),
+        "w2": w2.detach().numpy(),
+        "b2": b2.detach().numpy(),
+        "w3": w3.detach().numpy(),
+    })
+    return net, {"rows": float(n), "loss": loss_val, "agreement": agreement}
+
+
 def fit_awr(
     x: np.ndarray,
     masks: np.ndarray,

@@ -93,6 +93,7 @@ LEAGUE_PROFILES: dict[str, dict[str, str | None]] = {
     "cheese_twelve_pool": {"sparring": "twelve_pool"},
     "cheese_worker_rush": {"sparring": "worker_rush"},
     "cheese_probe_duel": {"sparring": "probe_duel"},
+    "cheese_reaper_hellion": {"sparring": "reaper_hellion"},
 }
 
 
