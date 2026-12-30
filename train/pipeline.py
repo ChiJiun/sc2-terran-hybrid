@@ -130,52 +130,56 @@ def run_pipeline(args: argparse.Namespace) -> int:
     x_all, won_all, game_all = g_all.x.numpy(), g_all.won.numpy(), g_all.game.numpy()
 
     print("\n=== STAGE 2: Calibrated 2-Layer Winrate Critic (6-Fold Game-Grouped CV) ===", flush=True)
-    logits = unseen_logits(x_all, won_all, game_all, folds=6, balanced=True)
-    temp = fit_temperature(logits, won_all, balanced=True)
-    chance = 1.0 / (1.0 + np.exp(-np.clip(logits / temp, -30.0, 30.0)))
-    weights = _sample_weights(won_all, True)
-    brier = float(np.average((chance - won_all) ** 2, weights=weights))
-    eps_c = np.clip(chance, 1e-6, 1.0 - 1e-6)
-    nll = float(-np.average(won_all * np.log(eps_c) + (1.0 - won_all) * np.log(1.0 - eps_c), weights=weights))
-    ece = expected_calibration_error(chance, won_all, weights)
-
-    from bot.macro.strategy import _SCALES
-    from bot.macro.surrender import hopeless
-
-    col = {n: x_all[:, i] * _SCALES.get(n, 1.0) for i, n in enumerate(FEATURES)}
-    t_sec = col["game_seconds"]
-    opening_mean = float(chance[t_sec < 30.0].mean()) if (t_sec < 30.0).any() else 0.5
-    ruled = np.array([
-        hopeless(ti, sup, ar, en, workers=int(wk))
-        for ti, sup, ar, en, wk in zip(
-            t_sec, col["supply_used"], col["army_supply"], col["enemy_army_supply_known"], col["workers"]
-        )
-    ])
-    outcome = {int(k): float(won_all[game_all == k][0]) for k in np.unique(game_all)}
-
-    def worst(k: int) -> float:
-        c = np.where(ruled, chance, 1.0)[game_all == k]
-        return min((c[i : i + ROWS].max() for i in range(len(c) - ROWS + 1)), default=1.0)
-
-    limit = min(HIGHEST_LIMIT, 0.5 * min((worst(k) for k, w in outcome.items() if w == 1.0), default=0.1))
-    ends = lasting(ruled & (chance < limit), game_all)
-    lost_games = sum(1 for w in outcome.values() if w == 0.0)
-    caught = sum(1 for k in ends if outcome[k] == 0.0)
-    false_surr = sum(1 for k in ends if outcome[k] == 1.0)
-    print(
-        f"  games={len(outcome)} positions={len(x_all)} T={temp:.3f} opening(<30s)={opening_mean:.1%}\n"
-        f"  weighted_Brier={brier:.4f} NLL={nll:.4f} ECE={ece:.4f}\n"
-        f"  surrender(<{limit:.3f}): catches {caught}/{lost_games} lost, false_surrenders={false_surr}",
-        flush=True,
-    )
-    wr_w = fit_winrate(x_all, won_all, balanced=True)
-    wr_w["w_out"] = wr_w["w_out"] / temp
-    wr_w["b_out"] = wr_w["b_out"] / temp
-    wr_model = WinRate(wr_w, limit)
     wr_npz = out_dir / "winrate_v150.npz"
     wr_onnx = out_dir / "winrate_v150.onnx"
-    wr_model.save(str(wr_npz))
-    export_winrate(str(wr_npz), str(wr_onnx))
+    if args.reuse_stage2 and wr_npz.exists():
+        wr_model = WinRate.load(str(wr_npz))
+        print(f"  reusing fitted {wr_npz} (give_up_below={wr_model.give_up_below:.4f})", flush=True)
+    else:
+        logits = unseen_logits(x_all, won_all, game_all, folds=6, balanced=True)
+        temp = fit_temperature(logits, won_all, balanced=True)
+        chance = 1.0 / (1.0 + np.exp(-np.clip(logits / temp, -30.0, 30.0)))
+        weights = _sample_weights(won_all, True)
+        brier = float(np.average((chance - won_all) ** 2, weights=weights))
+        eps_c = np.clip(chance, 1e-6, 1.0 - 1e-6)
+        nll = float(-np.average(won_all * np.log(eps_c) + (1.0 - won_all) * np.log(1.0 - eps_c), weights=weights))
+        ece = expected_calibration_error(chance, won_all, weights)
+
+        from bot.macro.strategy import _SCALES
+        from bot.macro.surrender import hopeless
+
+        col = {n: x_all[:, i] * _SCALES.get(n, 1.0) for i, n in enumerate(FEATURES)}
+        t_sec = col["game_seconds"]
+        opening_mean = float(chance[t_sec < 30.0].mean()) if (t_sec < 30.0).any() else 0.5
+        ruled = np.array([
+            hopeless(ti, sup, ar, en, workers=int(wk))
+            for ti, sup, ar, en, wk in zip(
+                t_sec, col["supply_used"], col["army_supply"], col["enemy_army_supply_known"], col["workers"]
+            )
+        ])
+        outcome = {int(k): float(won_all[game_all == k][0]) for k in np.unique(game_all)}
+
+        def worst(k: int) -> float:
+            c = np.where(ruled, chance, 1.0)[game_all == k]
+            return min((c[i : i + ROWS].max() for i in range(len(c) - ROWS + 1)), default=1.0)
+
+        limit = min(HIGHEST_LIMIT, 0.5 * min((worst(k) for k, w in outcome.items() if w == 1.0), default=0.1))
+        ends = lasting(ruled & (chance < limit), game_all)
+        lost_games = sum(1 for w in outcome.values() if w == 0.0)
+        caught = sum(1 for k in ends if outcome[k] == 0.0)
+        false_surr = sum(1 for k in ends if outcome[k] == 1.0)
+        print(
+            f"  games={len(outcome)} positions={len(x_all)} T={temp:.3f} opening(<30s)={opening_mean:.1%}\n"
+            f"  weighted_Brier={brier:.4f} NLL={nll:.4f} ECE={ece:.4f}\n"
+            f"  surrender(<{limit:.3f}): catches {caught}/{lost_games} lost, false_surrenders={false_surr}",
+            flush=True,
+        )
+        wr_w = fit_winrate(x_all, won_all, balanced=True)
+        wr_w["w_out"] = wr_w["w_out"] / temp
+        wr_w["b_out"] = wr_w["b_out"] / temp
+        wr_model = WinRate(wr_w, limit)
+        wr_model.save(str(wr_npz))
+    export_winrate(wr_model, str(wr_onnx))
     print(f"  exported -> {wr_onnx} ({wr_onnx.stat().st_size / 1024:.1f} KiB)", flush=True)
 
     print("\n=== STAGE 3A: Strategy Pro-Replay Prior + Potential-Based TD(lambda) KL-PPO ===", flush=True)
@@ -216,7 +220,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
     strat_npz = out_dir / "strategy_v150.npz"
     strat_onnx = out_dir / "strategy_v150.onnx"
     updated_strat.save(str(strat_npz))
-    export_strategy(str(strat_npz), str(strat_onnx))
+    export_strategy(updated_strat, str(strat_onnx))
     print(f"  strategy RL: {s_rep} -> {strat_onnx} ({strat_onnx.stat().st_size / 1024:.1f} KiB)", flush=True)
 
     if args.macro_tool_dirs:
@@ -244,6 +248,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-strategy", default="")
     p.add_argument("--macro-tool-dirs", nargs="*", default=[])
     p.add_argument("--kl-beta", type=float, default=0.08)
+    p.add_argument("--reuse-stage2", action="store_true")
     return p
 
 
