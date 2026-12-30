@@ -83,6 +83,16 @@ LEAGUE_PROFILES: dict[str, dict[str, str | None]] = {
         "battle": "off",
         "changes": "",
     },
+    # Cross-race cheese / harass Exploiters (backed by evaluation.sparring.PARTNERS).
+    "cheese_cannon": {"sparring": "cannon"},
+    "cheese_cannon_creep": {"sparring": "cannon_creep"},
+    "cheese_proxy_gate": {"sparring": "proxy_gate"},
+    "cheese_proxy_barracks": {"sparring": "proxy_barracks"},
+    "cheese_proxy_bunker": {"sparring": "proxy_bunker"},
+    "cheese_main_bunker": {"sparring": "main_bunker"},
+    "cheese_twelve_pool": {"sparring": "twelve_pool"},
+    "cheese_worker_rush": {"sparring": "worker_rush"},
+    "cheese_probe_duel": {"sparring": "probe_duel"},
 }
 
 
@@ -246,7 +256,14 @@ def _play_match_isolated(job: dict) -> dict:
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     hero = _build_pinned_bot(job["hero"], record_dir=job["record_dir"])
-    villain = _build_pinned_bot(job["villain"], record_dir="")
+    sparring_name = job["villain"].get("sparring")
+    if sparring_name:
+        from evaluation.sparring import PARTNERS
+        partner = PARTNERS[sparring_name]()
+        villain_player = Bot(partner.plays, partner, name=job["opponent"])
+    else:
+        villain = _build_pinned_bot(job["villain"], record_dir="")
+        villain_player = Bot(Race.Terran, villain, name=job["opponent"])
     t0 = time.perf_counter()
     error = None
     res = None
@@ -256,7 +273,7 @@ def _play_match_isolated(job: dict) -> dict:
                 maps.get(job["map"]),
                 [
                     Bot(Race.Terran, hero, name="hero"),
-                    Bot(Race.Terran, villain, name=job["opponent"]),
+                    villain_player,
                 ],
                 realtime=False,
                 random_seed=job["seed"],

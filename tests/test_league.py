@@ -22,5 +22,8 @@ def test_pfsp_weights_handles_empty_and_perfect():
 
 def test_league_profiles_have_required_keys():
     for name, prof in LEAGUE_PROFILES.items():
+        if "sparring" in prof:
+            assert isinstance(prof["sparring"], str) and prof["sparring"]
+            continue
         for key in ("opening", "micro", "strategy", "macro_tools", "battle"):
             assert key in prof, f"{name} missing {key}"
