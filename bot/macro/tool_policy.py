@@ -194,7 +194,7 @@ class ToolPicker:
         *,
         record: bool = False,
         greedy: bool = True,
-        explore_eps: float = 0.08,
+        explore_eps: float = 0.025,
         use_advice: bool = True,
         seed: Optional[int] = None,
     ):

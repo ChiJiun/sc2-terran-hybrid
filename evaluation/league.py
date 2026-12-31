@@ -212,6 +212,12 @@ def _build_pinned_bot(profile: dict[str, str | None], *, record_dir: str = ""):
     """Subclass TerranHybridBot so two bots in the same process keep distinct configs."""
     from bot.hybrid_bot import TerranHybridBot
 
+    rec_overrides = {
+        "STRATEGY_RECORD": os.path.join(record_dir, "strategy") if record_dir else None,
+        "MACRO_TOOLS_RECORD": os.path.join(record_dir, "macro_tools") if record_dir else None,
+        "BATTLE_RECORD": os.path.join(record_dir, "battle") if record_dir else None,
+    }
+
     class _LeagueBot(TerranHybridBot):
         async def on_start(self) -> None:
             saved = {}
@@ -219,9 +225,7 @@ def _build_pinned_bot(profile: dict[str, str | None], *, record_dir: str = ""):
                 "STRATEGY_MODEL": None if profile.get("strategy") in (None, "default") else profile["strategy"],
                 "MACRO_TOOLS_MODEL": None if profile.get("macro_tools") in (None, "default") else profile["macro_tools"],
                 "BATTLE_MODEL": None if profile.get("battle") in (None, "default") else profile["battle"],
-                "STRATEGY_RECORD": os.path.join(record_dir, "strategy") if record_dir else None,
-                "MACRO_TOOLS_RECORD": os.path.join(record_dir, "macro_tools") if record_dir else None,
-                "BATTLE_RECORD": os.path.join(record_dir, "battle") if record_dir else None,
+                **rec_overrides,
                 "MACRO_CHANGES": str(profile.get("changes") or ""),
             }
             for k, v in overrides.items():
@@ -232,6 +236,23 @@ def _build_pinned_bot(profile: dict[str, str | None], *, record_dir: str = ""):
                     os.environ[k] = str(v)
             try:
                 await super().on_start()
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+        async def on_end(self, game_result) -> None:
+            saved = {}
+            for k, v in rec_overrides.items():
+                saved[k] = os.environ.get(k)
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = str(v)
+            try:
+                await super().on_end(game_result)
             finally:
                 for k, v in saved.items():
                     if v is None:
@@ -267,7 +288,7 @@ def _play_match_isolated(job: dict) -> dict:
         partner = PARTNERS[sparring_name]()
         villain_player = Bot(partner.plays, partner, name=job["opponent"])
     else:
-        villain = _build_pinned_bot(job["villain"], record_dir="")
+        villain = _build_pinned_bot(job["villain"], record_dir=job.get("villain_record_dir", ""))
         villain_player = Bot(Race.Terran, villain, name=job["opponent"])
     t0 = time.perf_counter()
     error = None
@@ -358,15 +379,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, default=1500, help="game time limit in seconds")
     ap.add_argument("--out", default="", help="optional JSONL output path")
     ap.add_argument("--record-dir", default="", help="optional dir to record hero games for RL")
+    ap.add_argument("--exploiter-model", default="", help="optional path to neural_exploiter strategy.onnx")
     args = ap.parse_args(argv)
+
+    profiles = dict(LEAGUE_PROFILES)
+    if args.exploiter_model:
+        profiles["neural_exploiter"] = {
+            "opening": "auto",
+            "micro": "rl",
+            "strategy": args.exploiter_model,
+            "macro_tools": "default",
+            "battle": "default",
+            "changes": "",
+        }
 
     opps = [o.strip() for o in args.opponents.split(",") if o.strip()]
     map_list = [m.strip() for m in args.maps.split(",") if m.strip()]
     for o in opps:
-        if o not in LEAGUE_PROFILES:
-            ap.error(f"unknown opponent {o}; choose from {', '.join(LEAGUE_PROFILES)}")
+        if o not in profiles:
+            ap.error(f"unknown opponent {o}; choose from {', '.join(profiles)}")
 
-    hero_prof = LEAGUE_PROFILES["self"]
+    hero_prof = profiles["self"]
     jobs = []
     seed = 2000
     for opp in opps:
@@ -378,7 +411,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "seed": seed,
                     "limit": args.limit,
                     "hero": hero_prof,
-                    "villain": LEAGUE_PROFILES[opp],
+                    "villain": profiles[opp],
                     "record_dir": args.record_dir,
                 })
                 seed += 1

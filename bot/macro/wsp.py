@@ -192,11 +192,11 @@ def compile_wsp_macro_tools(
         threshold=0.85,
         targets={"BUILD_BUNKER": 2.3},
     )
-    # Gate 14: Missile Turrets & E-Bay against cloak or air threat
+    # Gate 14: Missile Turrets & E-Bay against cloak or air threat (higher than Tank/Expand!)
     add_gate(
         {"cloak_tech_seen": 1.5, "enemy_air": 2.5, "arch_air_control": 1.2},
         threshold=0.75,
-        targets={"BUILD_ENGINEERING_BAY": 2.6, "BUILD_MISSILE_TURRET": 2.5},
+        targets={"BUILD_ENGINEERING_BAY": 3.5, "BUILD_MISSILE_TURRET": 3.4},
     )
     # Gate 15: Bio Stimpack & Combat Shield tech priority
     add_gate(
@@ -270,16 +270,16 @@ def compile_wsp_macro_tools(
         threshold=0.45,
         targets={"BUILD_STARPORT": 2.8, "BUILD_STARPORT_REACTOR": 2.5, "TRAIN_VIKING": 3.6},
     )
-    # Gate 26: Medivac healing support & Raven anti-cloak detector
+    # Gate 26: Medivac healing support & Raven mobile anti-cloak detector
     add_gate(
         {"marines": 8.0, "medivacs": -6.0, "makes_mech": -3.0},
         threshold=0.8,
-        targets={"TRAIN_MEDIVAC": 2.7},
+        targets={"TRAIN_MEDIVAC": 3.3},
     )
     add_gate(
         {"cloak_tech_seen": 2.0},
         threshold=1.0,
-        targets={"BUILD_STARPORT_TECHLAB": 2.2, "TRAIN_RAVEN": 2.6},
+        targets={"BUILD_STARPORT": 3.2, "BUILD_STARPORT_TECHLAB": 3.2, "TRAIN_RAVEN": 3.5},
     )
     # Gate 28: Infantry mix (Anti-Armor Marauders + Continuous Marines)
     add_gate(

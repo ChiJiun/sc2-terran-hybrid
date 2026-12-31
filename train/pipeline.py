@@ -239,7 +239,12 @@ def run_pipeline(args: argparse.Namespace) -> int:
             tx, tmasks, tacts, _, twon, tgids = load_tool_games(*valid_tdirs, kmeans_bundle=km)
             tnet, trep = fit_awr(
                 tx, tmasks, tacts, twon, tgids, wr_model,
-                advice_dropout=0.50, tau=0.45, epochs=25, lr=2.5e-3,
+                hidden=args.macro_hidden,
+                advice_dropout=0.50,
+                advice_dropout_end=0.85,
+                tau=0.45,
+                epochs=args.macro_epochs,
+                lr=3.5e-3,
             )
             tool_npz = out_dir / f"macro_tools_{tag}.npz"
             tool_onnx = out_dir / f"macro_tools_{tag}.onnx"
@@ -260,7 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-strategy", default="")
     p.add_argument("--macro-tool-dirs", nargs="*", default=[])
     p.add_argument("--kl-beta", type=float, default=0.08)
-    p.add_argument("--tag", default="v151")
+    p.add_argument("--tag", default="v160")
+    p.add_argument("--macro-hidden", type=int, default=256)
+    p.add_argument("--macro-epochs", type=int, default=45)
     p.add_argument("--reuse-stage2", action="store_true")
     return p
 

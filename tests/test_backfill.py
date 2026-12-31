@@ -64,6 +64,11 @@ def test_backfill_reconstructs_archetype_and_economy_ratios() -> None:
     assert np.isclose(reconstructed[0, f_idx["net_trade_total"]], 1.5, atol=1e-4)
     assert np.isclose(reconstructed[0, f_idx["trade_efficiency"]], 1.0, atol=1e-4)
     assert reconstructed[0, f_idx["production_capacity"]] > 0.25
+    # Verify neutral signed-offset backfill (1.5, never 0.0) on even older schemas
+    ancient_cutoff = FEATURES.index("recent_trade")
+    ancient = backfill_strategy_features(full[None, :ancient_cutoff].copy(), FEATURES[:ancient_cutoff])
+    for col_name in ("recent_trade", "worker_delta", "army_delta", "winrate_delta_30s"):
+        assert np.isclose(ancient[0, f_idx[col_name]], 1.5, atol=1e-4)
     arch_probs = np.array([reconstructed[0, f_idx[f"arch_{n}"]] for n in (
         "economic", "one_base_allin", "two_base_timing", "tech_harass", "air_control", "mech_heavy"
     )])

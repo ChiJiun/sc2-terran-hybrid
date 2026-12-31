@@ -267,6 +267,7 @@ class TerranHybridBot(BotAI):
         self._next_step = 0
         self._extra_steps = 0
         self._last_rt_loop = -STEP_FRAMES
+        self._rt_step = 0
         self._expansions: Optional[list[tuple[float, float]]] = None
         self._engagement_start: Optional[float] = None
         self._policy_failures = 0
@@ -349,7 +350,9 @@ class TerranHybridBot(BotAI):
             if now - self._last_rt_loop < STEP_FRAMES:
                 return
             self._last_rt_loop = now
-            await self._step(iteration)
+            step_idx = self._rt_step
+            self._rt_step += 1
+            await self._step(step_idx)
             return
         if self.fight_frames >= STEP_FRAMES:
             await self._step(iteration)
@@ -542,10 +545,20 @@ class TerranHybridBot(BotAI):
         path = _resolve_model("MACRO_TOOLS_MODEL", "macro_tools.onnx")
         folder = os.environ.get("MACRO_TOOLS_RECORD")
         explore = bool(os.environ.get("MACRO_TOOLS_EXPLORE"))
+        no_advice = os.environ.get("MACRO_TOOLS_NO_ADVICE", "").strip().lower() in (
+            "1", "true", "yes", "on",
+        )
         if path or folder:
             net = MacroToolNet.load(path) if path else None
-            self.tool_picker = ToolPicker(net, record=bool(folder), greedy=not explore)
-            print(f"MACRO_TOOLS: {'model loaded' if path else 'recording rules'}")
+            self.tool_picker = ToolPicker(
+                net, record=bool(folder), greedy=not explore, use_advice=not no_advice
+            )
+            mode = (
+                "model loaded (autonomous no-advice)"
+                if (path and no_advice)
+                else ("model loaded" if path else "recording rules")
+            )
+            print(f"MACRO_TOOLS: {mode}")
 
     def _save_tool_picks(self, result) -> None:
         folder = os.environ.get("MACRO_TOOLS_RECORD")

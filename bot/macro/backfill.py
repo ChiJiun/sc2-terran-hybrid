@@ -61,7 +61,7 @@ def backfill_strategy_features(
         workers = raw_col("workers", 12.0)
         ideal = raw_col("ideal_workers", 0.0)
         bases = np.maximum(1.0, raw_col("bases", 1.0))
-        denom = np.where(ideal > 0.5, ideal, bases * 22.0)
+        denom = np.where(ideal > 0.5, ideal, bases * 16.0)
         denom = np.maximum(1.0, denom)
         out[:, f_idx["saturation_ratio"]] = np.clip(workers / denom, 0.0, 3.0)
 
@@ -71,11 +71,12 @@ def backfill_strategy_features(
         sup = raw_col("supply_used", 12.0)
         out[:, f_idx["bank_ratio"]] = np.clip((mins + gas) / np.maximum(200.0, sup * 25.0), 0.0, 3.0)
 
-    # 2. Backfill neutral winrate_ema / winrate_delta_30s if missing
+    # 2. Backfill neutral signed-offset features if missing (0 delta encodes as 1.5, never 0.0!)
+    for neutral_col in ("recent_trade", "worker_delta", "army_delta", "winrate_delta_30s"):
+        if neutral_col not in present and neutral_col in f_idx:
+            out[:, f_idx[neutral_col]] = 1.5
     if "winrate_ema" not in present and "winrate_ema" in f_idx:
         out[:, f_idx["winrate_ema"]] = 0.5
-    if "winrate_delta_30s" not in present and "winrate_delta_30s" in f_idx:
-        out[:, f_idx["winrate_delta_30s"]] = 1.5
 
     # 3. Backfill 6 Opponent Archetype belief probabilities (rule prior + optional unsupervised K-Means)
     arch_cols = [f"arch_{a.lower()}" for a in ARCHETYPES]

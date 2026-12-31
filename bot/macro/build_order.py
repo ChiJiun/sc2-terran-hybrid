@@ -1465,9 +1465,9 @@ class MacroPlanner:
             want(Intent.BUILD_STARPORT)
         elif s.factories >= 1 and s.starports_pending == 0:
             ports = math.ceil(self.viking_target(s) / 4)
-            if self.is_mech and s.factories >= 3 and s.tanks >= 3:
-                # Once 3-Factory Tank ground defence is up, keep 1 Starport ready
-                # so Viking/Raven response never lags enemy air by 36 seconds.
+            if (self.is_mech and s.factories >= 3 and s.tanks >= 3) or s.cloak_tech_seen:
+                # Keep 1 Starport ready once 3-Factory Mech is up or when cloaked/burrowed
+                # threats are seen, so Viking/Raven response never lags by 36 seconds.
                 ports = max(ports, 1)
             if self.air_response and (s.enemy_viking_tech or self.orders.air == "fleet"):
                 ports = max(ports, 2)
@@ -1523,7 +1523,8 @@ class MacroPlanner:
         idle = s.starports_idle
         # The first Medivac, and any Vikings, come before a Raven.
         spare = self.is_mech or s.medivacs >= 1
-        if s.ravens < self.cfg.max_ravens and spare and self.viking_target(s) <= s.vikings:
+        raven_target = max(self.cfg.max_ravens, 1 if s.cloak_tech_seen else 0)
+        if s.ravens < raven_target and spare and self.viking_target(s) <= s.vikings:
             if s.starports_techlab_idle and want(Intent.TRAIN_RAVEN):
                 idle -= 1
             elif not s.starport_techlabs and s.starports_bare_idle and want(Intent.BUILD_STARPORT_TECHLAB):

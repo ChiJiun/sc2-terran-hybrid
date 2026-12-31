@@ -31,16 +31,37 @@ ROWS = int(LASTING_SECONDS / EVERY) + 1
 HIGHEST_LIMIT = 0.065
 
 
-def _sample_weights(won: np.ndarray, balanced: bool) -> np.ndarray:
-    """Per-row weights; when ``balanced``, wins and losses carry equal total weight."""
+def _sample_weights(won: np.ndarray, balanced: bool, x: np.ndarray | None = None) -> np.ndarray:
+    """Per-row weights; when ``balanced``, wins and losses carry equal total weight
+    (and per-race when ``x`` is supplied, so heavy TvT League datasets never bias
+    opening win probability to 25% vs Terran and 58% vs Protoss)."""
     if not balanced:
         return np.ones(len(won), dtype=np.float32)
+    w = np.ones(len(won), dtype=np.float32)
+    if x is not None and x.shape[1] >= len(FEATURES):
+        r_cols = [FEATURES.index(f"against_{r}") for r in ("terran", "protoss", "zerg")]
+        rule_col = FEATURES.index("rule_stance_hold")
+        has_rule = x[:, rule_col] > 0.5
+        domains = (has_rule, ~has_rule) if (has_rule.any() and (~has_rule).any()) else (np.ones(len(won), dtype=bool),)
+        total = float(len(won))
+        active_strata = []
+        for dom in domains:
+            for rc in r_cols:
+                in_cell = dom & (x[:, rc] > 0.5)
+                for mask in (in_cell & (won > 0.75), in_cell & (won < 0.25)):
+                    cnt = float(mask.sum())
+                    if cnt > 0.0:
+                        active_strata.append((mask, cnt))
+        if active_strata:
+            share = total / float(len(active_strata))
+            for mask, cnt in active_strata:
+                w[mask] = share / cnt
+            return w
     wins = won > 0.75
     losses = won < 0.25
     nw, nl = float(wins.sum()), float(losses.sum())
     if nw == 0.0 or nl == 0.0:
-        return np.ones(len(won), dtype=np.float32)
-    w = np.ones(len(won), dtype=np.float32)
+        return w
     total = nw + nl
     w[wins] = total / (2.0 * nw)
     w[losses] = total / (2.0 * nl)
@@ -60,15 +81,35 @@ def fit(x: np.ndarray, won: np.ndarray, *, hidden: int = 64, hidden2: int = 32,
         nn.Dropout(dropout),
         nn.Linear(hidden2, 1),
     )
-    use = torch.tensor([name not in CHOSEN for name in FEATURES], dtype=torch.float32)
+    use = torch.tensor(
+        [name not in CHOSEN and not name.startswith("rule_") for name in FEATURES],
+        dtype=torch.float32,
+    )
     tx = torch.as_tensor(x, dtype=torch.float32) * use
     tw = torch.as_tensor(won, dtype=torch.float32)
-    weights = torch.as_tensor(_sample_weights(won, balanced), dtype=torch.float32)
+    weights = torch.as_tensor(_sample_weights(won, balanced, x), dtype=torch.float32)
+
+    # Symmetric opening prior: an unplayed 12-worker opening (t=5s) has no advantage
+    # yet and should start near 50% across all 3 matchups regardless of dataset drift.
+    from bot.macro.build_order import MacroPlanner, MacroState
+    from bot.macro.strategy import features as _strat_features
+    open_rows = [
+        _strat_features(
+            MacroState(game_seconds=5.0, minerals=50, supply_used=12, supply_cap=15,
+                       supply_left=3, workers=12, ideal_workers=16, bases=1),
+            MacroPlanner(), race, 135.0,
+        )
+        for race in ("Terran", "Protoss", "Zerg")
+    ]
+    tx_open = torch.as_tensor(np.vstack(open_rows), dtype=torch.float32) * use
+    tw_open = torch.full((len(open_rows),), 0.5, dtype=torch.float32)
+
     optim = torch.optim.AdamW(net.parameters(), lr=1e-2, weight_decay=decay)
     net.train()
     for _ in range(steps):
         raw = nn.functional.binary_cross_entropy_with_logits(net(tx)[:, 0], tw, reduction="none")
-        loss = (raw * weights).mean()
+        open_loss = nn.functional.binary_cross_entropy_with_logits(net(tx_open)[:, 0], tw_open)
+        loss = (raw * weights).mean() + 0.08 * open_loss
         optim.zero_grad()
         loss.backward()
         optim.step()

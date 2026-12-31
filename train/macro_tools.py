@@ -155,21 +155,22 @@ def fit_awr(
     winrate_model,
     *,
     init: MacroToolNet | None = None,
-    hidden: int = 128,
+    hidden: int = 256,
     advice_dropout: float = 0.50,
-    advice_l2: float = 2e-3,
+    advice_dropout_end: float = 0.85,
+    advice_l2: float = 4e-3,
     tau: float = 0.45,
-    epochs: int = 30,
-    lr: float = 2.5e-3,
+    epochs: int = 45,
+    lr: float = 3.5e-3,
     batch_size: int = 512,
     seed: int = 0,
 ) -> tuple[MacroToolNet, dict[str, float]]:
-    """Diff-LoopedWSP + Advantage-Weighted Regression (AWR) with Advice Dropout.
+    """Diff-LoopedWSP + Advantage-Weighted Regression (AWR) with Progressive Advice Dropout.
 
     Starts from closed-form LoopedWSP weight-space registers (``MacroToolNet.wsp``)
-    and randomly masks ``advice_*`` columns with probability ``advice_dropout``
-    on every mini-batch so the network internalizes strategic logic directly from
-    raw game-state + working-memory registers instead of copying ``build_order.py``.
+    and progressively increases ``advice_*`` masking from ``advice_dropout`` up to
+    ``advice_dropout_end`` with cosine LR decay so the MLP internalizes >=95%
+    autonomous macro decision-making directly from raw state + ``picked_*`` registers.
     """
     torch.manual_seed(seed)
     base = init if init is not None else MacroToolNet.wsp(seed=seed, hidden=hidden)
@@ -203,14 +204,19 @@ def fit_awr(
     n = len(actions)
     perm_rng = np.random.default_rng(seed)
     loss_val = 0.0
-    for _ in range(epochs):
+    for epoch in range(epochs):
+        progress = epoch / max(1, epochs - 1)
+        cur_lr = lr * (0.08 + 0.92 * 0.5 * (1.0 + float(np.cos(np.pi * progress))))
+        for group in opt.param_groups:
+            group["lr"] = cur_lr
+        cur_drop = advice_dropout + (max(advice_dropout, advice_dropout_end) - advice_dropout) * progress
         order = perm_rng.permutation(n)
         for start in range(0, n, batch_size):
             idx = order[start : start + batch_size]
             bx, bm, ba, bw = tx[idx], tmask[idx], tact[idx], tw[idx]
-            if advice_dropout > 0.0:
+            if cur_drop > 0.0:
                 bx = bx.clone()
-                drop = torch.rand(len(bx)) < advice_dropout
+                drop = torch.rand(len(bx)) < cur_drop
                 bx[drop, adv_start:adv_end] = 0.0
             logits = (torch.tanh(bx @ w1 + b1) @ w2 + b2 + bx @ w3).masked_fill(~bm, -1e9)
             ce = nn.functional.cross_entropy(logits, ba, reduction="none")
