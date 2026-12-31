@@ -92,10 +92,12 @@ class MacroToolNet:
         *,
         onnx_model=None,
         col_map: Optional[np.ndarray] = None,
+        uses_mask: bool = False,
     ):
         self.weights = weights or {}
         self._onnx = onnx_model
         self._col_map = col_map
+        self.uses_mask = bool(uses_mask)
 
     @classmethod
     def fresh(cls, seed: int = 0, hidden: int = 96) -> "MacroToolNet":
@@ -118,20 +120,46 @@ class MacroToolNet:
         cls,
         seed: int = 0,
         hidden: int = 128,
+        hidden2: int = 0,
+        use_mask: bool = False,
         advice_weight: float = 0.45,
     ) -> "MacroToolNet":
         """Compile Terran macro logic directly into LoopedWSP hidden registers."""
         from bot.macro.wsp import compile_wsp_macro_tools
 
-        return cls(
-            compile_wsp_macro_tools(
-                TOOL_FEATURES,
-                TOOL_NAMES,
-                hidden=hidden,
-                advice_weight=advice_weight,
-                seed=seed,
-            )
+        base = compile_wsp_macro_tools(
+            TOOL_FEATURES,
+            TOOL_NAMES,
+            hidden=hidden,
+            advice_weight=advice_weight,
+            seed=seed,
         )
+        rng = np.random.default_rng(seed + 17)
+        w1 = base["w1"]
+        b1 = base["b1"]
+        w2 = base["w2"]
+        b2 = base["b2"]
+        w3 = base["w3"]
+        if use_mask:
+            pad1 = (rng.normal(size=(ACTION_COUNT, hidden)) * (0.15 / math.sqrt(ACTION_COUNT))).astype(np.float32)
+            pad3 = np.zeros((ACTION_COUNT, ACTION_COUNT), dtype=np.float32)
+            w1 = np.vstack([w1, pad1]).astype(np.float32)
+            w3 = np.vstack([w3, pad3]).astype(np.float32)
+        if hidden2 > 0:
+            # Lift 1-hidden-layer LoopedWSP registers into a 2-hidden-layer network:
+            # pass the first min(hidden, hidden2) WSP register channels cleanly through h2.
+            w_mid = (rng.normal(size=(hidden, hidden2)) * (0.15 / math.sqrt(hidden))).astype(np.float32)
+            b_mid = np.zeros(hidden2, dtype=np.float32)
+            w_out = np.zeros((hidden2, ACTION_COUNT), dtype=np.float32)
+            k = min(hidden, hidden2)
+            for i in range(k):
+                w_mid[i, i] = 1.0
+            w_out[:k, :] = w2[:k, :]
+            return cls(
+                {"w1": w1, "b1": b1, "w2": w_mid, "b2": b_mid, "w_out": w_out, "b_out": b2, "w3": w3},
+                uses_mask=use_mask,
+            )
+        return cls({"w1": w1, "b1": b1, "w2": w2, "b2": b2, "w3": w3}, uses_mask=use_mask)
 
     @staticmethod
     def _build_col_map(feats: tuple[str, ...]) -> Optional[np.ndarray]:
@@ -153,31 +181,43 @@ class MacroToolNet:
             if not feats or tools != TOOL_NAMES:
                 raise ValueError(f"{path} was made for other macro-tool features or actions")
             col_map = cls._build_col_map(feats)
-            return cls(None, onnx_model=model, col_map=col_map)
+            uses_mask = bool(model.meta("uses_mask"))
+            return cls(None, onnx_model=model, col_map=col_map, uses_mask=uses_mask)
         with np.load(path, allow_pickle=False) as data:
             feats = tuple(str(f) for f in data["features"])
             tools = tuple(str(t) for t in data["tools"])
             if not feats or tools != TOOL_NAMES:
                 raise ValueError(f"{path} was made for other macro-tool features or actions")
             col_map = cls._build_col_map(feats)
-            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2", "w3") if k in data}
-            return cls(weights, col_map=col_map)
+            weights = {k: data[k] for k in ("w1", "b1", "w2", "b2", "w_out", "b_out", "w3") if k in data}
+            uses_mask = bool(data["uses_mask"]) if "uses_mask" in data else (
+                weights["w1"].shape[0] == len(feats) + ACTION_COUNT
+            )
+            return cls(weights, col_map=col_map, uses_mask=uses_mask)
 
     def save(self, path: str) -> None:
         np.savez(
             path,
             features=np.array(TOOL_FEATURES),
             tools=np.array(TOOL_NAMES),
+            uses_mask=np.array(self.uses_mask),
             **self.weights,
         )
 
     def probabilities(self, x: np.ndarray, mask: np.ndarray) -> np.ndarray:
         xin = x[..., self._col_map] if self._col_map is not None else x
+        if self.uses_mask:
+            xin = np.concatenate([xin, mask.astype(np.float32)], axis=-1)
         if self._onnx is not None:
             logits = self._onnx.run(xin)
         else:
             w = self.weights
-            logits = np.tanh(xin @ w["w1"] + w["b1"]) @ w["w2"] + w["b2"]
+            h = np.tanh(xin @ w["w1"] + w["b1"])
+            if "w_out" in w:
+                h = np.tanh(h @ w["w2"] + w["b2"])
+                logits = h @ w["w_out"] + w["b_out"]
+            else:
+                logits = h @ w["w2"] + w["b2"]
             if "w3" in w:
                 logits = logits + xin @ w["w3"]
         masked = np.where(mask, logits, -np.inf)

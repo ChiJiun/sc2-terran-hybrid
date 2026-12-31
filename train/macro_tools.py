@@ -155,33 +155,45 @@ def fit_awr(
     winrate_model,
     *,
     init: MacroToolNet | None = None,
-    hidden: int = 256,
-    advice_dropout: float = 0.50,
-    advice_dropout_end: float = 0.85,
+    hidden: int = 384,
+    hidden2: int = 192,
+    use_mask: bool = True,
+    advice_dropout: float = 0.60,
+    advice_dropout_end: float = 1.00,
     advice_l2: float = 4e-3,
     tau: float = 0.45,
     epochs: int = 45,
     lr: float = 3.5e-3,
-    batch_size: int = 512,
+    batch_size: int = 1024,
     seed: int = 0,
 ) -> tuple[MacroToolNet, dict[str, float]]:
     """Diff-LoopedWSP + Advantage-Weighted Regression (AWR) with Progressive Advice Dropout.
 
-    Starts from closed-form LoopedWSP weight-space registers (``MacroToolNet.wsp``)
-    and progressively increases ``advice_*`` masking from ``advice_dropout`` up to
-    ``advice_dropout_end`` with cosine LR decay so the MLP internalizes >=95%
-    autonomous macro decision-making directly from raw state + ``picked_*`` registers.
+    Starts from closed-form LoopedWSP weight-space registers (``MacroToolNet.wsp``),
+    feeds the legal-tool mask alongside raw state + ``picked_*`` registers into a
+    2-hidden-layer residual MLP, and progressively increases ``advice_*`` masking
+    from ``advice_dropout`` up to ``advice_dropout_end`` with cosine LR decay so
+    the network internalizes >=95% autonomous macro decision-making.
     """
     torch.manual_seed(seed)
-    base = init if init is not None else MacroToolNet.wsp(seed=seed, hidden=hidden)
+    base = (
+        init
+        if init is not None
+        else MacroToolNet.wsp(seed=seed, hidden=hidden, hidden2=hidden2, use_mask=use_mask)
+    )
+    uses_mask = bool(getattr(base, "uses_mask", False))
+    has_second = "w_out" in base.weights
     w1 = nn.Parameter(torch.tensor(base.weights["w1"], dtype=torch.float32))
     b1 = nn.Parameter(torch.tensor(base.weights["b1"], dtype=torch.float32))
     w2 = nn.Parameter(torch.tensor(base.weights["w2"], dtype=torch.float32))
     b2 = nn.Parameter(torch.tensor(base.weights["b2"], dtype=torch.float32))
+    w_out = nn.Parameter(torch.tensor(base.weights["w_out"], dtype=torch.float32)) if has_second else None
+    b_out = nn.Parameter(torch.tensor(base.weights["b_out"], dtype=torch.float32)) if has_second else None
     w3 = nn.Parameter(torch.tensor(base.weights["w3"], dtype=torch.float32))
+    mlp_params = [w1, b1, w2, b2] + ([w_out, b_out] if has_second else [])
     opt = torch.optim.Adam(
         [
-            {"params": [w1, b1, w2, b2], "weight_decay": 1e-4},
+            {"params": mlp_params, "weight_decay": 1e-5},
             {"params": [w3], "weight_decay": 0.0},
         ],
         lr=lr,
@@ -192,14 +204,30 @@ def fit_awr(
 
     raw_adv = td_advantages(x, won, game_ids, winrate_model)
     norm_adv = (raw_adv - float(raw_adv.mean())) / (float(raw_adv.std()) + 1e-6)
-    # Blend TD(lambda) advantage with game outcome so winning trajectories dominate
+    # Blend TD(lambda) advantage with game outcome AND mild inverse-frequency class balancing
+    # so rare critical tech tools (BUILD_FACTORY 0.13%, BUILD_STARPORT 0.07%, TRAIN_MEDIVAC 0.19%)
+    # are never drowned out by STOP (81% of rows).
+    counts = np.bincount(actions, minlength=ACTION_COUNT).astype(np.float32)
+    freq_w = np.where(counts > 0.0, (float(len(actions)) / np.maximum(counts, 1.0)) ** 0.35, 1.0)
+    class_w = np.clip(freq_w, 0.5, 12.0).astype(np.float32)
     sample_w = np.clip(np.exp(norm_adv / max(0.1, tau)) * (0.6 + 0.8 * won), 0.2, 3.0).astype(np.float32)
+    sample_w = sample_w * class_w[actions]
     sample_w = sample_w / float(sample_w.mean())
 
     tx = torch.tensor(x, dtype=torch.float32)
     tmask = torch.tensor(masks, dtype=torch.bool)
     tact = torch.tensor(actions, dtype=torch.long)
     tw = torch.tensor(sample_w, dtype=torch.float32)
+
+    def _forward(bx: torch.Tensor, bm: torch.Tensor) -> torch.Tensor:
+        inp = torch.cat([bx, bm.float()], dim=-1) if uses_mask else bx
+        h = torch.tanh(inp @ w1 + b1)
+        if has_second:
+            h = torch.tanh(h @ w2 + b2)
+            out = h @ w_out + b_out
+        else:
+            out = h @ w2 + b2
+        return (out + inp @ w3).masked_fill(~bm, -1e9)
 
     n = len(actions)
     perm_rng = np.random.default_rng(seed)
@@ -218,7 +246,7 @@ def fit_awr(
                 bx = bx.clone()
                 drop = torch.rand(len(bx)) < cur_drop
                 bx[drop, adv_start:adv_end] = 0.0
-            logits = (torch.tanh(bx @ w1 + b1) @ w2 + b2 + bx @ w3).masked_fill(~bm, -1e9)
+            logits = _forward(bx, bm)
             ce = nn.functional.cross_entropy(logits, ba, reduction="none")
             adv_pen = advice_l2 * (w3[adv_start:adv_end] ** 2).mean()
             loss = (ce * bw).mean() + adv_pen
@@ -228,20 +256,24 @@ def fit_awr(
             loss_val = float(loss.item())
 
     with torch.no_grad():
-        all_logits = (torch.tanh(tx @ w1 + b1) @ w2 + b2 + tx @ w3).masked_fill(~tmask, -1e9)
+        all_logits = _forward(tx, tmask)
         agreement = float((all_logits.argmax(dim=-1) == tact).float().mean().item())
         tx_auto = tx.clone()
         tx_auto[:, adv_start:adv_end] = 0.0
-        auto_logits = (torch.tanh(tx_auto @ w1 + b1) @ w2 + b2 + tx_auto @ w3).masked_fill(~tmask, -1e9)
+        auto_logits = _forward(tx_auto, tmask)
         autonomous = float((auto_logits.argmax(dim=-1) == tact).float().mean().item())
 
-    net = MacroToolNet({
+    weights = {
         "w1": w1.detach().numpy(),
         "b1": b1.detach().numpy(),
         "w2": w2.detach().numpy(),
         "b2": b2.detach().numpy(),
         "w3": w3.detach().numpy(),
-    })
+    }
+    if has_second:
+        weights["w_out"] = w_out.detach().numpy()
+        weights["b_out"] = b_out.detach().numpy()
+    net = MacroToolNet(weights, uses_mask=uses_mask)
     return net, {
         "rows": float(n),
         "games": float(len(np.unique(game_ids))),

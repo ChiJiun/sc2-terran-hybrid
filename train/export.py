@@ -239,7 +239,11 @@ def export_macro_tools(net, path: str | Path) -> Path:
     out = export_mlp_onnx(
         net.weights,
         path,
-        metadata={"features": list(TOOL_FEATURES), "tools": list(TOOL_NAMES)},
+        metadata={
+            "features": list(TOOL_FEATURES),
+            "tools": list(TOOL_NAMES),
+            "uses_mask": bool(getattr(net, "uses_mask", False)),
+        },
     )
     loaded = MacroToolNet.load(str(out))
     probe = np.linspace(0.0, 1.0, len(TOOL_FEATURES), dtype=np.float32)

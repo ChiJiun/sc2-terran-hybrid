@@ -7,10 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip("sc2")
-
-from bot.hybrid_bot import CHORES_EVERY_N_STEPS, STEP_FRAMES, TerranHybridBot
-
 
 def test_realtime_watch_uses_contiguous_step_index_and_never_skips_chores():
     """In realtime=True (--watch), game_loop advances irregularly across 4-frame throttles.
@@ -19,6 +15,8 @@ def test_realtime_watch_uses_contiguous_step_index_and_never_skips_chores():
     / mine / fill_refineries) and caused massive idle workers. Contiguous `_rt_step` must
     fire every chore cadence reliably regardless of raw iteration parity.
     """
+    pytest.importorskip("sc2")
+    from bot.hybrid_bot import CHORES_EVERY_N_STEPS, STEP_FRAMES, TerranHybridBot
     bot = TerranHybridBot(micro_mode="scripted")
     bot.realtime = True
     bot.executor = SimpleNamespace()
@@ -51,6 +49,9 @@ def test_realtime_watch_uses_contiguous_step_index_and_never_skips_chores():
 
 def test_macro_tools_no_advice_env_disables_advice(monkeypatch: pytest.MonkeyPatch):
     """MACRO_TOOLS_NO_ADVICE=1 must construct ToolPicker with use_advice=False."""
+    pytest.importorskip("sc2")
+    from bot.hybrid_bot import TerranHybridBot
+
     bot = TerranHybridBot(micro_mode="scripted")
     monkeypatch.setenv("MACRO_TOOLS_NO_ADVICE", "1")
     monkeypatch.delenv("MACRO_TOOLS_RECORD", raising=False)

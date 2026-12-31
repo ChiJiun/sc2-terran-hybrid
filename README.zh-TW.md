@@ -2,10 +2,11 @@
 
 [English](README.md) | 繁體中文
 
-給 [AI Arena](https://aiarena.net) 天梯與本機遊玩用的星海爭霸 II 人族 AI：**全 5 層輕量 CPU ONNX 決策架構**（5 顆正式上線 ONNX 合計僅 `634 KB`）搭配規則式底層工具執行。
+給 [AI Arena](https://aiarena.net) 天梯與本機遊玩用的星海爭霸 II 人族 AI：**全 5 層輕量 CPU ONNX 決策架構**（5 顆正式上線 ONNX 合計 `1.17 MB`）搭配規則式底層工具執行。
 
-- **最新版本（`v1.5.1` — 把寫死的規則交給模型：Diff-LoopedWSP、`tempo`/`route` 決策頭、防死神開局）**：標準 54 場考場 **48 勝 1 和 5 敗（88.9%，0 錯誤；`CheatMoney 27/27`、`CheatInsane 21/27`）**，與 `v1.5.0` 最佳持平，但經營層現在**遮掉 `build_order.py` 建議仍有 90.0% 自主吻合度**（含建議 98.6%）。15 場聯賽 9 勝 3 和 3 敗（`cheese_blink_phoenix 3/3`、`rules 2/3`、`exploiter_mech_air 2/3`、`exploiter_2base_tanks 1W 2T`、`cheese_reaper_hellion 1W 1T 1L`）。
-- **`v1.5.1` 重點**：Diff-LoopedWSP（`bot/macro/wsp.py`）把 32 條人族經營規則編譯成 `macro_tools.onnx` 的可微 `tanh` 神經元，原本寫死的門檻變成可訓練權重；`picked_<TOOL>` 迴圈工作記憶防重複建造；50% Advice-Dropout 訓練；`strategy.onnx` 擴為 10 個決策頭，新增 `tempo`（標準／速三礦／兩礦一波）與 `route`（直衝／繞道）；修正 `change_army()` 在模型決策時永遠不執行的死碼（高瓦斯轉坦克、遇大量空軍轉生化）；開局／空投保留混合策略、30 秒執行頭近乎貪婪；防死神首槍兵、TvT 機械化待命星際港；新增 `net_trade_total`、`trade_efficiency`、`production_capacity` 特徵與 `BlinkPhoenix`／`ReaperHellion` 陪練。
+- **最新版本（`v1.6.0` — 史上新高 49/54（90.7%）、神經主體剝削者聯賽與雙層 `legal_mask` Diff-LoopedWSP）**：標準 54 場考場 **`49 勝 0 和 5 敗（90.7%，0 和局、0 錯誤）`**——**`CheatMoney 27/27（100.0%）`**、**史上新高 `CheatInsane 22/27（81.5%）`**、**`AutomatonLE 18/18（100.0%）`**、**`TvP 18/18（100.0%）`**、**`TvZ 16/18（88.9%）`**、**`TvT 15/18（83.3%）`**；對純規則 **`2 勝 1 和 0 敗`**、對 `exploiter_2base_tanks` **`3 勝 0 敗（100%）`**！
+- **`v1.6.0` 核心升級**：(1) **雙層 `384×192`＋`legal_mask` Diff-LoopedWSP**（`macro_tools.onnx`，715 KB）：將合法工具遮罩與原始狀態、`picked_*` 迴圈暫存器一併輸入雙層殘差網路，**完全遮掉 `build_order.py` 建議達 `93.63%` 自主準確率**（搭配 `T=4.0` 溫度縮放殘差達 `97.89%`，並支援 `MACRO_TOOLS_NO_ADVICE=1` 切換）。(2) **分叉式神經主體剝削者聯賽**（`train/exploiter.py`、`evaluation/league.py`）：從主模型 10 頭 `strategy.onnx` 分叉出 `neural_exploiter`，以無錨點最佳回應 RL（`kl_beta=0`）進化並通過資格閘門（`non_loss = 66.7%`）加入 PFSP 聯賽池。(3) **反隱形／反潛伏者修正**：偵測到 `cloak_tech_seen` 時自動建待命星港＋反應式渡鴉並提高防空塔／工程灣 WSP 優先級，一舉將 `CheatInsane` 推上 `22/27` 新紀錄。(4) **修正本機實時觀戰（`--watch`）與開局勝率**：`hybrid_bot.py` 改用連號 `_rt_step` 計數器徹底消除實時觀戰閒置工兵（實測 `max_idle = 0`）；`backfill.py` 補中性值 `1.5` 搭配來源×種族分層平衡與對稱開局先驗，讓三族開局勝率回歸 **`51.0%～53.7%`**（`ECE = 0.0115`，0 誤投）。
+- **上一版（`v1.5.1` — 把寫死的規則交給模型：Diff-LoopedWSP、`tempo`/`route` 決策頭、防死神開局）**：標準 54 場考場 **48 勝 1 和 5 敗（88.9%，0 錯誤；`CheatMoney 27/27`、`CheatInsane 21/27`）**，遮掉 `build_order.py` 建議有 90.0% 自主吻合度；15 場聯賽 9 勝 3 和 3 敗。
 - **上一版（`v1.5.0` — 聯賽強化戰略、射程／濺射閘門微操與 `CheatMoney` 54/54 全勝）**：Linux 4.10.0 兩輪 54 場標準考場 **`CheatMoney` 合計 54/54（100.0% 零敗！）**；RC 輪創 **48 勝 1 和 5 敗（88.9%，`CheatInsane` 21/27 = 77.8%！）**，修正後終驗輪 **44 勝 2 和 8 敗（81.5%）**——雙輪合計 **92/108（85.2%，0 錯誤）**；跨族偷襲聯賽 **16/16（100% 全勝）**；240 回合微操考場從 **124 → 135 勝（+11 勝，對蟑螂 40/40 全勝）**。
 - **全部 5 層 ONNX 正式上線**（合計 `634 KB`）：**`strategy.onnx`**（52 KB，10 決策頭含 `tempo`/`route`＋TD Critic＋AlphaStar KL 錨點）、**`macro_tools.onnx`**（154 KB，Diff-LoopedWSP 編譯＋具名特徵投影＋主動開圖）、`battle.onnx`（5 KB，Dueling+IPW＋1.5 秒突發喚醒）、**`policy.onnx`**（386 KB，射程／濺射雙閘門殘血後拉，`135/240`）、**`winrate.onnx`**（37 KB，97 特徵含 6 大對手原型、ECE `0.0118`、0 誤投）。
 - **`v1.5.0` 重點更新**：反應式 TvT 維京偵測、醫療艇交戰即時救坦克／掠奪者、瓦斯廠 `4/2 → 3/3` 自動平衡、保留未來 2 座未開分礦礦道線防兵營卡礦、近礦 `cap=2` 喚醒配對與 `RALLY_WORKERS`、偵查／野建築邊緣繞行（`edge_route()`）、1,315 場驗證更即時 0 誤投降門檻（93.9% 敗局提早 150–180 秒結束）、16 對手跨族 PFSP 聯賽與 H-TERRAN v2 四階段訓練引擎。
@@ -25,7 +26,7 @@
 
 詳細步驟與常見問題在 [`scripts/one_click/README.md`](scripts/one_click/README.md)。想看它打內建電腦，或讓朋友從另一台電腦連進來，看 [`docs/PLAYING.md`](docs/PLAYING.md)。
 
-**實力（`v1.5.1`，Linux 4.10.0 54 場作弊 2+3 基準）**：**`48 勝 1 和 5 敗（88.9%）`**，`CheatMoney 27/27`、`CheatInsane 21/27`，0 錯誤（與 `v1.5.0` RC 最佳紀錄持平，但改由模型主導經營決策）。上一版（`v1.5.0`）：RC **48 勝 1 和 5 敗（88.9%）**、修正後終驗 **44 勝 2 和 8 敗（81.5%）**——雙輪合計 **92/108（85.2%，0 錯誤）**，**作弊 2（CheatMoney）54/54 全勝（100.0% 零敗！）**，**作弊 3（CheatInsane）最高 21/27（77.8%）**；跨族偷襲聯賽 **16/16 全勝**。歷代對照：v1.4.3 46/54、v1.4.2 45/54、v1.4.1 44/54、v1.4.0 44/54、v1.3.3 42/54、v1.3.2 37/54。
+**實力（`v1.6.0`，Linux 4.10.0 54 場作弊 2+3 基準）**：**`49 勝 0 和 5 敗（90.7%）`**，**`CheatMoney 27/27（100%）`**、**史上新高 `CheatInsane 22/27（81.5%）`**、**`AutomatonLE 18/18（100%）`**、**`TvP 18/18（100%）`**，0 和局、0 錯誤；對純規則 **`2 勝 1 和 0 敗`**、對 `exploiter_2base_tanks` **`3 勝 0 敗`**。歷代對照：v1.5.1 48/54（1 和）、v1.5.0 RC 48/54（雙輪合計 92/108）、v1.4.3 46/54、v1.4.2 45/54、v1.4.1 44/54、v1.4.0 44/54、v1.3.3 42/54、v1.3.2 37/54。
 
 ### 各版本 ONNX 模型 vs 規則分工表
 
@@ -37,7 +38,8 @@
 | **v1.4.2** | **全 5 層 ONNX（`541 KB`）**：`strategy.onnx`（43 KB）、`macro_tools.onnx`（94 KB）、`battle.onnx`（5 KB）、`policy.onnx`（387 KB）、`winrate.onnx`（12 KB＋EMA） | 規則建議特徵、合法性遮罩、建築找位、採礦不減速與工兵喚醒、躲核彈／閃電等 6 種範圍技能、非生物兵基礎操作 |
 | **v1.4.3** | **全 5 層 ONNX（`562 KB`）**：`strategy.onnx`（43 KB）、`macro_tools.onnx`（94 KB）、`battle.onnx`（5 KB）、`policy.onnx`（387 KB）、`winrate.onnx`（33 KB，2 層 `MLP(64,32)`） | `_balance_minerals()`、8 種範圍技能閃躲、觀戰迷霧與 `realtime=True` 4 格節流對齊 |
 | **v1.5.0** | **全 5 層 ONNX（合計 `564 KB`）**：**`strategy.onnx`**（43 KB，聯賽強化版）、`macro_tools.onnx`（94 KB，具名投影）、`battle.onnx`（5 KB）、**`policy.onnx`**（387 KB，射程／濺射閘門殘血後拉，`135/240`）、**`winrate.onnx`**（35 KB，94 特徵含 6 大對手原型，ECE `0.0109`） | 瓦斯 `4/2→3/3` 平衡、未來分礦礦道保留、近礦 `cap=2` 喚醒配對與 `RALLY_WORKERS`、`edge_route()` 繞道偵查／野兵營、反應式維京、醫療艇救坦克／掠奪者、8 種範圍技能閃躲、0 誤投即時投降 |
-| **v1.5.1**（最新） | **全 5 層 ONNX（合計 `634 KB`）**：**`strategy.onnx`**（52 KB，**10 決策頭含 `tempo`/`route`**）、**`macro_tools.onnx`**（154 KB，**Diff-LoopedWSP 編譯，遮掉規則建議仍有 90% 自主吻合度**）、`battle.onnx`（5 KB）、`policy.onnx`（386 KB）、**`winrate.onnx`**（37 KB，97 特徵，ECE `0.0118`，0 誤投） | 合法性遮罩（`Toolbox`）、建築找位、採礦不減速、範圍技能閃躲、防死神開局護欄、`change_army()` 安全轉換；`build_order.py` 退為教師先驗與後備 |
+| **v1.5.1** | **全 5 層 ONNX（合計 `634 KB`）**：`strategy.onnx`（52 KB，10 決策頭含 `tempo`/`route`）、`macro_tools.onnx`（154 KB，Diff-LoopedWSP 編譯，90.0% 自主吻合度）、`battle.onnx`（5 KB）、`policy.onnx`（386 KB）、`winrate.onnx`（37 KB，97 特徵，ECE `0.0118`） | 合法性遮罩（`Toolbox`）、建築找位、採礦不減速、範圍技能閃躲、防死神開局護欄、`change_army()` 安全轉換；`build_order.py` 退為教師先驗與後備 |
+| **v1.6.0**（最新） | **全 5 層 ONNX（合計 `1.17 MB`）**：**`strategy.onnx`**（52 KB，10 決策頭含 `tempo`/`route`）、**`macro_tools.onnx`**（715 KB，**雙層 `384×192`＋`legal_mask` Diff-LoopedWSP，無建議 `93.63%` 自主準確率**，`T=4.0` 殘差）、`battle.onnx`（5 KB）、`policy.onnx`（386 KB）、**`winrate.onnx`**（37 KB，97 特徵，來源×種族分層＋對稱 `51%` 開局先驗，ECE `0.0115`，0 誤投） | 合法性遮罩（`Toolbox`）、建築找位、採礦不減速、連號 `_rt_step` 實時觀戰工兵排程、反應式反隱形渡鴉／防空塔、範圍技能閃躲、防死神開局護欄、`change_army()` 安全轉換；`train/exploiter.py` 神經主體剝削者聯賽 |
 
 ## 為什麼這樣分工
 
