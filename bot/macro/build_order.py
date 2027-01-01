@@ -245,6 +245,8 @@ class MacroState:
 
     enemy_army_unseen_seconds: float = 0.0
     """Time since we last saw any of the enemy's army."""
+    enemy_army_delta: float = 0.0
+    """Change in known enemy army supply over the last 60s."""
 
     proxies: int = 0
     """Enemy buildings standing near one of our bases..."""
@@ -815,6 +817,8 @@ class MacroPlanner:
             # that only pays off in three minutes.
             intents.append(Intent.DEFEND)
             intents.extend([Intent.MILITIA] * self.militia_wanted(s))
+            if s.enemy_composition.viking_prey >= 2.0 or s.cloak_tech_seen:
+                self._plan_starports(s, want)
             self._plan_factories(s, want)
             self._plan_army(s, want, bare_reserved=0)
             self._plan_workers(s, want, orbitals=0)
@@ -863,10 +867,18 @@ class MacroPlanner:
         addons = 0 if army_first else self._plan_addons(s, want)
         self._plan_research(s, want)
         self._plan_tech_buildings(s, want)
+        air_urgent = (
+            s.enemy_composition.viking_prey >= 4.0
+            or s.cloak_tech_seen
+            or self.viking_target(s) > s.vikings
+        )
+        if air_urgent:
+            self._plan_starports(s, want)
         self._plan_factories(s, want)
         self._plan_infantry_upgrades(s, want)
         self._plan_vehicle_upgrades(s, want)
-        self._plan_starports(s, want)
+        if not air_urgent:
+            self._plan_starports(s, want)
         if not army_first:
             self._plan_army(s, want, bare_reserved=addons)
 
@@ -1281,7 +1293,7 @@ class MacroPlanner:
         if self.is_mech:
             # Early trouble is met with Marines whatever the plan is.
             target = min(target, cfg.max_barracks_with_mech + self.rush_active)
-        if self.orders.growth == "barracks" and not self.rush_active:
+        if self.orders.growth == "barracks" and not self.rush_active and not self.is_mech:
             return min(have + (s.barracks_pending == 0), cfg.max_barracks_floating)
         if self.orders.growth == "army" and not self.rush_active:
             return min(target, have)
@@ -1456,8 +1468,9 @@ class MacroPlanner:
             or s.infantry_armor_level >= 1
             or s.infantry_armor_pending
         )
-        # ...and the Starport, for Medivacs, once the infantry they are for exists.
-        air = stim_started and total_bases >= 2 and s.barracks >= 3
+        # ...and the Starport, for Medivacs, once the infantry they are for exists
+        # (never let a rush-delayed Stimpack lock Bio out of Medivacs past 5:00).
+        air = (stim_started or s.game_seconds >= 300.0) and total_bases >= 2 and s.barracks >= 3
         factories = max(self.factory_target(s), int(upgrades_started or air or self.viking_target(s) > 0))
         if s.factories + s.factories_pending < factories and s.factories_pending < 2:
             want(Intent.BUILD_FACTORY)
@@ -1503,6 +1516,8 @@ class MacroPlanner:
         if s.starports < 1:
             return 0
         infantry = s.army_supply - 3 * s.tanks - 2 * s.hellions - 6 * s.thors
+        if self.is_mech and infantry < 8.0:
+            return 0
         by_army = int(infantry // cfg.army_supply_per_medivac)
         return min(cfg.max_medivacs, max(cfg.min_medivacs, by_army))
 
@@ -1523,6 +1538,7 @@ class MacroPlanner:
 
     def _plan_starports(self, s: MacroState, want) -> None:
         idle = s.starports_idle
+        bare_idle = s.starports_bare_idle
         # In Bio, never lock our single Starport onto a TechLab/Raven before core Medivacs are out;
         # in Mech, build 1 Raven on cloak_tech_seen once at least 2 Vikings (or target) are up.
         spare = self.is_mech or (s.medivacs >= 3 and s.starports >= 2)
@@ -1531,10 +1547,11 @@ class MacroPlanner:
         if s.ravens < raven_target and viking_gate <= s.vikings:
             if s.starports_techlab_idle and want(Intent.TRAIN_RAVEN):
                 idle -= 1
-            elif not s.starport_techlabs and s.starports_bare_idle and want(Intent.BUILD_STARPORT_TECHLAB):
+            elif not s.starport_techlabs and bare_idle > 0 and want(Intent.BUILD_STARPORT_TECHLAB):
                 idle -= 1
+                bare_idle -= 1
         if self.air_response:
-            self._plan_air_response(s, want, idle)
+            self._plan_air_response(s, want, idle, bare_idle=bare_idle)
             return
         vikings = max(0, min(idle, self.viking_target(s) - s.vikings))
         for _ in range(vikings):
@@ -1543,14 +1560,15 @@ class MacroPlanner:
         for _ in range(max(0, min(idle - vikings, missing))):
             want(Intent.TRAIN_MEDIVAC)
 
-    def _plan_air_response(self, s: MacroState, want, idle: int) -> None:
+    def _plan_air_response(self, s: MacroState, want, idle: int, *, bare_idle: int | None = None) -> None:
         """Vikings first, but every third ship a Medivac: against a fleet that
         keeps killing Vikings, "Vikings before Medivacs" meant no Medivac in
         the whole game."""
         vikings, medivacs = s.vikings, s.medivacs
         to_come = max(0, self.viking_target(s) - vikings) + max(0, self.medivac_target(s) - medivacs)
         in_need = s.enemy_composition.viking_prey >= 4.0 and vikings < 2
-        if to_come >= 4 and not in_need and s.starports_bare_idle and not s.starport_reactors_pending:
+        bare = s.starports_bare_idle if bare_idle is None else bare_idle
+        if idle > 0 and to_come >= 4 and not in_need and bare > 0 and not s.starport_reactors_pending:
             if want(Intent.BUILD_STARPORT_REACTOR):
                 idle -= 1
         for _ in range(idle):

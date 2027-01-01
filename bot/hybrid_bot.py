@@ -392,7 +392,6 @@ class TerranHybridBot(BotAI):
             # the stance and the upgrade flags do not change that fast.
             with self.guard("micro"):
                 self._run_micro(self._state)
-                self._dodge()
             return
 
         with self.guard("micro"):
@@ -614,7 +613,8 @@ class TerranHybridBot(BotAI):
             return
         for unit in self.units.of_type(DODGERS):
             near = [d[:3] for d in dangers if d[3] or not unit.is_flying]
-            spot = escape((unit.position.x, unit.position.y), unit.radius, near)
+            bounds = self._in_playable_area if unit.is_flying else self._walkable
+            spot = escape((unit.position.x, unit.position.y), unit.radius, near, walkable=bounds)
             if spot is None:
                 continue
             mining = unit.is_gathering or unit.is_returning
@@ -920,7 +920,10 @@ class TerranHybridBot(BotAI):
 
     def _work_craft(self, unit, enemies, prey=None) -> bool:
         """The next move of one unit, see ``craft``. False if it has none."""
-        order = craft.order(unit, enemies, self._walkable, prey, self.fight_frames)
+        order = craft.order(
+            unit, enemies, self._walkable, prey, self.fight_frames,
+            in_bounds=self._in_playable_area,
+        )
         if order.target is not None:
             if unit.order_target != order.target.tag:
                 unit.attack(order.target)
@@ -933,10 +936,12 @@ class TerranHybridBot(BotAI):
         self._marching.pop(unit.tag, None)
         return True
 
-    def _walkable(self, x: float, y: float) -> bool:
+    def _in_playable_area(self, x: float, y: float) -> bool:
         area = self.game_info.playable_area
-        inside = area.x < x < area.x + area.width and area.y < y < area.y + area.height
-        return inside and self.in_pathing_grid(Point2((x, y)))
+        return area.x < x < area.x + area.width and area.y < y < area.y + area.height
+
+    def _walkable(self, x: float, y: float) -> bool:
+        return self._in_playable_area(x, y) and self.in_pathing_grid(Point2((x, y)))
 
     def _keep_fighting(self, state) -> None:
         """Between two micro steps: the model is asked again for whoever it led."""
@@ -995,7 +1000,7 @@ class TerranHybridBot(BotAI):
                     medivac(AbilityId.UNLOADALLAT_MEDIVAC, medivac.position)
                     self._marching.pop(medivac.tag, None)
                 else:
-                    self._march(medivac, home, attack=False)
+                    self._march(medivac, home, attack=False, arrived=0.0)
                 continue
             if medivac.health_percentage < MEDIVAC_RETREAT_HEALTH:
                 self._march(medivac, home, attack=False)
@@ -1021,7 +1026,7 @@ class TerranHybridBot(BotAI):
         shoot the big targets they were built for."""
         home = self._rally_point()
         dest = Point2(support_point(xy, fighting, (home.x, home.y)))
-        prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible]
+        prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible and e.can_be_attacked]
         threats = self._threats() if prey else []
         for viking in self.units.of_type(UnitTypeId.VIKINGFIGHTER):
             target = min(prey, key=lambda e: viking.distance_to(e), default=None)
@@ -1149,7 +1154,7 @@ class TerranHybridBot(BotAI):
         )
         sweeping = self._sweep(units, xy, main, state)
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
-        centre, spread = centre_and_spread(xy[main])
+        centre, spread = centre_and_spread(xy[main] if main.any() else xy)
         centre_point = Point2(centre)
         if centre_point.distance_to(self.enemy_start_locations[0]) < ENEMY_MAIN_RADIUS:
             self._broke_in = True

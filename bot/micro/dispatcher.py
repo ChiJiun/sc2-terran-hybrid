@@ -76,7 +76,7 @@ class MicroDispatcher:
             target = self._nearest(unit, enemies)
             self._attack(unit, target)
         elif action == MicroAction.ATTACK_WEAKEST:
-            target = self._weakest(enemies)
+            target = self._weakest(unit, enemies)
             self._attack(unit, target)
         elif action == MicroAction.ATTACK_BEST:
             self._attack(unit, best_target(unit, enemies))
@@ -127,19 +127,28 @@ class MicroDispatcher:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _nearest(unit: Unit, enemies: Iterable[Unit]) -> Optional[Unit]:
+    def _attackable(unit: Unit, enemies: Iterable[Unit]) -> list[Unit]:
+        all_e = list(enemies)
+        if not getattr(unit, "can_attack_air", True):
+            ground = [e for e in all_e if not getattr(e, "is_flying", False)]
+            if ground:
+                return ground
+        return all_e
+
+    @classmethod
+    def _nearest(cls, unit: Unit, enemies: Iterable[Unit]) -> Optional[Unit]:
         best, best_d = None, float("inf")
-        for e in enemies:
+        for e in cls._attackable(unit, enemies):
             d = unit.position.distance_to(e.position)
             # Tag tie-break keeps target selection reproducible across runs.
             if d < best_d or (d == best_d and best is not None and e.tag < best.tag):
                 best, best_d = e, d
         return best
 
-    @staticmethod
-    def _weakest(enemies: Iterable[Unit]) -> Optional[Unit]:
+    @classmethod
+    def _weakest(cls, unit: Unit, enemies: Iterable[Unit]) -> Optional[Unit]:
         best, best_hp = None, float("inf")
-        for e in enemies:
+        for e in cls._attackable(unit, enemies):
             hp = health_fraction(e)
             if hp < best_hp or (hp == best_hp and best is not None and e.tag < best.tag):
                 best, best_hp = e, hp

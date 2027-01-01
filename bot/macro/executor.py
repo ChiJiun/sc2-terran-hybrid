@@ -238,6 +238,7 @@ class MacroExecutor:
         self._trade_history: list[tuple[float, float]] = []
         self._worker_history: list[tuple[float, float]] = []
         self._army_history: list[tuple[float, float]] = []
+        self._enemy_army_history: list[tuple[float, float]] = []
         self._scout_sent = False
         self._patrol_sent = False
         self._walkers: dict[int, Route] = {}
@@ -293,6 +294,7 @@ class MacroExecutor:
         self._port_free: dict[int, int] = {}
         self._port_kind: dict[int, str] = {}
         self._build_orders: Counter = Counter()
+        self._not_ready: Counter = Counter()
         self._research_orders: set = set()
         self._creation_ability: dict = {}
 
@@ -349,6 +351,7 @@ class MacroExecutor:
         # time proportional to their product: together they were most of
         # ``on_step`` once the army was large.
         ready: Counter = Counter()
+        not_ready: Counter = Counter()
         addon_ready: set[int] = set()
         barracks_ready = []
         factories_ready = []
@@ -358,6 +361,7 @@ class MacroExecutor:
         research_orders: set = set()
         for s in b.structures:
             if not s.is_ready:
+                not_ready[s.type_id] += 1
                 continue
             kind_id = s.type_id
             ready[kind_id] += 1
@@ -385,6 +389,7 @@ class MacroExecutor:
                 else:
                     research_orders.update(o.ability.exact_id for o in s.orders)
         self._research_orders = research_orders
+        self._not_ready = not_ready
 
         marines = marauders = 0
         vehicles: Counter = Counter()
@@ -547,6 +552,7 @@ class MacroExecutor:
             army_delta=self._sliding_delta(
                 self._army_history, float(b.time), marines * 1.0 + marauders * 2.0 + vehicle_supply
             ),
+            enemy_army_delta=self._sliding_delta(self._enemy_army_history, float(b.time), known),
             engineering_bays=ready[U.ENGINEERINGBAY],
             engineering_bays_pending=self._pending(U.ENGINEERINGBAY),
             engineering_bays_idle=engineering_bays_idle,
@@ -739,7 +745,7 @@ class MacroExecutor:
             data = self.bot.game_data.units[building.value].creation_ability
             ability = data.exact_id if data is not None else AbilityId.NULL_NULL
             self._creation_ability[building] = ability
-        return self._build_orders[ability]
+        return max(self._build_orders[ability], self._not_ready[building])
 
     def _researching(self, upgrade: UpgradeId) -> bool:
         """Is the upgrade in some building's queue right now? Reads the
@@ -1312,10 +1318,11 @@ class MacroExecutor:
                 worker.gather(max(patches, key=lambda m: m.mineral_contents))
         idle = [w for w in b.workers.idle if w.tag not in busy]
         if home and idle:
-            # Wake idle workers toward the most under-saturated base, pairing
-            # them 2-per-close-patch instead of stacking onto one mineral field.
+            # Wake idle workers toward the most under-saturated active base (skipping
+            # mined-out bases with 0 remaining patches), pairing 2-per-close-patch.
+            active_halls = [th for th in halls if any(home.get(m.tag) is th for m in b.mineral_field)]
             under = sorted(
-                halls,
+                active_halls or halls,
                 key=lambda th: sum(1 for w in b.workers if w.distance_to(th) < 12.0) - th.ideal_harvesters,
             )
             target_hall = under[0]
@@ -1569,10 +1576,12 @@ class MacroExecutor:
         return min(fallback_minerals, key=lambda m: math.dist(at, (m.position.x, m.position.y)))
 
     def _mining_edges(self, halls: list) -> dict:
-        """For each mineral field at a base of ours, where to run and the field.
-        Worked out again only when a field or a townhall comes or goes."""
+        """For each mineral field at a base of ours, where to run and the live
+        current-step field Unit. Edge geometry is cached until a field or
+        townhall comes or goes, while the Unit handle is always refreshed."""
         fields = self.bot.mineral_field
-        key = (frozenset(m.tag for m in fields), frozenset(th.tag for _, th in halls))
+        live = {m.tag: m for m in fields}
+        key = (frozenset(live), frozenset(th.tag for _, th in halls))
         if key != self._edges_for:
             spots = {m.tag: (m.position.x, m.position.y) for m in fields}
             self._edges = {}
@@ -1581,9 +1590,9 @@ class MacroExecutor:
                 hall = min((where for where, _ in halls), key=lambda where: math.dist(at, where))
                 if math.dist(at, hall) < 10.0:
                     around = [p for p in spots.values() if math.dist(at, p) < 3.0]
-                    self._edges[m.tag] = (mining.field_edge(at, hall, around), m)
+                    self._edges[m.tag] = mining.field_edge(at, hall, around)
             self._edges_for = key
-        return self._edges
+        return {tag: (edge, live[tag]) for tag, edge in self._edges.items() if tag in live}
 
     def evacuate(self, danger: float) -> None:
         """Take the SCVs out of a base that is being overrun. Every step, as
@@ -1983,6 +1992,11 @@ class MacroExecutor:
                     (area.x, area.y, area.x + area.width, area.y + area.height),
                     hazards=hazards,
                 )
+                if hasattr(self.bot, "in_pathing_grid") and len(pts) > 1:
+                    pts = [
+                        p for p in pts[:-1]
+                        if self.bot.in_pathing_grid(Point2(p))
+                    ] + [pts[-1]]
                 self._map_scout_route = Route(pts, arrive=5.0, limit=22.0, first_limit=30.0)
                 self._map_scout_limit = 45.0
             else:
@@ -2031,14 +2045,12 @@ class MacroExecutor:
             ]
             need = min(need, _MILITIA_RECRUIT_LIMIT - len(self._militia_calls))
         if need > 0:
+            busy = self._busy()
             recruits = sorted(
                 (
                     w
                     for w in workers.values()
-                    if w.tag not in self._militia
-                    and w.tag not in self._walkers
-                    and w.tag not in self._followers
-                    and w.tag not in self._crew
+                    if w.tag not in busy
                     and not w.is_constructing_scv
                     and w.health >= _MILITIA_JOIN_HEALTH
                 ),
@@ -2262,15 +2274,21 @@ class MacroExecutor:
 
         if not b.workers:
             return
+        busy = self._busy()
         builders = [w for w in b.workers if w.is_constructing_scv]
+        builder_tags = {w.tag for w in builders}
         for s in b.structures.not_ready:
             if s.type_id in _ADDONS or self._under_fire(s.position):
                 continue
             if any(w.position.distance_to(s.position) < s.radius + 2.5 for w in builders):
                 continue
-            worker = b.workers.closest_to(s.position)
+            avail = [w for w in b.workers if w.tag not in busy and w.tag not in builder_tags]
+            if not avail:
+                break
+            worker = min(avail, key=lambda w: w.position.distance_to(s.position))
             worker.smart(s)
             builders.append(worker)
+            builder_tags.add(worker.tag)
 
     # ------------------------------------------------------------------
     # placement

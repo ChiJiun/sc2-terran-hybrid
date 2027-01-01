@@ -61,7 +61,7 @@ def backfill_strategy_features(
         workers = raw_col("workers", 12.0)
         ideal = raw_col("ideal_workers", 0.0)
         bases = np.maximum(1.0, raw_col("bases", 1.0))
-        denom = np.where(ideal > 0.5, ideal, bases * 16.0)
+        denom = np.where(ideal > 0.5, ideal, bases * 22.0)
         denom = np.maximum(1.0, denom)
         out[:, f_idx["saturation_ratio"]] = np.clip(workers / denom, 0.0, 3.0)
 
@@ -127,7 +127,7 @@ def backfill_strategy_features(
                     enemy_viking_tech=bool(vtech[i]),
                     rush_active=bool(rush[i]),
                     proxies=int(prox[i]),
-                    enemy_army_delta_60s=float(adelta[i]),
+                    enemy_army_delta_60s=0.0,
                 )
             )
             if unsup_X is not None and kmeans_bundle is not None:

@@ -178,7 +178,7 @@ def features(
         enemy_viking_tech=bool(s.enemy_viking_tech),
         rush_active=bool(planner.rush_active),
         proxies=int(s.proxies),
-        enemy_army_delta_60s=float(s.army_delta),
+        enemy_army_delta_60s=float(getattr(s, "enemy_army_delta", 0.0)),
     ))
     row += [float(p) for p in arch_p]
     total_lost = float(s.army_value_lost) + float(getattr(s, "economy_value_lost", 0.0))

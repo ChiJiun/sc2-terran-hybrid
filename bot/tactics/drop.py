@@ -200,6 +200,6 @@ class DropPlan:
             if on_ground == 0 or spent > PICKUP_SECONDS:
                 self._go(Phase.HOME if aboard else Phase.DONE, now)
         elif self.phase is Phase.HOME:
-            if aboard == 0 or (not at_home and spent > FLY_SECONDS):
+            if aboard == 0 or spent > FLY_SECONDS:
                 self._go(Phase.DONE, now)
         return self.phase

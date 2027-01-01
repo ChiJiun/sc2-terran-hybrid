@@ -368,16 +368,64 @@ def update(
     batch_size: int = 1024,
     seed: int = 0,
 ) -> tuple[MacroToolNet, dict[str, float]]:
-    """PPO-clipped advantage update with optional winrate-Critic TD(lambda) and AlphaStar KL anchor."""
+    """PPO-clipped advantage update with optional winrate-Critic TD(lambda) and AlphaStar KL anchor.
+    Supports both 1-hidden-layer and 2-hidden-layer (``w_out``/``b_out``) + ``uses_mask`` Diff-LoopedWSP nets,
+    automatically lifting older checkpoints when ``TOOL_FEATURES`` gains trailing columns."""
     torch.manual_seed(seed)
-    w1 = nn.Parameter(torch.tensor(base.weights["w1"], dtype=torch.float32))
+    uses_mask = bool(getattr(base, "uses_mask", False))
+    mask_dim = int(masks.shape[1]) if uses_mask else 0
+    w1_np = np.array(base.weights["w1"], dtype=np.float32)
+    w3_np = np.array(base.weights["w3"], dtype=np.float32)
+    base_feat_dim = w1_np.shape[0] - mask_dim
+    cur_feat_dim = int(x.shape[1])
+    col_map = getattr(base, "_col_map", None)
+    if col_map is not None:
+        cm = np.asarray(col_map, dtype=np.int64)
+        new_w1 = np.zeros((cur_feat_dim + mask_dim, w1_np.shape[1]), dtype=np.float32)
+        new_w3 = np.zeros((cur_feat_dim + mask_dim, w3_np.shape[1]), dtype=np.float32)
+        new_w1[cm] = w1_np[:len(cm)]
+        new_w3[cm] = w3_np[:len(cm)]
+        if uses_mask:
+            new_w1[cur_feat_dim:] = w1_np[base_feat_dim:]
+            new_w3[cur_feat_dim:] = w3_np[base_feat_dim:]
+        w1_np, w3_np = new_w1, new_w3
+    elif cur_feat_dim > base_feat_dim:
+        extra = cur_feat_dim - base_feat_dim
+        w1_np = np.vstack([
+            w1_np[:base_feat_dim],
+            np.zeros((extra, w1_np.shape[1]), dtype=np.float32),
+            w1_np[base_feat_dim:],
+        ])
+        w3_np = np.vstack([
+            w3_np[:base_feat_dim],
+            np.zeros((extra, w3_np.shape[1]), dtype=np.float32),
+            w3_np[base_feat_dim:],
+        ])
+
+    w1 = nn.Parameter(torch.tensor(w1_np, dtype=torch.float32))
     b1 = nn.Parameter(torch.tensor(base.weights["b1"], dtype=torch.float32))
     w2 = nn.Parameter(torch.tensor(base.weights["w2"], dtype=torch.float32))
     b2 = nn.Parameter(torch.tensor(base.weights["b2"], dtype=torch.float32))
-    w3 = nn.Parameter(torch.tensor(base.weights["w3"], dtype=torch.float32))
-    opt = torch.optim.Adam([w1, b1, w2, b2, w3], lr=lr, weight_decay=1e-4)
+    w3 = nn.Parameter(torch.tensor(w3_np, dtype=torch.float32))
+    has_two = "w_out" in base.weights
+    if has_two:
+        w_out = nn.Parameter(torch.tensor(base.weights["w_out"], dtype=torch.float32))
+        b_out = nn.Parameter(torch.tensor(base.weights["b_out"], dtype=torch.float32))
+        params = [w1, b1, w2, b2, w_out, b_out, w3]
+    else:
+        w_out = b_out = None
+        params = [w1, b1, w2, b2, w3]
+    opt = torch.optim.Adam(params, lr=lr, weight_decay=1e-4)
 
-    tx = torch.tensor(x, dtype=torch.float32)
+    x_in = np.concatenate([x, masks.astype(np.float32)], axis=1) if uses_mask else x
+    expected_in = int(w1.shape[0])
+    if x_in.shape[1] > expected_in:
+        x_in = x_in[:, :expected_in]
+    elif x_in.shape[1] < expected_in:
+        pad = np.zeros((x_in.shape[0], expected_in - x_in.shape[1]), dtype=np.float32)
+        x_in = np.concatenate([x_in, pad], axis=1)
+
+    tx = torch.tensor(x_in, dtype=torch.float32)
     tmask = torch.tensor(masks, dtype=torch.bool)
     tact = torch.tensor(actions, dtype=torch.long)
     told = torch.tensor(old_log_p, dtype=torch.float32)
@@ -388,8 +436,15 @@ def update(
     adv = torch.tensor(raw_adv, dtype=torch.float32)
     adv = adv / (adv.std() + 1e-6)
 
+    def _forward(bx: torch.Tensor) -> torch.Tensor:
+        h1 = torch.tanh(bx @ w1 + b1)
+        if has_two:
+            h2 = torch.tanh(h1 @ w2 + b2)
+            return h2 @ w_out + b_out + bx @ w3
+        return h1 @ w2 + b2 + bx @ w3
+
     with torch.no_grad():
-        prior_logits = (torch.tanh(tx @ w1 + b1) @ w2 + b2 + tx @ w3).masked_fill(~tmask, -1e9)
+        prior_logits = _forward(tx).masked_fill(~tmask, -1e9)
         prior_log_probs = torch.log_softmax(prior_logits, dim=-1)
         prior_probs = prior_log_probs.exp()
 
@@ -402,8 +457,7 @@ def update(
         for start in range(0, n, batch_size):
             idx = order[start:start + batch_size]
             bx, bm, ba, bo, badv = tx[idx], tmask[idx], tact[idx], told[idx], adv[idx]
-            logits = torch.tanh(bx @ w1 + b1) @ w2 + b2 + bx @ w3
-            logits = logits.masked_fill(~bm, -1e9)
+            logits = _forward(bx).masked_fill(~bm, -1e9)
             log_probs = torch.log_softmax(logits, dim=-1)
             new_lp = log_probs.gather(1, ba.unsqueeze(1)).squeeze(1)
             ratio = torch.exp(torch.clamp(new_lp - bo, -5.0, 5.0))
@@ -417,20 +471,26 @@ def update(
             opt.step()
         ran_epochs += 1
         with torch.no_grad():
-            all_logits = torch.tanh(tx @ w1 + b1) @ w2 + b2 + tx @ w3
-            all_logits = all_logits.masked_fill(~tmask, -1e9)
+            all_logits = _forward(tx).masked_fill(~tmask, -1e9)
             new_all = torch.log_softmax(all_logits, dim=-1).gather(1, tact.unsqueeze(1)).squeeze(1)
             kl_val = float((told - new_all).mean().abs().item())
             if kl_val > max_kl:
                 break
 
-    net = MacroToolNet({
+    out_weights = {
         "w1": w1.detach().numpy(),
         "b1": b1.detach().numpy(),
         "w2": w2.detach().numpy(),
         "b2": b2.detach().numpy(),
         "w3": w3.detach().numpy(),
-    })
+    }
+    if has_two:
+        out_weights["w_out"] = w_out.detach().numpy()
+        out_weights["b_out"] = b_out.detach().numpy()
+    net = MacroToolNet(
+        out_weights,
+        uses_mask=bool(getattr(base, "uses_mask", False)),
+    )
     return net, {"rows": float(n), "won": float(won.mean()), "epochs": float(ran_epochs), "kl": kl_val}
 
 

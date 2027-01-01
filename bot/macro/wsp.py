@@ -40,8 +40,8 @@ def compile_wsp_macro_tools(
     """Compile Terran macro domain logic into ``MacroToolNet`` weight matrices."""
     in_dim = len(tool_features)
     out_dim = len(tool_names)
-    if hidden < 32:
-        raise ValueError("hidden must be >= 32 for WSP register allocation")
+    if hidden < 33:
+        raise ValueError("hidden must be >= 33 for WSP register allocation")
 
     f_idx = {name: i for i, name in enumerate(tool_features)}
     a_idx = {name: i for i, name in enumerate(tool_names)}

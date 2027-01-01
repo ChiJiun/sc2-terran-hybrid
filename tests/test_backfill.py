@@ -59,7 +59,7 @@ def test_backfill_reconstructs_archetype_and_economy_ratios() -> None:
 
     assert reconstructed.shape == (1, len(FEATURES))
     f_idx = {n: i for i, n in enumerate(FEATURES)}
-    assert np.isclose(reconstructed[0, f_idx["saturation_ratio"]], 30.0 / 32.0, atol=1e-4)
+    assert np.isclose(reconstructed[0, f_idx["saturation_ratio"]], 30.0 / 44.0, atol=1e-4)
     assert np.isclose(reconstructed[0, f_idx["bank_ratio"]], 600.0 / (40.0 * 25.0), atol=1e-4)
     assert np.isclose(reconstructed[0, f_idx["net_trade_total"]], 1.5, atol=1e-4)
     assert np.isclose(reconstructed[0, f_idx["trade_efficiency"]], 1.0, atol=1e-4)

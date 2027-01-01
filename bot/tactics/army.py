@@ -415,7 +415,10 @@ class Sweep:
         army itself is going. ``extra_targets`` lets multi-prong mop-up hit
         secondary known enemy bases simultaneously while also scanning fog."""
         self._tours = {t: v for t, v in self._tours.items() if t in positions}
-        size = min(self.size, spare)
+        size = max(0, min(self.size, spare))
+        if len(self._tours) > size:
+            keep = list(self._tours.keys())[:size]
+            self._tours = {t: self._tours[t] for t in keep}
         for tag in sorted(t for t in positions if t not in self._tours):
             if len(self._tours) >= size:
                 break

@@ -68,6 +68,8 @@ def _gap(a, b) -> float:
 
 
 def reach(craft: Craft, enemy) -> float:
+    if unit_type_name(enemy).upper() == "COLOSSUS":
+        return max(craft.air, craft.ground)
     return craft.air if enemy.is_flying else craft.ground
 
 
@@ -94,7 +96,7 @@ def worth(craft: Craft, enemy) -> float:
 
 def order(
     unit, enemies: Iterable, walkable: Callable[[float, float], bool], prey: Optional[Iterable] = None,
-    frames: float = 4.0,
+    frames: float = 4.0, in_bounds: Optional[Callable[[float, float], bool]] = None,
 ) -> Order:
     """What ``unit`` does in a fight, or an empty order if it has to go nearer.
     It shoots only at ``prey``, if given, and looks out for all ``enemies``.
@@ -102,7 +104,7 @@ def order(
     craft = CRAFT[unit_type_name(unit).upper()]
     enemies = list(enemies)
     if craft.kites and float(unit.weapon_cooldown) > frames + 1.0:
-        spot = _back_off(unit, craft, enemies, walkable)
+        spot = _back_off(unit, craft, enemies, walkable, in_bounds=in_bounds)
         if spot is not None:
             return Order(spot=spot)
     near = [e for e in (enemies if prey is None else prey) if 0.0 < reach(craft, e) and _gap(unit, e) <= reach(craft, e)]
@@ -129,7 +131,7 @@ def _burns(unit, craft: Craft, target, near: list) -> float:
     return total
 
 
-def _back_off(unit, craft: Craft, enemies: list, walkable) -> Optional[Point]:
+def _back_off(unit, craft: Craft, enemies: list, walkable, in_bounds=None) -> Optional[Point]:
     flies = bool(unit.is_flying)
     own = craft.air if flies else craft.ground
     x, y = float(unit.position[0]), float(unit.position[1])
@@ -151,6 +153,9 @@ def _back_off(unit, craft: Craft, enemies: list, walkable) -> Optional[Point]:
     heading = math.atan2(dy, dx)
     for turn in _TURNS:
         spot = (x + room * math.cos(heading + turn), y + room * math.sin(heading + turn))
-        if flies or walkable(*spot):
+        if flies:
+            if in_bounds is None or in_bounds(*spot):
+                return spot
+        elif walkable(*spot):
             return spot
     return None
