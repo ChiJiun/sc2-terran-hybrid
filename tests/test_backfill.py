@@ -51,8 +51,8 @@ def test_backfill_reconstructs_archetype_and_economy_ratios() -> None:
     planner.rush_active = True
     full = features(state, planner, "Protoss", 130.0)
 
-    # Simulate an older recording lacking the last 18 features (saturation..rule_route_*)
-    cutoff = len(FEATURES) - 18
+    # Simulate an older recording lacking saturation_ratio onward
+    cutoff = FEATURES.index("saturation_ratio")
     old_names = FEATURES[:cutoff]
     old_x = full[None, :cutoff].copy()
     reconstructed = backfill_strategy_features(old_x, old_names)

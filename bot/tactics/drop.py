@@ -79,6 +79,61 @@ def edge_route(start: Point, goal: Point, area: tuple[float, float, float, float
     return [first, *(p for _, p in passed), last, goal]
 
 
+def stealth_route(
+    start: Point,
+    goal: Point,
+    area: tuple[float, float, float, float],
+    hazards: list[Point] | tuple[Point, ...] = (),
+) -> list[Point]:
+    """Choose whichever perimeter flank (clockwise vs counter-clockwise) stays
+    furthest from known enemy vision / army ``hazards``. Falls back to the
+    shorter ``edge_route`` when ``hazards`` is empty or both sides tie."""
+    if not hazards:
+        return edge_route(start, goal, area)
+    left, bottom, right, top = (
+        area[0] + EDGE_INSET, area[1] + EDGE_INSET, area[2] - EDGE_INSET, area[3] - EDGE_INSET)
+    width, height = right - left, top - bottom
+    corners = [(0.0, (left, bottom)), (width, (right, bottom)),
+               (width + height, (right, top)), (2 * width + height, (left, top))]
+    total = 2 * (width + height)
+
+    def to_edge(p: Point) -> tuple[float, Point]:
+        x, y = min(max(p[0], left), right), min(max(p[1], bottom), top)
+        return min(
+            (y - bottom, (x - left, (x, bottom))),
+            (right - x, (width + y - bottom, (right, y))),
+            (top - y, (width + height + right - x, (x, top))),
+            (x - left, ((2 * width + height + top - y) % total, (left, y))),
+        )[1]
+
+    (a, first), (b, last) = to_edge(start), to_edge(goal)
+    ahead = (b - a) % total
+    cw = [first, *(p for _, p in sorted(((c - a) % total, p) for c, p in corners if (c - a) % total < ahead)), last, goal]
+    ccw = [first, *(p for _, p in sorted(((a - c) % total, p) for c, p in corners if (a - c) % total < total - ahead)), last, goal]
+
+    def clearance(route: list[Point]) -> tuple[float, float]:
+        # Sample midpoints along each segment so an enemy sitting between two
+        # corners is properly penalized.
+        pts: list[Point] = []
+        prev = start
+        for p in route[:-1]:  # exclude goal itself (we want to reach goal)
+            pts.append(p)
+            pts.append(((prev[0] + p[0]) * 0.5, (prev[1] + p[1]) * 0.5))
+            prev = p
+        if not pts:
+            return (1e9, 0.0)
+        min_d = min(math.hypot(px - hx, py - hy) for px, py in pts for hx, hy in hazards)
+        path_len = sum(math.hypot(a1[0] - b1[0], a1[1] - b1[1]) for a1, b1 in zip([start, *route[:-1]], route))
+        return (min_d, -path_len)
+
+    # Prefer the safer side if it yields >= 4 tiles better hazard clearance; otherwise shorter side.
+    c_cw, l_cw = clearance(cw)
+    c_ccw, l_ccw = clearance(ccw)
+    if abs(c_cw - c_ccw) >= 4.0:
+        return cw if c_cw > c_ccw else ccw
+    return cw if l_cw >= l_ccw else ccw
+
+
 def landing(hall: Point, minerals: list[Point]) -> Point:
     """Between the town hall and its minerals, where the workers are."""
     if not minerals:

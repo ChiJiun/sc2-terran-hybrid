@@ -198,6 +198,24 @@ def backfill_strategy_features(
         out[:, f_idx["rule_route_flank"]] = is_flank.astype(np.float32)
         out[:, f_idx["rule_route_direct"]] = (~is_flank).astype(np.float32)
 
+    # 6. Backfill relative economic loss share & Fog-of-War staleness
+    if "loss_share" in f_idx and "loss_share" not in present:
+        army_lost = raw_col("army_value_lost", 0.0)
+        w_delta = (
+            (out[:, f_idx["worker_delta"]] - 1.5) * 20.0
+            if "worker_delta" in present
+            else np.zeros(n, dtype=np.float32)
+        )
+        tot_lost = army_lost + np.maximum(0.0, -w_delta) * 50.0
+        workers = raw_col("workers", 12.0)
+        t_sec = raw_col("game_seconds", 0.0)
+        est_eco = np.maximum(1500.0, workers * 45.0 * (t_sec / 60.0) + 600.0)
+        out[:, f_idx["loss_share"]] = np.clip(tot_lost / est_eco, 0.0, 3.0)
+
+    if "fog_blindness" in f_idx and "fog_blindness" not in present:
+        unseen = raw_col("enemy_army_unseen_seconds", 0.0)
+        out[:, f_idx["fog_blindness"]] = np.clip(unseen / 90.0, 0.0, 1.0)
+
     return np.clip(out, 0.0, 3.0)
 
 

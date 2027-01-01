@@ -346,12 +346,15 @@ class Hunt:
         now: float = 0.0,
         guns: Sequence[tuple[float, float]] = (),
         taken: Iterable[tuple[float, float]] = (),
+        priority_structures: Sequence[tuple[float, float]] = (),
     ) -> tuple[float, float]:
         if structures:
             self.goal = None
+            prio = set(priority_structures)
 
             def cost(p: tuple[float, float]) -> float:
-                return _dist(p, army) + GUN_DETOUR * sum(_dist(p, g) < GUN_COVER for g in guns)
+                bonus = 16.0 if p in prio else 0.0
+                return _dist(p, army) + GUN_DETOUR * sum(_dist(p, g) < GUN_COVER for g in guns) - bonus
 
             return min(structures, key=lambda p: (cost(p), p))
         spots = search_spots(enemy_start, expansions)
@@ -405,10 +408,12 @@ class Sweep:
         expansions: Sequence[tuple[float, float]],
         now: float,
         taken: Iterable[tuple[float, float]] = (),
+        extra_targets: Sequence[tuple[float, float]] = (),
     ) -> dict[int, tuple[float, float]]:
         """Where each sweeping unit goes. ``positions`` are the units that may
         be sent, by tag; at most ``spare`` of them are. ``taken`` is where the
-        army itself is going."""
+        army itself is going. ``extra_targets`` lets multi-prong mop-up hit
+        secondary known enemy bases simultaneously while also scanning fog."""
         self._tours = {t: v for t, v in self._tours.items() if t in positions}
         size = min(self.size, spare)
         for tag in sorted(t for t in positions if t not in self._tours):
@@ -417,8 +422,20 @@ class Sweep:
             self._tours[tag] = Hunt(arrive_radius=5.0, lookout=self.lookout)
         taken = set(taken)
         out = {}
+        # Reserve up to half of the sweepers for distant secondary enemy bases if any exist
+        secondary = [
+            p for p in extra_targets
+            if all(_dist(p, t) > 12.0 for t in taken)
+        ]
+        sec_idx = 0
         for tag, tour in self._tours.items():
             others = {h.goal for t, h in self._tours.items() if t != tag and h.goal is not None}
+            if sec_idx < len(secondary) and len(out) % 2 == 0:
+                target = secondary[sec_idx]
+                sec_idx += 1
+                tour.goal = target
+                out[tag] = target
+                continue
             out[tag] = tour.target(
                 positions[tag], (), enemy_start, expansions, now, taken=taken | others
             )

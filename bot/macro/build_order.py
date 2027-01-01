@@ -1443,8 +1443,8 @@ class MacroPlanner:
         if total_bases >= 2 and s.barracks >= 3 and stim_started and not self.is_mech:
             if s.game_seconds >= cfg.engineering_bay_seconds:
                 bay_target = 2 if s.bases >= 3 else 1
-        if (s.cloak_tech_seen or self.air_threat(s)) and s.barracks >= 2:
-            # Turrets need it, and the scans will not last.
+        if (s.cloak_tech_seen or self.air_threat(s)) and (s.barracks >= 1 or s.factories >= 1):
+            # Turrets need it, and the scans will not last (works for both Bio and 1-Rax Mech!).
             bay_target = max(bay_target, 1)
         if bays < bay_target:
             want(Intent.BUILD_ENGINEERING_BAY)
@@ -1511,20 +1511,24 @@ class MacroPlanner:
         prey_floor = 2.0 if self.is_mech else 4.0
         seen = min(self.cfg.max_vikings, 2 + int(prey // 3)) if prey >= prey_floor else 0
         if self.orders.air == "none":
-            return 0
+            # Safety floor: protect Mech (or Bio once >=2 Medivacs are out) against live Banshees/BCs/Colossi.
+            return seen if (self.is_mech or s.medivacs >= 2) else 0
         if self.orders.air == "vikings":
-            return SOME_VIKINGS
+            return max(seen, SOME_VIKINGS)
         if self.orders.air == "fleet":
             return max(seen, 2 * SOME_VIKINGS)
-        unasked = self.cfg.min_vikings if s.factories >= 2 else 0
+        mech_vision = 2 if (self.is_mech and s.starports >= 1) else 0
+        unasked = max(self.cfg.min_vikings if s.factories >= 2 else 0, mech_vision)
         return max(seen, unasked, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
     def _plan_starports(self, s: MacroState, want) -> None:
         idle = s.starports_idle
-        # The first Medivac, and any Vikings, come before a Raven.
-        spare = self.is_mech or s.medivacs >= 1
-        raven_target = max(self.cfg.max_ravens, 1 if s.cloak_tech_seen else 0)
-        if s.ravens < raven_target and spare and self.viking_target(s) <= s.vikings:
+        # In Bio, never lock our single Starport onto a TechLab/Raven before core Medivacs are out;
+        # in Mech, build 1 Raven on cloak_tech_seen once at least 2 Vikings (or target) are up.
+        spare = self.is_mech or (s.medivacs >= 3 and s.starports >= 2)
+        raven_target = max(self.cfg.max_ravens, 1 if (s.cloak_tech_seen and spare) else 0)
+        viking_gate = min(2, self.viking_target(s)) if s.cloak_tech_seen else self.viking_target(s)
+        if s.ravens < raven_target and viking_gate <= s.vikings:
             if s.starports_techlab_idle and want(Intent.TRAIN_RAVEN):
                 idle -= 1
             elif not s.starport_techlabs and s.starports_bare_idle and want(Intent.BUILD_STARPORT_TECHLAB):

@@ -1147,7 +1147,7 @@ class TerranHybridBot(BotAI):
             (r is Role.MAIN and u.tag not in guard for r, u in zip(roles, units)),
             dtype=bool, count=len(units),
         )
-        sweeping = self._sweep(units, xy, main)
+        sweeping = self._sweep(units, xy, main, state)
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main])
         centre_point = Point2(centre)
@@ -1201,11 +1201,19 @@ class TerranHybridBot(BotAI):
             else:
                 self._march(unit, rally, attack=True)
 
-    def _sweep(self, units, xy, main) -> dict[int, tuple[float, float]]:
-        """Units to send looking for the last enemy buildings, and where to."""
+    def _sweep(self, units, xy, main, state=None) -> dict[int, tuple[float, float]]:
+        """Units to send looking for remaining enemy buildings, and where to.
+
+        Activates both when no enemy structures are visible AND early during
+        overwhelming ``unopposed()`` mop-up so multi-prong squads wipe hidden
+        or secondary enemy expansions in parallel instead of slow 1-by-1 cleanup.
+        """
         start = self.enemy_start_locations[0]
         looked = self.lookout.seen((start.x, start.y)) > 0.0
-        if self.enemy_structures or not looked or self._expansions is None:
+        mop_up = state is not None and unopposed(
+            state.army_supply, state.enemy_army_supply_known, self._broke_in
+        )
+        if (self.enemy_structures and not mop_up) or not looked or self._expansions is None:
             self.sweep.reset()
             return {}
         quick = {
@@ -1213,9 +1221,18 @@ class TerranHybridBot(BotAI):
             for i, u in enumerate(units)
             if (main[i] or u.tag in self.sweep) and u.type_id in SWEEPERS
         }
+        extra = [
+            (s.position.x, s.position.y)
+            for s in self.enemy_structures
+            if s.type_id in {
+                UnitTypeId.COMMANDCENTER, UnitTypeId.ORBITALCOMMAND, UnitTypeId.PLANETARYFORTRESS,
+                UnitTypeId.NEXUS, UnitTypeId.HATCHERY, UnitTypeId.LAIR, UnitTypeId.HIVE,
+            }
+        ] if mop_up else ()
         return self.sweep.targets(
             quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time),
             taken=() if self.hunt.goal is None else (self.hunt.goal,),
+            extra_targets=extra,
         )
 
     def _look_out(self) -> None:
@@ -1323,15 +1340,26 @@ class TerranHybridBot(BotAI):
         return np.hypot(delta[..., 0], delta[..., 1]).min(axis=1) < HOME_RADIUS
 
     def _attack_target(self, army_centre: tuple[float, float]) -> Point2:
-        """Nearest known enemy building; once none is left, tour the bases."""
+        """Nearest known enemy building (preferring townhalls/production over stray
+        pylons/depots); once none is left, tour the bases."""
         if self._expansions is None:
             self._expansions = [(p.x, p.y) for p in self.expansion_locations_list]
         start = self.enemy_start_locations[0]
         structures = [(s.position.x, s.position.y) for s in self.enemy_structures]
+        priority = [
+            (s.position.x, s.position.y)
+            for s in self.enemy_structures
+            if s.type_id in {
+                UnitTypeId.COMMANDCENTER, UnitTypeId.ORBITALCOMMAND, UnitTypeId.PLANETARYFORTRESS,
+                UnitTypeId.NEXUS, UnitTypeId.HATCHERY, UnitTypeId.LAIR, UnitTypeId.HIVE,
+                UnitTypeId.BARRACKS, UnitTypeId.FACTORY, UnitTypeId.STARPORT,
+                UnitTypeId.GATEWAY, UnitTypeId.WARPGATE, UnitTypeId.ROBOTICSFACILITY, UnitTypeId.STARGATE,
+            }
+        ]
         return Point2(
             self.hunt.target(
                 army_centre, structures, (start.x, start.y), self._expansions, float(self.time),
-                self.guns.spots,
+                self.guns.spots, priority_structures=priority,
             )
         )
 

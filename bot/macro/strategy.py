@@ -103,6 +103,7 @@ FEATURES: tuple[str, ...] = (
     *(f"arch_{a.lower()}" for a in ARCHETYPES),
     "net_trade_total", "trade_efficiency", "production_capacity",
     *(f"rule_{head}_{o}" for head in _TAIL_ADVICE_HEADS for o in HEADS[head][1:]),
+    "loss_share", "fog_blindness",
 )
 """New ones go at the end; models and games from before them can go on."""
 
@@ -190,6 +191,11 @@ def features(
     row += [
         float(advice.get(head) == o)
         for head in _TAIL_ADVICE_HEADS for o in HEADS[head][1:]
+    ]
+    est_eco = max(1500.0, float(s.workers) * 45.0 * (float(s.game_seconds) / 60.0) + 600.0)
+    row += [
+        total_lost / est_eco,
+        min(1.0, float(s.enemy_army_unseen_seconds) / 90.0),
     ]
     return np.clip(np.array(row, dtype=np.float32), 0.0, 3.0)
 

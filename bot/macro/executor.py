@@ -25,7 +25,7 @@ from sc2.position import Point2
 
 from bot.macro import mining, placement
 from bot.macro.bases import Site, rank_sites
-from bot.tactics.drop import edge_route
+from bot.tactics.drop import edge_route, stealth_route
 from bot.macro.build_order import Intent, MacroState
 from bot.macro.evacuate import Evacuation
 from bot.macro.repair import Damaged, assign
@@ -1258,13 +1258,21 @@ class MacroExecutor:
         if not free:
             return []
         paths = await b.client.query_pathings([[b.game_info.player_start_location, p] for p in free])
-        return rank_sites(
-            [
-                Site(p.x, p.y, d, b.mineral_field.closer_than(10.0, p).amount)
-                for p, d in zip(free, paths) if d
-            ],
-            self._enemy_spots(), self._base_tries, float(b.time),
-        )
+        enemy_start = b.enemy_start_locations[0] if b.enemy_start_locations else b.game_info.map_center
+        sites: list[Site] = []
+        for p, d in zip(free, paths):
+            if not d:
+                continue
+            near_m = b.mineral_field.closer_than(10.0, p)
+            is_rich = any("RICH" in m.type_id.name.upper() for m in near_m)
+            sites.append(
+                Site(
+                    p.x, p.y, d, near_m.amount,
+                    enemy_dist=float(p.distance_to(enemy_start)),
+                    rich=is_rich,
+                )
+            )
+        return rank_sites(sites, self._enemy_spots(), self._base_tries, float(b.time))
 
     def _enemy_spots(self) -> list[tuple[float, float]]:
         b = self.bot
@@ -1500,11 +1508,13 @@ class MacroExecutor:
             if w.tag in busy:
                 continue
             if not w.orders or (empty_gas and w.order_target in empty_gas):
+                target_m = self._pick_best_mineral(w, halls, edges, fallback_minerals)
                 if getattr(w, "is_carrying_resource", False):
                     w.return_resource()
-                elif fallback_minerals:
-                    at = (w.position.x, w.position.y)
-                    w.gather(min(fallback_minerals, key=lambda m: math.dist(at, (m.position.x, m.position.y))))
+                    if target_m is not None:
+                        w.gather(target_m, queue=True)
+                elif target_m is not None:
+                    w.gather(target_m)
                 continue
             if len(w.orders) != 1:
                 continue
@@ -1520,6 +1530,43 @@ class MacroExecutor:
             if spot is not None:
                 w.move(Point2(spot))
                 w.smart(goal, queue=True)
+
+    @staticmethod
+    def _pick_best_mineral(worker, halls: list, edges: dict, fallback_minerals: list):
+        """Pick a mineral patch at the most under-saturated ready townhall
+        (preferring closer ones on ties) so woken idle SCVs fill 3rd/4th bases
+        instead of piling onto an oversaturated Main."""
+        if not fallback_minerals:
+            return None
+        under = [
+            th for _, th in halls
+            if getattr(th, "ideal_harvesters", 0) > 0
+            and getattr(th, "assigned_harvesters", 0) < getattr(th, "ideal_harvesters", 0)
+        ]
+        if under:
+            at = (worker.position.x, worker.position.y)
+            best_th = min(
+                under,
+                key=lambda th: (
+                    th.assigned_harvesters - th.ideal_harvesters,
+                    math.dist(at, (th.position.x, th.position.y)),
+                ),
+            )
+            bx, by = best_th.position.x, best_th.position.y
+            near = [
+                m for _, m in edges.values()
+                if math.hypot(m.position.x - bx, m.position.y - by) < 10.0
+            ]
+            if near:
+                return max(
+                    near,
+                    key=lambda m: (
+                        getattr(m, "mineral_contents", 0),
+                        -math.hypot(m.position.x - bx, m.position.y - by),
+                    ),
+                )
+        at = (worker.position.x, worker.position.y)
+        return min(fallback_minerals, key=lambda m: math.dist(at, (m.position.x, m.position.y)))
 
     def _mining_edges(self, halls: list) -> dict:
         """For each mineral field at a base of ours, where to run and the field.
@@ -1867,6 +1914,25 @@ class MacroExecutor:
             return
         u = alive[self._map_scout]
         now = float(self.bot.time)
+        # Scout survival micro: if an armed enemy unit gets within 10.5 tiles,
+        # kite away immediately to preserve the scout and mark the spot scouted.
+        threats = [
+            e for e in self.bot.enemy_units
+            if not e.is_snapshot and e.can_be_attacked and (e.can_attack_ground or e.type_id in {U.BANELING, U.ZEALOT})
+            and u.distance_to(e) < 10.5
+        ]
+        if threats:
+            if self._map_scout_goal is not None:
+                lookout.mark(self._map_scout_goal, now)
+                self._map_scout_goal = None
+            tx = sum(e.position.x for e in threats) / len(threats)
+            ty = sum(e.position.y for e in threats) / len(threats)
+            away = u.position.towards(Point2((tx, ty)), -8.0)
+            if self._walkable((away.x, away.y)):
+                u.move(away)
+            else:
+                u.move(self.bot.start_location)
+            return
         halls = [th.position for th in self.bot.townhalls]
         spots = [
             p for p in expansions
@@ -1905,10 +1971,17 @@ class MacroExecutor:
                 )
             )
             if area is not None and want_flank:
-                pts = edge_route(
+                hazards = self._enemy_spots()
+                if self.bot.enemy_start_locations:
+                    es = self.bot.enemy_start_locations[0]
+                    hazards.append((es.x, es.y))
+                if self.enemy_natural is not None:
+                    hazards.append((self.enemy_natural.x, self.enemy_natural.y))
+                pts = stealth_route(
                     (u.position.x, u.position.y),
                     self._map_scout_goal,
                     (area.x, area.y, area.x + area.width, area.y + area.height),
+                    hazards=hazards,
                 )
                 self._map_scout_route = Route(pts, arrive=5.0, limit=22.0, first_limit=30.0)
                 self._map_scout_limit = 45.0
@@ -2099,6 +2172,9 @@ class MacroExecutor:
         workers = {w.tag: w for w in b.workers}
         self._crew &= set(workers)
         if b.minerals < 25:
+            if self._repairing:
+                self._stand_down(workers, [t for t in self._repairing if t not in self._crew])
+                self._repairing = {}
             return
         halls = b.townhalls.ready
         armed = [e for e in b.enemy_units if not e.is_structure and e.type_id not in _ENEMY_WORKERS]
