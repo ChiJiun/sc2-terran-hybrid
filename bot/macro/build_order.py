@@ -1418,7 +1418,18 @@ class MacroPlanner:
     def _plan_factories(self, s: MacroState, want) -> None:
         """Add-ons, then Thors, Tanks and Hellions. Nothing without ``max_tanks``."""
         cfg = self.cfg
-        if not cfg.max_tanks:
+        c = s.enemy_composition
+        heavy_ground = (
+            not self.is_mech
+            and s.game_seconds >= 390.0
+            and s.starports >= 1
+            and s.vespene >= 150
+            and c.viking_prey < 2.0
+            and (c.total - c.air) >= 20.0
+            and c.air < 0.4 * max(c.total, 1.0)
+        )
+        max_tanks = cfg.max_tanks if cfg.max_tanks else (4 if heavy_ground else 0)
+        if not max_tanks:
             return
         techlabs, reactors = s.factory_techlabs, s.factory_reactors
         for _ in range(s.factories_bare_idle):
@@ -1432,18 +1443,17 @@ class MacroPlanner:
                     break
                 techlabs += 1
 
-        c = s.enemy_composition
         flying = c.total >= 8.0 and c.air / c.total > cfg.tank_air_limit
         tanks, thors = s.tanks, s.thors
         for _ in range(s.factory_techlab_slots_free):
             thor = (
                 self.is_mech and s.armories >= 1 and thors < cfg.thors_max
-                and (flying or tanks >= cfg.max_tanks or thors < tanks // cfg.tanks_per_thor)
+                and (flying or tanks >= max_tanks or thors < tanks // cfg.tanks_per_thor)
             )
             if thor:
                 want(Intent.TRAIN_THOR)
                 thors += 1
-            elif tanks < cfg.max_tanks and not flying:
+            elif tanks < max_tanks and not flying:
                 want(Intent.TRAIN_TANK)
                 tanks += 1
         for _ in range(min(s.factory_reactor_slots_free, cfg.hellions_max - s.hellions)):
