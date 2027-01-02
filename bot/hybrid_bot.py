@@ -338,7 +338,13 @@ class TerranHybridBot(BotAI):
                 print("MICRO: no policy found, falling back to scripted micro")
                 self.micro_mode = "scripted"
             else:
-                print(f"MICRO: rl policy loaded ({self.policy.size_bytes / 1024:.0f} KiB)")
+                if getattr(self.policy, "action_dim", 0) >= 15 and not self.realtime:
+                    # Enable 2-frame (11.2 Hz / 89 ms) combat-only micro loop for NO_OP policies.
+                    self.fight_frames = min(self.fight_frames, 2)
+                print(
+                    f"MICRO: rl policy loaded ({self.policy.size_bytes / 1024:.0f} KiB, "
+                    f"obs={self.policy.obs_dim}, act={self.policy.action_dim}, fight_frames={self.fight_frames})"
+                )
         else:
             print("MICRO: scripted")
 
@@ -640,6 +646,7 @@ class TerranHybridBot(BotAI):
         """
         self._crafting.clear()
         self._micro_units.clear()
+        self._micro_support = 0.0
         army = self.units.of_type(ARMY_UNITS).ready
         if self.raider.active:
             army = army.tags_not_in(self.raider.marines)
@@ -659,6 +666,8 @@ class TerranHybridBot(BotAI):
                 self._lead_vikings(as_xy([]), np.zeros(0, dtype=bool))
             if state.ravens:
                 self._lead_ravens(as_xy([]), np.zeros(0, dtype=bool))
+            if state.liberators or state.battlecruisers or state.ghosts or state.widowmines:
+                self._lead_specialists(as_xy([]), np.zeros(0, dtype=bool))
             return
 
         units = list(army)
@@ -719,7 +728,8 @@ class TerranHybridBot(BotAI):
                     self._march(unit, target.position, attack=True, arrived=0.0)
             elif fighters:
                 self._micro_units.update(u.tag for u in fighters)
-                self._micro_support = army_supply(vehicles) if vehicles else 0.0
+                non_neural_v = [v for v in vehicles if v.type_id != UnitTypeId.HELLION]
+                self._micro_support = army_supply(non_neural_v) if non_neural_v else 0.0
                 actions = self._decide(fighters, enemies, state, support=self._micro_support)
                 self.dispatcher.dispatch(fighters, actions, enemies, rally_point=rally)
             for unit in in_battle:
@@ -749,42 +759,61 @@ class TerranHybridBot(BotAI):
     def _lead_specialists(self, xy: np.ndarray, fighting: np.ndarray) -> None:
         """Core combat abilities for newly unlocked Terran tech-tree units:
         Liberator siege/unsiege, Battlecruiser Yamato + Tactical Jump rescue,
-        Ghost EMP, and Widow Mine burrow."""
+        Ghost EMP, and Widow Mine burrow/unburrow."""
         home = self._rally_point()
         dest = Point2(support_point(xy, fighting, (home.x, home.y)))
         threats = self._threats()
         ground_foes = [e for e in threats if not e.is_flying]
         for lib in self.units.of_type(UnitTypeId.LIBERATOR):
-            near = [e for e in ground_foes if lib.distance_to(e) <= 10.0]
+            if lib.orders and lib.orders[0].ability.exact_id == AbilityId.MORPH_LIBERATORAGMODE:
+                continue
+            near = [
+                e for e in ground_foes
+                if lib.distance_to(e) <= 8.5 and self.in_pathing_grid(e.position)
+            ]
             if near:
                 target = min(near, key=lambda e: lib.distance_to(e))
                 lib(AbilityId.MORPH_LIBERATORAGMODE, target.position)
             else:
                 self._march(lib, dest, attack=True, arrived=MEDIVAC_ARRIVED)
         for lib in self.units.of_type(UnitTypeId.LIBERATORAG):
+            if lib.orders and lib.orders[0].ability.exact_id == AbilityId.MORPH_LIBERATORAAMODE:
+                continue
             if not any(lib.distance_to(e) <= 12.0 for e in ground_foes):
                 lib(AbilityId.MORPH_LIBERATORAAMODE)
         for bc in self.units.of_type(UnitTypeId.BATTLECRUISER):
+            if bc.orders and bc.orders[0].ability.exact_id in (
+                AbilityId.EFFECT_TACTICALJUMP, AbilityId.EFFECT_YAMATOGUN,
+            ):
+                continue
             if bc.health_percentage < 0.35:
                 bc(AbilityId.EFFECT_TACTICALJUMP, home)
+                self._march(bc, home, attack=False)
                 continue
             near = [e for e in threats if bc.distance_to(e) <= 10.0]
             if near:
                 big = max(near, key=lambda e: e.health + e.shield)
-                bc(AbilityId.EFFECT_YAMATOGUN, big)
+                if big.health + big.shield >= 120.0:
+                    bc(AbilityId.EFFECT_YAMATOGUN, big)
+                bc.attack(big)
             else:
                 self._march(bc, dest, attack=True, arrived=MEDIVAC_ARRIVED)
         for ghost in self.units.of_type(UnitTypeId.GHOST):
+            if ghost.orders and ghost.orders[0].ability.exact_id == AbilityId.EMP_EMP:
+                continue
             near = [e for e in threats if ghost.distance_to(e) <= 10.0 and (e.shield > 30 or e.energy > 50)]
             if near and ghost.energy >= 75:
                 ghost(AbilityId.EMP_EMP, near[0].position)
-            elif threats:
+            else:
                 self._march(ghost, dest, attack=True, arrived=MEDIVAC_ARRIVED)
         for mine in self.units.of_type(UnitTypeId.WIDOWMINE):
             if any(mine.distance_to(e) <= 7.0 for e in threats):
                 mine(AbilityId.BURROWDOWN_WIDOWMINE)
             else:
                 self._march(mine, dest, attack=False, arrived=MEDIVAC_ARRIVED)
+        for mine in self.units.of_type(UnitTypeId.WIDOWMINEBURROWED):
+            if not any(mine.distance_to(e) <= 12.0 for e in threats):
+                mine(AbilityId.BURROWUP_WIDOWMINE)
 
     def _dig_tanks(self, units, xy, threats, enemy_xy, at_home, rally: Point2) -> set[int]:
         """Siege and unsiege. Returns the Tanks that take no other order now:
@@ -992,7 +1021,7 @@ class TerranHybridBot(BotAI):
             in_bounds=self._in_playable_area,
         )
         if order.target is not None:
-            if unit.order_target != order.target.tag:
+            if not (getattr(unit, "is_attacking", False) and unit.order_target == order.target.tag):
                 unit.attack(order.target)
         elif order.spot is not None:
             spot, going = Point2(order.spot), unit.order_target
@@ -1024,8 +1053,17 @@ class TerranHybridBot(BotAI):
         if not units:
             return
         enemies = [e for e, near in zip(threats, seen) if near]
-        actions = self._decide(units, enemies, state, support=self._micro_support)
-        self.dispatcher.dispatch(units, actions, enemies, rally_point=self._rally_point())
+        rally = self._rally_point()
+        hellions = [u for u in units if getattr(u, "type_id", None) == UnitTypeId.HELLION]
+        bio = [u for u in units if getattr(u, "type_id", None) != UnitTypeId.HELLION]
+        if bio:
+            actions = self._decide(bio, enemies, state, support=self._micro_support)
+            self.dispatcher.dispatch(bio, actions, enemies, rally_point=rally)
+        if hellions:
+            ground_enemies = [e for e in enemies if not getattr(e, "is_flying", False)]
+            if ground_enemies:
+                actions = self._decide(hellions, ground_enemies, state, support=0.0)
+                self.dispatcher.dispatch(hellions, actions, ground_enemies, rally_point=rally)
 
     def _keep_crafting(self) -> None:
         """Between two micro steps: whoever was in a fight goes on with it."""
@@ -1251,7 +1289,10 @@ class TerranHybridBot(BotAI):
         main &= np.fromiter((u.tag not in sweeping for u in units), dtype=bool, count=len(units))
         centre, spread = centre_and_spread(xy[main] if main.any() else xy)
         centre_point = Point2(centre)
-        if centre_point.distance_to(self.enemy_start_locations[0]) < ENEMY_MAIN_RADIUS:
+        enemy_start = self.enemy_start_locations[0]
+        if centre_point.distance_to(enemy_start) < ENEMY_MAIN_RADIUS or any(
+            u.distance_to(enemy_start) < ENEMY_MAIN_RADIUS for u, m in zip(units, main) if m
+        ):
             self._broke_in = True
         main_fighting = fighting & main
         if dug_in:
@@ -1259,13 +1300,14 @@ class TerranHybridBot(BotAI):
             main_fighting &= np.fromiter(
                 (u.tag not in dug_in for u in units), dtype=bool, count=len(units)
             )
+        mop_up = unopposed(state.army_supply, state.enemy_army_supply_known, self._broke_in)
         if main_fighting.any():
             # Part of the main body is in a fight: the rest closes on it
             # rather than walking past towards the objective.
             self.regroup.reset()
             battle, _ = centre_and_spread(xy[main_fighting])
             main_goal = Point2(battle)
-        elif unopposed(state.army_supply, state.enemy_army_supply_known, self._broke_in):
+        elif mop_up:
             self.regroup.reset()
             main_goal = self._attack_target(centre)
         elif self.regroup.update(spread, float(self.time)):
@@ -1274,7 +1316,7 @@ class TerranHybridBot(BotAI):
             main_goal = self._attack_target(centre)
 
         escort_goal = main_goal
-        if self.planner.cfg.tank_pace and not main_fighting.any():
+        if self.planner.cfg.tank_pace and not main_fighting.any() and not mop_up:
             tanks = np.fromiter((u.type_id in TANKS for u in units), dtype=bool, count=len(units))
             if (tanks & main).sum() >= TANKS_TO_WAIT_FOR:
                 spot = Point2(ahead_of_tanks(xy[tanks & main], tuple(main_goal)))
@@ -1338,6 +1380,7 @@ class TerranHybridBot(BotAI):
             quick, sweep_quota, (start.x, start.y), self._expansions, float(self.time),
             taken=() if self.hunt.goal is None else (self.hunt.goal,),
             extra_targets=extra,
+            max_size=sweep_quota if mop_up else None,
         )
 
     def _look_out(self) -> None:
@@ -1450,10 +1493,14 @@ class TerranHybridBot(BotAI):
         if self._expansions is None:
             self._expansions = [(p.x, p.y) for p in self.expansion_locations_list]
         start = self.enemy_start_locations[0]
-        structures = [(s.position.x, s.position.y) for s in self.enemy_structures]
+        reachable = [
+            s for s in self.enemy_structures
+            if not (getattr(s, "is_flying", False) and not self.in_pathing_grid(s.position))
+        ] or list(self.enemy_structures)
+        structures = [(s.position.x, s.position.y) for s in reachable]
         priority = [
             (s.position.x, s.position.y)
-            for s in self.enemy_structures
+            for s in reachable
             if s.type_id in {
                 UnitTypeId.COMMANDCENTER, UnitTypeId.ORBITALCOMMAND, UnitTypeId.PLANETARYFORTRESS,
                 UnitTypeId.NEXUS, UnitTypeId.HATCHERY, UnitTypeId.LAIR, UnitTypeId.HIVE,

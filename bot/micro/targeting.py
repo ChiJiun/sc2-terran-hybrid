@@ -170,11 +170,8 @@ def best_target(unit, enemies: Iterable[UnitView]) -> Optional[UnitView]:
     """The enemy in reach most worth shooting, else the nearest one it can hit."""
     best, best_key = None, None
     near, near_key = None, None
-    any_near, any_key = None, None
     for e in enemies:
         d = _dist(unit, e)
-        if any_key is None or (d, e.tag) < any_key:
-            any_near, any_key = e, (d, e.tag)
         gain = worth(unit, e)
         if gain <= 0.0:
             continue
@@ -184,7 +181,7 @@ def best_target(unit, enemies: Iterable[UnitView]) -> Optional[UnitView]:
             key = (-gain, e.tag)
             if best_key is None or key < best_key:
                 best, best_key = e, key
-    return best or near or any_near
+    return best or near
 
 
 def sharpen(

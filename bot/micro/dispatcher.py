@@ -110,7 +110,11 @@ class MicroDispatcher:
             self.orders_skipped += 1
             return
         target_tag = getattr(target, "tag", None)
-        if target_tag is not None and getattr(unit, "order_target", None) == target_tag:
+        if (
+            target_tag is not None
+            and getattr(unit, "is_attacking", False)
+            and getattr(unit, "order_target", None) == target_tag
+        ):
             # Already attacking this exact target: skip re-issuing to avoid
             # resetting attack windup at high decision frequencies.
             self.orders_skipped += 1
@@ -141,17 +145,13 @@ class MicroDispatcher:
         all_e = list(enemies)
         uname = getattr(getattr(unit, "type_id", None), "name", "").upper()
         if uname == "VIKINGFIGHTER":
-            air_or_col = [
+            return [
                 e for e in all_e
                 if getattr(e, "is_flying", False)
                 or getattr(getattr(e, "type_id", None), "name", "").upper() == "COLOSSUS"
             ]
-            if air_or_col:
-                return air_or_col
         if not getattr(unit, "can_attack_air", True):
-            ground = [e for e in all_e if not getattr(e, "is_flying", False)]
-            if ground:
-                return ground
+            return [e for e in all_e if not getattr(e, "is_flying", False)]
         return all_e
 
     @classmethod

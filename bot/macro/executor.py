@@ -84,6 +84,11 @@ VEHICLES = {
     U.THOR: 6.0, U.THORAP: 6.0,
 }
 """Our Factory units and their supply."""
+_EXTRA_ARMY_SUPPLY = {
+    U.REAPER: 1.0, U.GHOST: 2.0, U.WIDOWMINE: 2.0, U.WIDOWMINEBURROWED: 2.0,
+    U.CYCLONE: 3.0, U.LIBERATOR: 3.0, U.LIBERATORAG: 3.0, U.BANSHEE: 3.0,
+    U.BATTLECRUISER: 6.0,
+}
 _VEHICLE_KIND = {
     U.SIEGETANK: "tanks", U.SIEGETANKSIEGED: "tanks", U.HELLION: "hellions",
     U.HELLIONTANK: "hellions", U.THOR: "thors", U.THORAP: "thors",
@@ -394,6 +399,7 @@ class MacroExecutor:
         marines = marauders = 0
         vehicles: Counter = Counter()
         vehicle_supply = 0.0
+        extra_army_supply = 0.0
         build_orders: Counter = Counter()
         army: list = []
         hurt: list = []
@@ -423,6 +429,9 @@ class MacroExecutor:
             elif kind_id in VEHICLES:
                 vehicles[_VEHICLE_KIND[kind_id]] += 1
                 vehicle_supply += VEHICLES[kind_id]
+                army.append(u)
+            elif kind_id in _EXTRA_ARMY_SUPPLY:
+                extra_army_supply += _EXTRA_ARMY_SUPPLY[kind_id]
                 army.append(u)
             elif kind_id == U.SCV and not u.is_idle:
                 for o in u.orders:
@@ -457,8 +466,11 @@ class MacroExecutor:
 
         factory_mix = self._read_factories(factories_ready, addon_ready, vehicles)
         self._port_free, self._port_kind = {}, {}
-        port_techlabs = port_reactors_pending = 0
+        port_techlabs = port_reactors_pending = liberators_pending = 0
         for port in ports_ready:
+            for order in port.orders:
+                if "LIBERATOR" in order.ability.exact_id.name:
+                    liberators_pending += 1
             lab = port.has_techlab
             port_techlabs += lab
             unfinished = port.add_on_tag and port.add_on_tag not in addon_ready
@@ -538,7 +550,7 @@ class MacroExecutor:
             ghosts=b.units(U.GHOST).amount,
             widowmines=b.units({U.WIDOWMINE, U.WIDOWMINEBURROWED}).amount,
             cyclones=b.units(U.CYCLONE).amount,
-            liberators=b.units({U.LIBERATOR, U.LIBERATORAG}).amount,
+            liberators=b.units({U.LIBERATOR, U.LIBERATORAG}).amount + liberators_pending,
             banshees=b.units(U.BANSHEE).amount,
             battlecruisers=b.units(U.BATTLECRUISER).amount,
             can_drop=b.raider.can_start(),
@@ -560,7 +572,7 @@ class MacroExecutor:
             ),
             worker_delta=self._sliding_delta(self._worker_history, float(b.time), float(b.workers.amount)),
             army_delta=self._sliding_delta(
-                self._army_history, float(b.time), marines * 1.0 + marauders * 2.0 + vehicle_supply
+                self._army_history, float(b.time), marines * 1.0 + marauders * 2.0 + vehicle_supply + extra_army_supply
             ),
             enemy_army_delta=self._sliding_delta(self._enemy_army_history, float(b.time), known),
             engineering_bays=ready[U.ENGINEERINGBAY],
@@ -581,7 +593,7 @@ class MacroExecutor:
             bunkers_pending=self._pending(U.BUNKER),
             missile_turrets=ready[U.MISSILETURRET],
             missile_turrets_pending=self._pending(U.MISSILETURRET),
-            army_supply=marines * 1.0 + marauders * 2.0 + vehicle_supply,
+            army_supply=marines * 1.0 + marauders * 2.0 + vehicle_supply + extra_army_supply,
             garrison_supply=float(sum(s.cargo_used for s in b.structures(U.BUNKER).ready)),
             enemy_army_supply_seen=float(self.enemy_army_supply()),
             enemy_army_supply_known=known,
@@ -1126,7 +1138,7 @@ class MacroExecutor:
         elif intent is Intent.UPGRADE_PLANETARY:
             for cc in b.structures(U.COMMANDCENTER).ready.idle:
                 if cc.tag not in self._claimed and b.can_afford(U.PLANETARYFORTRESS):
-                    cc(AbilityId.UPGRADETOPLANETARYFORTRESS_PLANETARYFORTRESS)
+                    cc(AbilityId.UPGRADETOPLANETARYFORTRESS_PLANETARYFORTRESS, subtract_cost=True)
                     self._claimed.add(cc.tag)
                     break
 
@@ -1496,7 +1508,10 @@ class MacroExecutor:
         # 2. Fill under-assigned (<3/3) refineries from mineral miners (incl. hurried ones)
         miners = [
             w for w in b.workers
-            if w.tag not in busy and self._targets_any(w, fields) and not w.is_carrying_resource
+            if w.tag not in busy
+            and not getattr(w, "is_constructing_scv", False)
+            and self._targets_any(w, fields)
+            and not w.is_carrying_resource
         ]
         capped_gas = sum(min(3, g.assigned_harvesters) for g in b.gas_buildings)
         spare = b.workers.amount - capped_gas - _ON_MINERALS_FIRST
@@ -2218,6 +2233,11 @@ class MacroExecutor:
         """SCVs repair what is damaged near our bases, and a few of them go
         along with the vehicles. Off unless ``repairs`` or ``crew_wanted``."""
         if not self.repairs and self.crew_wanted <= 0:
+            if self._repairing or self._crew:
+                workers = {w.tag: w for w in self.bot.workers}
+                self._stand_down(workers, list(set(self._repairing) | self._crew))
+                self._repairing = {}
+                self._crew = set()
             return
         b = self.bot
         workers = {w.tag: w for w in b.workers}

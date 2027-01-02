@@ -1432,6 +1432,7 @@ class MacroPlanner:
         if not max_tanks:
             return
         techlabs, reactors = s.factory_techlabs, s.factory_reactors
+        reserve_tank = bool(cfg.max_tanks)
         for _ in range(s.factories_bare_idle):
             # Every third Factory makes Hellions, which cost no gas.
             if self.is_mech and techlabs >= 2 * (reactors + 1):
@@ -1439,7 +1440,7 @@ class MacroPlanner:
                     break
                 reactors += 1
             else:
-                if not want(Intent.BUILD_FACTORY_TECHLAB):
+                if not want(Intent.BUILD_FACTORY_TECHLAB, reserve=reserve_tank):
                     break
                 techlabs += 1
 
@@ -1454,7 +1455,7 @@ class MacroPlanner:
                 want(Intent.TRAIN_THOR)
                 thors += 1
             elif tanks < max_tanks and not flying:
-                want(Intent.TRAIN_TANK)
+                want(Intent.TRAIN_TANK, reserve=reserve_tank)
                 tanks += 1
         for _ in range(min(s.factory_reactor_slots_free, cfg.hellions_max - s.hellions)):
             if not want(Intent.TRAIN_HELLION, reserve=False):
@@ -1621,7 +1622,7 @@ class MacroPlanner:
         """Vikings first, but every third ship a Medivac: against a fleet that
         keeps killing Vikings, "Vikings before Medivacs" meant no Medivac in
         the whole game."""
-        vikings, medivacs = s.vikings, s.medivacs
+        vikings, medivacs, liberators = s.vikings, s.medivacs, s.liberators
         to_come = max(0, self.viking_target(s) - vikings) + max(0, self.medivac_target(s) - medivacs)
         in_need = s.enemy_composition.viking_prey >= 4.0 and vikings < 2
         bare = s.starports_bare_idle if bare_idle is None else bare_idle
@@ -1637,8 +1638,9 @@ class MacroPlanner:
             elif viking:
                 vikings += 1
                 want(Intent.TRAIN_VIKING)
-            elif self.is_mech and s.starports >= 2 and s.vikings >= 4 and s.liberators < 4:
-                want(Intent.TRAIN_LIBERATOR)
+            elif self.is_mech and s.starports >= 2 and s.vikings >= 4 and liberators < 4:
+                liberators += 1
+                want(Intent.TRAIN_LIBERATOR, reserve=False)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:
         """Marauders from Tech Labs up to a ratio, Marines from everything else.

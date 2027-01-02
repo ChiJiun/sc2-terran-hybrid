@@ -373,44 +373,73 @@ def update(
     automatically lifting older checkpoints when ``TOOL_FEATURES`` gains trailing columns."""
     torch.manual_seed(seed)
     uses_mask = bool(getattr(base, "uses_mask", False))
-    mask_dim = int(masks.shape[1]) if uses_mask else 0
     w1_np = np.array(base.weights["w1"], dtype=np.float32)
+    b1_np = np.array(base.weights["b1"], dtype=np.float32)
+    w2_np = np.array(base.weights["w2"], dtype=np.float32)
+    b2_np = np.array(base.weights["b2"], dtype=np.float32)
     w3_np = np.array(base.weights["w3"], dtype=np.float32)
-    base_feat_dim = w1_np.shape[0] - mask_dim
+    has_two = "w_out" in base.weights
+    w_out_np = np.array(base.weights["w_out"], dtype=np.float32) if has_two else None
+    b_out_np = np.array(base.weights["b_out"], dtype=np.float32) if has_two else None
+
     cur_feat_dim = int(x.shape[1])
+    cur_action_dim = int(masks.shape[1])
+    old_action_dim = int(w3_np.shape[1])
+    old_mask_dim = old_action_dim if uses_mask else 0
+    new_mask_dim = cur_action_dim if uses_mask else 0
+    base_feat_dim = int(w1_np.shape[0]) - old_mask_dim
     col_map = getattr(base, "_col_map", None)
-    if col_map is not None:
-        cm = np.asarray(col_map, dtype=np.int64)
-        new_w1 = np.zeros((cur_feat_dim + mask_dim, w1_np.shape[1]), dtype=np.float32)
-        new_w3 = np.zeros((cur_feat_dim + mask_dim, w3_np.shape[1]), dtype=np.float32)
-        new_w1[cm] = w1_np[:len(cm)]
-        new_w3[cm] = w3_np[:len(cm)]
+    tool_map = getattr(base, "_tool_map", None)
+
+    if (
+        col_map is not None
+        or tool_map is not None
+        or cur_feat_dim != base_feat_dim
+        or cur_action_dim != old_action_dim
+    ):
+        cm = (
+            np.asarray(col_map, dtype=np.int64)
+            if col_map is not None
+            else np.arange(min(base_feat_dim, cur_feat_dim), dtype=np.int64)
+        )
+        tm = (
+            np.asarray(tool_map, dtype=np.int64)
+            if tool_map is not None
+            else np.arange(min(old_action_dim, cur_action_dim), dtype=np.int64)
+        )
+        new_w1 = np.zeros((cur_feat_dim + new_mask_dim, w1_np.shape[1]), dtype=np.float32)
+        new_w1[cm] = w1_np[: len(cm)]
         if uses_mask:
-            new_w1[cur_feat_dim:] = w1_np[base_feat_dim:]
-            new_w3[cur_feat_dim:] = w3_np[base_feat_dim:]
+            new_w1[cur_feat_dim + tm] = w1_np[base_feat_dim : base_feat_dim + len(tm)]
+        new_w3 = np.zeros((cur_feat_dim + new_mask_dim, cur_action_dim), dtype=np.float32)
+        new_w3[np.ix_(cm, tm)] = w3_np[: len(cm), : len(tm)]
+        if uses_mask:
+            new_w3[np.ix_(cur_feat_dim + tm, tm)] = w3_np[
+                base_feat_dim : base_feat_dim + len(tm), : len(tm)
+            ]
         w1_np, w3_np = new_w1, new_w3
-    elif cur_feat_dim > base_feat_dim:
-        extra = cur_feat_dim - base_feat_dim
-        w1_np = np.vstack([
-            w1_np[:base_feat_dim],
-            np.zeros((extra, w1_np.shape[1]), dtype=np.float32),
-            w1_np[base_feat_dim:],
-        ])
-        w3_np = np.vstack([
-            w3_np[:base_feat_dim],
-            np.zeros((extra, w3_np.shape[1]), dtype=np.float32),
-            w3_np[base_feat_dim:],
-        ])
+        if tool_map is not None or cur_action_dim != old_action_dim:
+            if has_two:
+                new_w_out = np.zeros((w_out_np.shape[0], cur_action_dim), dtype=np.float32)
+                new_w_out[:, tm] = w_out_np[:, : len(tm)]
+                new_b_out = np.zeros((cur_action_dim,), dtype=np.float32)
+                new_b_out[tm] = b_out_np[: len(tm)]
+                w_out_np, b_out_np = new_w_out, new_b_out
+            else:
+                new_w2 = np.zeros((w2_np.shape[0], cur_action_dim), dtype=np.float32)
+                new_w2[:, tm] = w2_np[:, : len(tm)]
+                new_b2 = np.zeros((cur_action_dim,), dtype=np.float32)
+                new_b2[tm] = b2_np[: len(tm)]
+                w2_np, b2_np = new_w2, new_b2
 
     w1 = nn.Parameter(torch.tensor(w1_np, dtype=torch.float32))
-    b1 = nn.Parameter(torch.tensor(base.weights["b1"], dtype=torch.float32))
-    w2 = nn.Parameter(torch.tensor(base.weights["w2"], dtype=torch.float32))
-    b2 = nn.Parameter(torch.tensor(base.weights["b2"], dtype=torch.float32))
+    b1 = nn.Parameter(torch.tensor(b1_np, dtype=torch.float32))
+    w2 = nn.Parameter(torch.tensor(w2_np, dtype=torch.float32))
+    b2 = nn.Parameter(torch.tensor(b2_np, dtype=torch.float32))
     w3 = nn.Parameter(torch.tensor(w3_np, dtype=torch.float32))
-    has_two = "w_out" in base.weights
     if has_two:
-        w_out = nn.Parameter(torch.tensor(base.weights["w_out"], dtype=torch.float32))
-        b_out = nn.Parameter(torch.tensor(base.weights["b_out"], dtype=torch.float32))
+        w_out = nn.Parameter(torch.tensor(w_out_np, dtype=torch.float32))
+        b_out = nn.Parameter(torch.tensor(b_out_np, dtype=torch.float32))
         params = [w1, b1, w2, b2, w_out, b_out, w3]
     else:
         w_out = b_out = None
@@ -447,6 +476,7 @@ def update(
         prior_logits = _forward(tx).masked_fill(~tmask, -1e9)
         prior_log_probs = torch.log_softmax(prior_logits, dim=-1)
         prior_probs = prior_log_probs.exp()
+        prior_act_lp = prior_log_probs.gather(1, tact.unsqueeze(1)).squeeze(1)
 
     n = len(actions)
     rng = np.random.default_rng(seed)
@@ -456,11 +486,12 @@ def update(
         order = rng.permutation(n)
         for start in range(0, n, batch_size):
             idx = order[start:start + batch_size]
-            bx, bm, ba, bo, badv = tx[idx], tmask[idx], tact[idx], told[idx], adv[idx]
+            bx, bm, ba, badv = tx[idx], tmask[idx], tact[idx], adv[idx]
+            bprior_lp = prior_act_lp[idx]
             logits = _forward(bx).masked_fill(~bm, -1e9)
             log_probs = torch.log_softmax(logits, dim=-1)
             new_lp = log_probs.gather(1, ba.unsqueeze(1)).squeeze(1)
-            ratio = torch.exp(torch.clamp(new_lp - bo, -5.0, 5.0))
+            ratio = torch.exp(torch.clamp(new_lp - bprior_lp, -5.0, 5.0))
             surr1 = ratio * badv
             surr2 = torch.clamp(ratio, 1.0 - clip, 1.0 + clip) * badv
             ppo_loss = -torch.minimum(surr1, surr2).mean()
@@ -472,8 +503,14 @@ def update(
         ran_epochs += 1
         with torch.no_grad():
             all_logits = _forward(tx).masked_fill(~tmask, -1e9)
-            new_all = torch.log_softmax(all_logits, dim=-1).gather(1, tact.unsqueeze(1)).squeeze(1)
-            kl_val = float((told - new_all).mean().abs().item())
+            all_log_probs = torch.log_softmax(all_logits, dim=-1)
+            kl_val = float(
+                (prior_probs * (prior_log_probs - all_log_probs))
+                .masked_fill(~tmask, 0.0)
+                .sum(dim=-1)
+                .mean()
+                .item()
+            )
             if kl_val > max_kl:
                 break
 

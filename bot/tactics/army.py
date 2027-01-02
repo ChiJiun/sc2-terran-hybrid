@@ -409,13 +409,15 @@ class Sweep:
         now: float,
         taken: Iterable[tuple[float, float]] = (),
         extra_targets: Sequence[tuple[float, float]] = (),
+        max_size: Optional[int] = None,
     ) -> dict[int, tuple[float, float]]:
         """Where each sweeping unit goes. ``positions`` are the units that may
         be sent, by tag; at most ``spare`` of them are. ``taken`` is where the
         army itself is going. ``extra_targets`` lets multi-prong mop-up hit
         secondary known enemy bases simultaneously while also scanning fog."""
         self._tours = {t: v for t, v in self._tours.items() if t in positions}
-        size = max(0, min(self.size, spare))
+        cap = self.size if max_size is None else max(self.size, max_size)
+        size = max(0, min(cap, spare))
         if len(self._tours) > size:
             keep = list(self._tours.keys())[:size]
             self._tours = {t: self._tours[t] for t in keep}
