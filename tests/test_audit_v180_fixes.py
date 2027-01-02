@@ -175,3 +175,15 @@ def test_bio_builds_factory_for_medivacs_after_5min_even_if_stim_delayed():
     intents = [getattr(o, "intent", o) for o in planner.plan(s)]
     assert Intent.BUILD_FACTORY in intents
 
+
+def test_surrender_leaves_on_total_collapse_even_with_5pct_winrate():
+    from bot.macro.surrender import Surrender
+
+    fake_wr = SimpleNamespace(give_up_below=0.008, chance=lambda pos: 0.06)
+    s = Surrender(win_rate=fake_wr)
+    # 27 minutes, 1 supply, 0 workers, 1 army vs 50 enemy, winrate=6% due to stranded gas
+    assert s.update(1620.0, 1.0, 1.0, 50.0, np.zeros(5), workers=0) is None
+    assert s.update(1636.0, 1.0, 1.0, 50.0, np.zeros(5), workers=0) == "gg"
+    assert s.update(1640.0, 1.0, 1.0, 50.0, np.zeros(5), workers=0) == "leave"
+
+

@@ -21,6 +21,8 @@ one of the three always holds, so that is a choice of its own."""
 SUPPLY = {
     I.TRAIN_WORKER: 1, I.TRAIN_MARINE: 1, I.TRAIN_MARAUDER: 2, I.TRAIN_MEDIVAC: 2, I.TRAIN_VIKING: 2,
     I.TRAIN_RAVEN: 2, I.TRAIN_TANK: 3, I.TRAIN_HELLION: 2, I.TRAIN_THOR: 6,
+    I.TRAIN_REAPER: 1, I.TRAIN_GHOST: 2, I.TRAIN_WIDOWMINE: 2, I.TRAIN_CYCLONE: 3,
+    I.TRAIN_LIBERATOR: 3, I.TRAIN_BANSHEE: 3, I.TRAIN_BATTLECRUISER: 6,
 }
 GEYSERS_PER_BASE = 2
 
@@ -45,6 +47,12 @@ _NEEDS: dict[Intent, tuple[str, ...]] = {
     I.RESEARCH_VEHICLE_WEAPONS: ("vehicle_weapons",),
     I.RESEARCH_VEHICLE_ARMOR: ("vehicle_armor",),
     I.TRAIN_THOR: ("armories",),
+    I.BUILD_FUSION_CORE: ("workers", "starports"),
+    I.BUILD_GHOST_ACADEMY: ("workers", "barracks"),
+    I.BUILD_SENSOR_TOWER: ("workers", "engineering_bays"),
+    I.UPGRADE_PLANETARY: ("engineering_bays",),
+    I.TRAIN_GHOST: ("ghost_academies",),
+    I.TRAIN_BATTLECRUISER: ("fusion_cores",),
     I.SCOUT: ("workers", "scout"),
     I.HOLD_TOWER: ("marines",),
     I.SCOUT_MAP: ("marines",),
@@ -79,6 +87,14 @@ _TAKES: dict[Intent, tuple[str, ...]] = {
     I.TRAIN_TANK: ("factory_techlab_slots_free",),
     I.TRAIN_THOR: ("factory_techlab_slots_free",),
     I.TRAIN_HELLION: ("hellion_slots",),
+    I.UPGRADE_PLANETARY: ("plain_command_centers_idle", "townhalls_idle"),
+    I.TRAIN_REAPER: ("barracks_slots_free",),
+    I.TRAIN_GHOST: ("barracks_techlab_slots_free", "barracks_slots_free"),
+    I.TRAIN_WIDOWMINE: ("hellion_slots",),
+    I.TRAIN_CYCLONE: ("factory_techlab_slots_free",),
+    I.TRAIN_LIBERATOR: ("starports_idle",),
+    I.TRAIN_BANSHEE: ("starports_techlab_idle", "starports_idle"),
+    I.TRAIN_BATTLECRUISER: ("starports_techlab_idle", "starports_idle"),
     I.SCOUT: ("scout",),
     I.MILITIA: ("workers",),
     I.HOLD_TOWER: ("watchtowers_unheld",),

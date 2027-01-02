@@ -225,6 +225,40 @@ class KeepRangePolicy:
         return keep_range(allies, enemies, self._inner.act(obs, masks, allies, enemies, spec))
 
 
+class MultiCraftPolicy:
+    """Unified teacher: delegates Bio (Marine/Marauder) to ``inner`` (e.g.
+    shipped ``policy.onnx``) and delegates Vikings/Hellions/Hellbats/Thors to
+    ``bot.micro.craft`` mapped onto the 14 discrete ``MicroAction`` ids."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def act(self, obs, masks, allies, enemies, spec):
+        from bot.common.unit_types import unit_type_name
+        from bot.micro import craft
+        from bot.micro.actions import MicroAction, compass as _compass
+
+        base = self._inner.act(obs, masks, allies, enemies, spec)
+        out = list(base)
+        for i, unit in enumerate(allies):
+            uname = unit_type_name(unit).upper()
+            if uname not in craft.CRAFT:
+                continue
+            o = craft.order(unit, enemies, lambda x, y: True, frames=4.0)
+            if o.spot is not None:
+                dx = float(o.spot[0]) - float(unit.position.x)
+                dy = float(o.spot[1]) - float(unit.position.y)
+                out[i] = _compass(dx, dy)
+            elif o.target is not None:
+                out[i] = int(MicroAction.ATTACK_BEST) if masks[i, int(MicroAction.ATTACK_BEST)] else int(MicroAction.ATTACK_NEAREST)
+            elif enemies:
+                # Close distance toward nearest attackable enemy
+                attackable = [e for e in enemies if craft.reach(craft.CRAFT[uname], e) > 0.0] or list(enemies)
+                foe = min(attackable, key=lambda e: ((e.position.x - unit.position.x) ** 2 + (e.position.y - unit.position.y) ** 2, e.tag))
+                out[i] = _compass(float(foe.position.x) - float(unit.position.x), float(foe.position.y) - float(unit.position.y))
+        return out
+
+
 class CheckpointPolicy:
     def __init__(self, path: str):
         from train.mappo import MAPPO
@@ -258,6 +292,8 @@ def load_policy(spec: str):
         return SharpPolicy(load_policy(path))
     if kind == "range":
         return KeepRangePolicy(load_policy(path))
+    if kind == "multi_craft":
+        return MultiCraftPolicy(load_policy(path))
     if kind == "kite":
         return KitePolicy(float(path)) if path else KitePolicy()
     path = str(Path(path).expanduser())

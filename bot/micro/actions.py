@@ -37,10 +37,11 @@ class MicroAction(IntEnum):
     HOLD = 12
     # New actions go at the end: a policy trained on fewer keeps its numbering.
     ATTACK_BEST = 13
+    NO_OP = 14
 
 
 ACTION_DIM = len(MicroAction)
-assert ACTION_DIM == 14, f"action layout drifted: {ACTION_DIM} != 14"
+assert ACTION_DIM == 15, f"action layout drifted: {ACTION_DIM} != 15"
 
 MOVE_ACTIONS = tuple(range(MicroAction.MOVE_N, MicroAction.MOVE_NW + 1))
 

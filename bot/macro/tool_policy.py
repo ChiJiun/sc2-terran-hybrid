@@ -92,12 +92,24 @@ class MacroToolNet:
         *,
         onnx_model=None,
         col_map: Optional[np.ndarray] = None,
+        tool_map: Optional[np.ndarray] = None,
         uses_mask: bool = False,
     ):
         self.weights = weights or {}
         self._onnx = onnx_model
         self._col_map = col_map
+        self._tool_map = tool_map
+        self._supported_indices: Optional[frozenset[int]] = (
+            frozenset(int(i) for i in tool_map) if tool_map is not None else None
+        )
         self.uses_mask = bool(uses_mask)
+
+    def supports(self, tool: Intent) -> bool:
+        """Whether this loaded model has an output head for ``tool``."""
+        if self._supported_indices is None:
+            return True
+        idx = _TOOL_INDEX.get(tool)
+        return idx is not None and idx in self._supported_indices
 
     @classmethod
     def fresh(cls, seed: int = 0, hidden: int = 96) -> "MacroToolNet":
@@ -170,6 +182,15 @@ class MacroToolNet:
             raise ValueError("macro-tool model requires unknown features")
         return np.array([cur_idx[f] for f in feats], dtype=np.int64)
 
+    @staticmethod
+    def _build_tool_map(tools: tuple[str, ...]) -> Optional[np.ndarray]:
+        if tools == TOOL_NAMES:
+            return None
+        cur_idx = {name: i for i, name in enumerate(TOOL_NAMES)}
+        if not tools or not all(t in cur_idx for t in tools):
+            raise ValueError("macro-tool model requires unknown actions")
+        return np.array([cur_idx[t] for t in tools], dtype=np.int64)
+
     @classmethod
     def load(cls, path: str) -> "MacroToolNet":
         if str(path).lower().endswith(".onnx"):
@@ -178,22 +199,24 @@ class MacroToolNet:
             model = OnnxModel(path)
             feats = tuple(str(f) for f in (model.meta("features") or ()))
             tools = tuple(str(t) for t in (model.meta("tools") or ()))
-            if not feats or tools != TOOL_NAMES:
+            if not feats or not tools:
                 raise ValueError(f"{path} was made for other macro-tool features or actions")
             col_map = cls._build_col_map(feats)
+            tool_map = cls._build_tool_map(tools)
             uses_mask = bool(model.meta("uses_mask"))
-            return cls(None, onnx_model=model, col_map=col_map, uses_mask=uses_mask)
+            return cls(None, onnx_model=model, col_map=col_map, tool_map=tool_map, uses_mask=uses_mask)
         with np.load(path, allow_pickle=False) as data:
             feats = tuple(str(f) for f in data["features"])
             tools = tuple(str(t) for t in data["tools"])
-            if not feats or tools != TOOL_NAMES:
+            if not feats or not tools:
                 raise ValueError(f"{path} was made for other macro-tool features or actions")
             col_map = cls._build_col_map(feats)
+            tool_map = cls._build_tool_map(tools)
             weights = {k: data[k] for k in ("w1", "b1", "w2", "b2", "w_out", "b_out", "w3") if k in data}
             uses_mask = bool(data["uses_mask"]) if "uses_mask" in data else (
-                weights["w1"].shape[0] == len(feats) + ACTION_COUNT
+                weights["w1"].shape[0] == len(feats) + len(tools)
             )
-            return cls(weights, col_map=col_map, uses_mask=uses_mask)
+            return cls(weights, col_map=col_map, tool_map=tool_map, uses_mask=uses_mask)
 
     def save(self, path: str) -> None:
         np.savez(
@@ -206,8 +229,9 @@ class MacroToolNet:
 
     def probabilities(self, x: np.ndarray, mask: np.ndarray) -> np.ndarray:
         xin = x[..., self._col_map] if self._col_map is not None else x
+        mask_in = mask[..., self._tool_map] if self._tool_map is not None else mask
         if self.uses_mask:
-            xin = np.concatenate([xin, mask.astype(np.float32)], axis=-1)
+            xin = np.concatenate([xin, mask_in.astype(np.float32)], axis=-1)
         if self._onnx is not None:
             logits = self._onnx.run(xin)
         else:
@@ -220,6 +244,10 @@ class MacroToolNet:
                 logits = h @ w["w2"] + w["b2"]
             if "w3" in w:
                 logits = logits + xin @ w["w3"]
+        if self._tool_map is not None:
+            full = np.full(mask.shape, -1e9, dtype=np.float32)
+            full[..., self._tool_map] = logits
+            logits = full
         masked = np.where(mask, logits, -np.inf)
         shifted = np.exp(masked - masked.max())
         return shifted / shifted.sum()
@@ -273,7 +301,9 @@ class ToolPicker:
         rule_cursor = 0
         militia_idx = _TOOL_INDEX[Intent.MILITIA]
         for step in range(MAX_PICKS_PER_STEP):
-            while rule_cursor < len(rule_tools) and not box.can(rule_tools[rule_cursor]):
+            while rule_cursor < len(rule_tools) and (
+                not box.can(rule_tools[rule_cursor]) or not self.net.supports(rule_tools[rule_cursor])
+            ):
                 rule_cursor += 1
             raw_advice = rule_tools[rule_cursor] if rule_cursor < len(rule_tools) else None
             advice = raw_advice if self.use_advice else None

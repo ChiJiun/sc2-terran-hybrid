@@ -22,6 +22,7 @@ from bot.micro.encoder import (
     NUM_ENEMY_SLOTS,
     OBS_DIM,
     TACTIC_SLICE,
+    UNIT_SLICE,
     SELF_SLICE,
     VISION_RADIUS,
     encode_group,
@@ -46,19 +47,21 @@ def zergling(tag: int, x: float, y: float, **kw) -> FakeUnit:
 # --------------------------------------------------------------------------
 
 
-def test_obs_dim_is_112_with_the_original_83_in_front():
-    assert OBS_DIM == 112
+def test_obs_dim_is_122_with_the_original_83_and_112_in_front():
+    assert OBS_DIM == 122
     assert GLOBAL_SLICE.stop == 83
+    assert TACTIC_SLICE.stop == 112
 
 
 def test_slices_tile_the_vector_without_gaps_or_overlap():
-    """The five blocks must exactly partition [0, 112)."""
+    """The six blocks must exactly partition [0, 122)."""
     assert SELF_SLICE.start == 0
     assert SELF_SLICE.stop == ALLY_SLICE.start
     assert ALLY_SLICE.stop == ENEMY_SLICE.start
     assert ENEMY_SLICE.stop == GLOBAL_SLICE.start
     assert GLOBAL_SLICE.stop == TACTIC_SLICE.start
-    assert TACTIC_SLICE.stop == OBS_DIM
+    assert TACTIC_SLICE.stop == UNIT_SLICE.start
+    assert UNIT_SLICE.stop == OBS_DIM
     assert ALLY_SLICE.stop - ALLY_SLICE.start == NUM_ALLY_SLOTS * ALLY_DIMS
     assert ENEMY_SLICE.stop - ENEMY_SLICE.start == NUM_ENEMY_SLOTS * ENEMY_DIMS
 

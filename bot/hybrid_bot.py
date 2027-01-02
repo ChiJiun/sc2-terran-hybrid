@@ -361,15 +361,21 @@ class TerranHybridBot(BotAI):
         # long would cost four times the computing for nothing, so only units in
         # a fight are asked in between, and all else keeps its rhythm.
         now = self.state.game_loop
+        has_noop_policy = self.policy is not None and getattr(self.policy, "action_dim", 0) >= 15
         if now < self._next_step:
             self._extra_steps += 1
             with self.guard("micro"):
                 self._keep_crafting()
+                if has_noop_policy and self._micro_units and self._state is not None:
+                    self._keep_fighting(self._state)
+                if self._crafting or (has_noop_policy and self._micro_units):
+                    self._dodge()
         else:
             self._next_step = now + STEP_FRAMES
             await self._step(iteration - self._extra_steps)
         left = self._next_step - now
-        self.client.game_step = min(self.fight_frames, left) if self._crafting else left
+        fast_combat = bool(self._crafting) or (has_noop_policy and bool(self._micro_units))
+        self.client.game_step = min(self.fight_frames, left) if fast_combat else left
 
     async def _step(self, iteration: int) -> None:
         if self.surrender is not None and self._state is not None and await self._give_up():
@@ -737,6 +743,48 @@ class TerranHybridBot(BotAI):
             self._lead_vikings(xy, fighting)
         if state.ravens:
             self._lead_ravens(xy, fighting)
+        if state.liberators or state.battlecruisers or state.ghosts or state.widowmines:
+            self._lead_specialists(xy, fighting)
+
+    def _lead_specialists(self, xy: np.ndarray, fighting: np.ndarray) -> None:
+        """Core combat abilities for newly unlocked Terran tech-tree units:
+        Liberator siege/unsiege, Battlecruiser Yamato + Tactical Jump rescue,
+        Ghost EMP, and Widow Mine burrow."""
+        home = self._rally_point()
+        dest = Point2(support_point(xy, fighting, (home.x, home.y)))
+        threats = self._threats()
+        ground_foes = [e for e in threats if not e.is_flying]
+        for lib in self.units.of_type(UnitTypeId.LIBERATOR):
+            near = [e for e in ground_foes if lib.distance_to(e) <= 10.0]
+            if near:
+                target = min(near, key=lambda e: lib.distance_to(e))
+                lib(AbilityId.MORPH_LIBERATORAGMODE, target.position)
+            else:
+                self._march(lib, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+        for lib in self.units.of_type(UnitTypeId.LIBERATORAG):
+            if not any(lib.distance_to(e) <= 12.0 for e in ground_foes):
+                lib(AbilityId.MORPH_LIBERATORAAMODE)
+        for bc in self.units.of_type(UnitTypeId.BATTLECRUISER):
+            if bc.health_percentage < 0.35:
+                bc(AbilityId.EFFECT_TACTICALJUMP, home)
+                continue
+            near = [e for e in threats if bc.distance_to(e) <= 10.0]
+            if near:
+                big = max(near, key=lambda e: e.health + e.shield)
+                bc(AbilityId.EFFECT_YAMATOGUN, big)
+            else:
+                self._march(bc, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+        for ghost in self.units.of_type(UnitTypeId.GHOST):
+            near = [e for e in threats if ghost.distance_to(e) <= 10.0 and (e.shield > 30 or e.energy > 50)]
+            if near and ghost.energy >= 75:
+                ghost(AbilityId.EMP_EMP, near[0].position)
+            elif threats:
+                self._march(ghost, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+        for mine in self.units.of_type(UnitTypeId.WIDOWMINE):
+            if any(mine.distance_to(e) <= 7.0 for e in threats):
+                mine(AbilityId.BURROWDOWN_WIDOWMINE)
+            else:
+                self._march(mine, dest, attack=False, arrived=MEDIVAC_ARRIVED)
 
     def _dig_tanks(self, units, xy, threats, enemy_xy, at_home, rally: Point2) -> set[int]:
         """Siege and unsiege. Returns the Tanks that take no other order now:
@@ -905,12 +953,31 @@ class TerranHybridBot(BotAI):
             unit.attack(gun, queue=fresh)
 
     def _fight_with_vehicles(self, vehicles, dug_in: set[int], enemies) -> None:
-        """The policy never sees Factory units: it was not trained on any. Each
-        fights as its kind does best, or goes nearer. Dug-in Tanks are left
-        alone, they fire by themselves."""
-        for unit in vehicles:
-            if unit.tag in dug_in:
-                continue
+        """Use the unified 122-dim ONNX micro policy for Hellions/Hellbats/Thors
+        when available; fall back to ``craft.py`` for older 112-dim policies.
+        Dug-in Tanks are left alone (they fire by themselves)."""
+        free = [u for u in vehicles if u.tag not in dug_in]
+        if not free:
+            return
+        if (
+            self.policy is not None
+            and getattr(self.policy, "obs_dim", 0) >= 122
+            and self._state is not None
+            and enemies
+        ):
+            # Only route proven kiting vehicles (Hellions) to the Mech/Air ONNX expert.
+            # Hellbats (range 2 cone) and Thors (long attack windup) perform better on
+            # clean attack-move (see craft.PROVEN) without 4-frame order cancellation.
+            neural_types = {UnitTypeId.HELLION}
+            neural = [u for u in free if u.type_id in neural_types]
+            if neural:
+                ground_enemies = [e for e in enemies if not getattr(e, "is_flying", False)]
+                if ground_enemies:
+                    actions = self._decide(neural, ground_enemies, self._state, support=0.0)
+                    self.dispatcher.dispatch(neural, actions, ground_enemies, rally_point=self._rally_point())
+                    self._micro_units.update(u.tag for u in neural)
+                    free = [u for u in free if u.type_id not in neural_types]
+        for unit in free:
             own_way = unit.name.upper() in self.crafts
             if not own_way or not self._work_craft(unit, enemies):
                 target = min(enemies, key=lambda e: unit.distance_to(e))
@@ -1027,22 +1094,50 @@ class TerranHybridBot(BotAI):
         home = self._rally_point()
         dest = Point2(support_point(xy, fighting, (home.x, home.y)))
         prey = [e for e in self.enemy_units if e.name.upper() in VIKING_PREY and e.is_visible and e.can_be_attacked]
+        flying_structs = [s for s in self.enemy_structures if s.is_flying and s.can_be_attacked]
         threats = self._threats() if prey else []
+        use_neural_vikings = (
+            self.policy is not None
+            and getattr(self.policy, "obs_dim", 0) >= 122
+            and self._state is not None
+        )
+        neural_vikings = []
         for viking in self.units.of_type(UnitTypeId.VIKINGFIGHTER):
             target = min(prey, key=lambda e: viking.distance_to(e), default=None)
             spared = self._battle_choice == battle.SPARE_VIKINGS
             if spared or viking.health_percentage < MEDIVAC_RETREAT_HEALTH:
                 self._march(viking, home, attack=False)
             elif target is not None and viking.distance_to(target) < VIKING_REACH:
-                near = [e for e in threats if viking.distance_to(e) < CRAFT_SIGHT]
-                own_way = "VIKINGFIGHTER" in self.crafts
-                if not own_way or not self._work_craft(viking, near, prey):
-                    viking.attack(target)
-                    self._marching.pop(viking.tag, None)
-                if own_way:
-                    self._crafting.add(viking.tag)
+                if use_neural_vikings:
+                    neural_vikings.append(viking)
+                else:
+                    near = [e for e in threats if viking.distance_to(e) < CRAFT_SIGHT]
+                    own_way = "VIKINGFIGHTER" in self.crafts
+                    if not own_way or not self._work_craft(viking, near, prey):
+                        viking.attack(target)
+                        self._marching.pop(viking.tag, None)
+                    if own_way:
+                        self._crafting.add(viking.tag)
+            elif flying_structs and not prey:
+                floater = min(flying_structs, key=lambda s: viking.distance_to(s))
+                viking.attack(floater)
+                self._marching.pop(viking.tag, None)
             else:
                 self._march(viking, dest, attack=True, arrived=MEDIVAC_ARRIVED)
+        if neural_vikings and prey:
+            # Only feed Vikings enemies that are either prey (air/Colossus) or
+            # can actually shoot air (Stalkers, Hydras, Marines, Queens, etc.) —
+            # never ground-only Zerglings/Broodlings/Roaches that cannot hit air.
+            prey_tags = {e.tag for e in prey}
+            air_relevant = [
+                e for e in threats
+                if (e.tag in prey_tags or getattr(e, "can_attack_air", False))
+                and any(v.distance_to(e) < CRAFT_SIGHT for v in neural_vikings)
+            ] or prey
+            actions = self._decide(neural_vikings, air_relevant, self._state, support=0.0)
+            self.dispatcher.dispatch(neural_vikings, actions, prey, rally_point=home)
+            for v in neural_vikings:
+                self._marching.pop(v.tag, None)
 
     def _lead_ravens(self, xy: np.ndarray, fighting: np.ndarray) -> None:
         """Ravens stay over the army, where they see what is hidden, and cast."""
@@ -1116,8 +1211,8 @@ class TerranHybridBot(BotAI):
 
         if stance is not Intent.ATTACK:
             self.regroup.reset()
-            if stance is Intent.RALLY:
-                self._broke_in = False  # thrown out again: the next attack is a new one
+            if stance is Intent.RALLY and (state is None or state.enemy_army_supply_known >= 15.0):
+                self._broke_in = False  # thrown out by a real army: the next attack is a new one
             for i, unit in enumerate(units):
                 if fighting[i]:
                     continue
@@ -1234,8 +1329,13 @@ class TerranHybridBot(BotAI):
                 UnitTypeId.NEXUS, UnitTypeId.HATCHERY, UnitTypeId.LAIR, UnitTypeId.HIVE,
             }
         ] if mop_up else ()
+        sweep_quota = (
+            max(int(main.sum()) // 2, 1)
+            if (mop_up and state.army_supply >= 80.0 and state.enemy_army_supply_known <= 6.0)
+            else int(main.sum()) // 4
+        )
         return self.sweep.targets(
-            quick, int(main.sum()) // 4, (start.x, start.y), self._expansions, float(self.time),
+            quick, sweep_quota, (start.x, start.y), self._expansions, float(self.time),
             taken=() if self.hunt.goal is None else (self.hunt.goal,),
             extra_targets=extra,
         )

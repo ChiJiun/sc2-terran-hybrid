@@ -70,7 +70,19 @@ KINDS: dict[str, Kind] = {
 }
 UNKNOWN = _k(100, 1, 1, 0)
 
-OWN_REACH = {"MARINE": 5.0, "MARAUDER": 6.0}
+OWN_REACH = {
+    "MARINE": 5.0,
+    "MARAUDER": 6.0,
+    "VIKINGFIGHTER": 9.0,
+    "VIKINGASSAULT": 6.0,
+    "HELLION": 5.0,
+    "HELLIONTANK": 2.0,
+    "THOR": 7.0,
+    "THORAP": 7.0,
+    "SIEGETANK": 7.0,
+    "MEDIVAC": 4.0,
+    "SCV": 0.1,
+}
 DEFAULT_REACH = 5.0
 DEFAULT_RADIUS = 0.375
 REACH_SLACK = 0.5
@@ -120,10 +132,31 @@ def in_reach(unit, enemy, *, slack: float = REACH_SLACK) -> bool:
 def damage_to(unit, enemy) -> float:
     """What one shot of ``unit`` does to ``enemy``; 0 when it cannot hit it."""
     kind = kind_of(enemy)
-    if unit_type_name(unit).upper() == "MARAUDER":
-        if kind.air or bool(getattr(enemy, "is_flying", False)):
+    uname = unit_type_name(unit).upper()
+    ename = unit_type_name(enemy).upper()
+    is_air = kind.air or bool(getattr(enemy, "is_flying", False))
+    if uname == "MARAUDER":
+        if is_air:
             return 0.0
         return max(0.5, (20.0 if kind.armored else 10.0) - kind.armor)
+    if uname == "VIKINGFIGHTER":
+        if not is_air and ename != "COLOSSUS":
+            return 0.0
+        return 2.0 * max(0.5, (14.0 if kind.armored else 10.0) - kind.armor)
+    if uname == "HELLION":
+        if is_air:
+            return 0.0
+        return max(0.5, (8.0 if kind.armored else 14.0) - kind.armor)
+    if uname == "HELLIONTANK":
+        if is_air:
+            return 0.0
+        return max(0.5, (18.0 if kind.armored else 30.0) - kind.armor)
+    if uname in ("THOR", "THORAP"):
+        if is_air:
+            return 4.0 * max(0.5, (6.0 if kind.armored else 12.0) - kind.armor)
+        return 2.0 * max(0.5, 30.0 - kind.armor)
+    if uname == "MEDIVAC":
+        return 0.0
     return max(0.5, 6.0 - kind.armor)
 
 

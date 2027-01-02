@@ -31,6 +31,13 @@ CRUSHED_ENEMY = 45.0
 CRUSHED_RATIO = 4.0
 CRUSHED_CHANCE = 0.025
 CRUSHED_SECONDS = 15.0
+COLLAPSED_SUPPLY = 12.0
+COLLAPSED_WORKERS = 2
+COLLAPSED_ARMY = 4.0
+COLLAPSED_ENEMY = 25.0
+COLLAPSED_CHANCE = 0.15
+"""Total economic & army collapse (e.g. <=2 workers, <=4 army vs 25+ enemy after
+7 min): leave in 15 s even if stranded gas inflates winrate above 0.8%."""
 """Utterly crushed (e.g. <28 supply vs 45+ army, <2.5% win chance): leave in 15 s
 instead of wasting a full minute getting cleaned up."""
 LASTING_SECONDS = 30.0
@@ -105,17 +112,31 @@ class Surrender:
         if self._said is not None:
             return "leave" if seconds >= self._said + GG_SECONDS else None
         over = hopeless(seconds, supply_used, army, enemy_army, workers=workers)
+        collapsed = (
+            workers is not None
+            and seconds >= BROKE_FROM_SECONDS
+            and supply_used <= COLLAPSED_SUPPLY
+            and workers <= COLLAPSED_WORKERS
+            and army <= COLLAPSED_ARMY
+            and enemy_army >= COLLAPSED_ENEMY
+        )
         chance: Optional[float] = None
-        if over and self.win_rate is not None and position is not None:
+        if (over or collapsed) and self.win_rate is not None and position is not None:
             chance = float(self.win_rate.chance(position))
-            over = chance < self.win_rate.give_up_below
+            if collapsed and chance < COLLAPSED_CHANCE:
+                over = True
+            else:
+                over = over and chance < self.win_rate.give_up_below
+        elif collapsed:
+            over = True
         if not over:
             self._since = None
             return None
         if self._since is None:
             self._since = seconds
-        fast = crushed(seconds, supply_used, army, enemy_army) and (
-            chance is None or chance < CRUSHED_CHANCE
+        fast = collapsed or (
+            crushed(seconds, supply_used, army, enemy_army)
+            and (chance is None or chance < CRUSHED_CHANCE)
         )
         wait = CRUSHED_SECONDS if fast else LASTING_SECONDS
         if self.fast_train:

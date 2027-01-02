@@ -19,9 +19,9 @@ from bot.micro.actions import (
 )
 
 
-def test_action_dim_is_14_and_the_first_13_kept_their_numbers():
-    assert ACTION_DIM == 14
-    assert MicroAction.HOLD == 12 and MicroAction.ATTACK_BEST == 13
+def test_action_dim_is_15_and_the_first_14_kept_their_numbers():
+    assert ACTION_DIM == 15
+    assert MicroAction.HOLD == 12 and MicroAction.ATTACK_BEST == 13 and MicroAction.NO_OP == 14
 
 
 def test_move_actions_are_the_first_eight_and_contiguous():

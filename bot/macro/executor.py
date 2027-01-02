@@ -531,6 +531,16 @@ class MacroExecutor:
             starports_bare_idle=port_slots["bare"],
             starports_techlab_idle=port_slots["techlab"],
             ravens=ravens,
+            fusion_cores=ready[U.FUSIONCORE],
+            ghost_academies=ready[U.GHOSTACADEMY],
+            sensor_towers=ready[U.SENSORTOWER],
+            reapers=b.units(U.REAPER).amount,
+            ghosts=b.units(U.GHOST).amount,
+            widowmines=b.units({U.WIDOWMINE, U.WIDOWMINEBURROWED}).amount,
+            cyclones=b.units(U.CYCLONE).amount,
+            liberators=b.units({U.LIBERATOR, U.LIBERATORAG}).amount,
+            banshees=b.units(U.BANSHEE).amount,
+            battlecruisers=b.units(U.BATTLECRUISER).amount,
             can_drop=b.raider.can_start(),
             medivacs=medivacs,
             vikings=vikings,
@@ -1097,6 +1107,9 @@ class MacroExecutor:
             Intent.BUILD_STARPORT,
             Intent.BUILD_ENGINEERING_BAY,
             Intent.BUILD_ARMORY,
+            Intent.BUILD_FUSION_CORE,
+            Intent.BUILD_GHOST_ACADEMY,
+            Intent.BUILD_SENSOR_TOWER,
         ):
             building = {
                 Intent.BUILD_BARRACKS: U.BARRACKS,
@@ -1104,8 +1117,18 @@ class MacroExecutor:
                 Intent.BUILD_STARPORT: U.STARPORT,
                 Intent.BUILD_ENGINEERING_BAY: U.ENGINEERINGBAY,
                 Intent.BUILD_ARMORY: U.ARMORY,
+                Intent.BUILD_FUSION_CORE: U.FUSIONCORE,
+                Intent.BUILD_GHOST_ACADEMY: U.GHOSTACADEMY,
+                Intent.BUILD_SENSOR_TOWER: U.SENSORTOWER,
             }[intent]
             await self._build_at(building, await self._production_site(building))
+
+        elif intent is Intent.UPGRADE_PLANETARY:
+            for cc in b.structures(U.COMMANDCENTER).ready.idle:
+                if cc.tag not in self._claimed and b.can_afford(U.PLANETARYFORTRESS):
+                    cc(AbilityId.UPGRADETOPLANETARYFORTRESS_PLANETARYFORTRESS)
+                    self._claimed.add(cc.tag)
+                    break
 
         elif intent is Intent.BUILD_PROXY_BARRACKS:
             await self._build_proxy(U.BARRACKS)
@@ -1159,6 +1182,10 @@ class MacroExecutor:
         elif intent is Intent.TRAIN_HELLION:
             unit = U.HELLIONTANK if state.armories else U.HELLION
             self._train_from_factory(unit, ("reactor", "bare"))
+        elif intent is Intent.TRAIN_WIDOWMINE:
+            self._train_from_factory(U.WIDOWMINE, ("reactor", "bare", "techlab"))
+        elif intent is Intent.TRAIN_CYCLONE:
+            self._train_from_factory(U.CYCLONE, ("techlab",))
 
         elif intent is Intent.BUILD_STARPORT_TECHLAB:
             self._build_addon(U.STARPORT, U.STARPORTTECHLAB, self._port_kind, self._port_free)
@@ -1166,12 +1193,24 @@ class MacroExecutor:
             self._build_addon(U.STARPORT, U.STARPORTREACTOR, self._port_kind, self._port_free)
         elif intent is Intent.TRAIN_RAVEN:
             self._train_from(U.STARPORT, U.RAVEN, ("techlab",), self._port_kind, self._port_free)
-        elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING):
-            unit = U.VIKINGFIGHTER if intent is Intent.TRAIN_VIKING else U.MEDIVAC
+        elif intent is Intent.TRAIN_BANSHEE:
+            self._train_from(U.STARPORT, U.BANSHEE, ("techlab",), self._port_kind, self._port_free)
+        elif intent is Intent.TRAIN_BATTLECRUISER:
+            self._train_from(U.STARPORT, U.BATTLECRUISER, ("techlab",), self._port_kind, self._port_free)
+        elif intent in (Intent.TRAIN_MEDIVAC, Intent.TRAIN_VIKING, Intent.TRAIN_LIBERATOR):
+            unit = {
+                Intent.TRAIN_VIKING: U.VIKINGFIGHTER,
+                Intent.TRAIN_MEDIVAC: U.MEDIVAC,
+                Intent.TRAIN_LIBERATOR: U.LIBERATOR,
+            }[intent]
             self._train_from(U.STARPORT, unit, ("reactor", "bare", "techlab"), self._port_kind, self._port_free)
 
         elif intent is Intent.TRAIN_MARAUDER:
             self._train_from_barracks(U.MARAUDER, ("techlab",))
+        elif intent is Intent.TRAIN_GHOST:
+            self._train_from_barracks(U.GHOST, ("techlab",))
+        elif intent is Intent.TRAIN_REAPER:
+            self._train_from_barracks(U.REAPER, ("reactor", "bare", "techlab"))
         elif intent is Intent.TRAIN_MARINE:
             # Reactors first so Tech Labs stay free for Marauders.
             self._train_from_barracks(U.MARINE, ("reactor", "bare", "techlab"))
@@ -2184,9 +2223,10 @@ class MacroExecutor:
         workers = {w.tag: w for w in b.workers}
         self._crew &= set(workers)
         if b.minerals < 25:
-            if self._repairing:
-                self._stand_down(workers, [t for t in self._repairing if t not in self._crew])
+            if self._repairing or self._crew:
+                self._stand_down(workers, list(set(self._repairing) | self._crew))
                 self._repairing = {}
+                self._crew = set()
             return
         halls = b.townhalls.ready
         armed = [e for e in b.enemy_units if not e.is_structure and e.type_id not in _ENEMY_WORKERS]
@@ -2222,9 +2262,16 @@ class MacroExecutor:
                 workers[tag].repair(targets[target])
         self._stand_down(workers, [t for t in self._repairing if t not in jobs and t not in self._crew])
         self._repairing = jobs
-        for tag in self._crew - set(jobs):
-            if anchor is not None and workers[tag].order_target != anchor.tag:
-                workers[tag].move(anchor)
+        for tag in list(self._crew - set(jobs)):
+            w = workers.get(tag)
+            if w is None:
+                continue
+            if anchor is None:
+                self._stand_down(workers, [tag])
+                self._crew.discard(tag)
+            elif w.order_target != anchor.tag:
+                # Re-issue move if idle or not following the anchor vehicle.
+                w.move(anchor)
 
     def _call_crew(self, workers: dict):
         """Keep the crew up to strength; the vehicle they walk behind, if any."""

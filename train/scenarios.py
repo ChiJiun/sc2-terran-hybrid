@@ -280,13 +280,92 @@ UNSEEN_ARMIES: dict[str, Scenario] = {
     )
 }
 
+# Stage 2: Multi-unit combat scenarios for unified ONNX micro (Vikings, Hellions,
+# Hellbats, Thors alongside Marines/Marauders).
+MULTI_UNIT: dict[str, Scenario] = {
+    s.name: s
+    for s in (
+        Scenario(
+            name="vikings_vs_vikings",
+            allies=(UnitGroup("VIKINGFIGHTER", 6, spread=3.5),),
+            enemies=(UnitGroup("VIKINGFIGHTER", 6, spread=3.5),),
+            separation=15.0,
+            max_seconds=45.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+        Scenario(
+            name="vikings_vs_mutas",
+            allies=(UnitGroup("VIKINGFIGHTER", 6, spread=3.5),),
+            enemies=(UnitGroup("MUTALISK", 7, spread=3.5),),
+            separation=15.0,
+            max_seconds=45.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+        Scenario(
+            name="vikings_vs_colossi",
+            allies=(UnitGroup("VIKINGFIGHTER", 6, spread=3.5),),
+            enemies=(UnitGroup("COLOSSUS", 2, spread=3.0), UnitGroup("PHOENIX", 3, spread=3.5)),
+            separation=15.0,
+            max_seconds=45.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+        Scenario(
+            name="vikings_vs_liberators",
+            allies=(UnitGroup("VIKINGFIGHTER", 6, spread=3.5),),
+            enemies=(UnitGroup("LIBERATOR", 4, spread=3.5), UnitGroup("VIKINGFIGHTER", 2, spread=3.0)),
+            separation=15.0,
+            max_seconds=45.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+        Scenario(
+            name="vikings_vs_bc",
+            allies=(UnitGroup("VIKINGFIGHTER", 8, spread=4.0),),
+            enemies=(UnitGroup("BATTLECRUISER", 2, spread=3.0),),
+            separation=15.0,
+            max_seconds=50.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+        Scenario(
+            name="hellions_vs_zerglings",
+            allies=(UnitGroup("HELLION", 6, spread=3.5),),
+            enemies=(UnitGroup("ZERGLING", 22, spread=4.0),),
+            separation=14.0,
+            max_seconds=45.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+        Scenario(
+            name="mech_mixed_fight",
+            allies=(
+                UnitGroup("HELLIONTANK", 4, spread=3.0),
+                UnitGroup("THOR", 2, spread=3.5),
+                UnitGroup("VIKINGFIGHTER", 4, spread=3.5),
+            ),
+            enemies=(
+                UnitGroup("COLOSSUS", 2, spread=3.0),
+                UnitGroup("ZEALOT", 8, spread=4.0),
+                UnitGroup("STALKER", 4, spread=3.5),
+            ),
+            separation=16.0,
+            max_seconds=50.0,
+            allow_stim=False,
+            randomize_counts=True,
+        ),
+    )
+}
+
 MELEE_MATCHUPS = ("vs_zerglings", "vs_banelings", "vs_zealots")
 """The match-ups whose enemies have to touch us to hurt us."""
 
 
 def all_scenarios() -> dict[str, Scenario]:
     """Every scenario that can be asked for by name."""
-    return {**SCENARIOS, **DRILLS, **MATCHUPS, **PROTOSS_ARMIES, **ZERG_ARMIES, **UNSEEN_ARMIES}
+    return {**SCENARIOS, **DRILLS, **MATCHUPS, **PROTOSS_ARMIES, **ZERG_ARMIES, **UNSEEN_ARMIES, **MULTI_UNIT}
 
 
 def stages_by_name(names) -> tuple[Scenario, ...]:

@@ -64,6 +64,16 @@ ENEMY_DIMS = 4 + NUM_BUCKETS  # dx, dy, hp, aiming_at_me + one-hot
 GLOBAL_DIMS = 3
 TACTIC_ENEMY_DIMS = 4
 TACTIC_DIMS = 1 + NUM_ENEMY_SLOTS * TACTIC_ENEMY_DIMS + 3 + 3 + 2
+SELF_UNIT_KINDS: tuple[str, ...] = (
+    "MARINE",
+    "MARAUDER",
+    "VIKINGFIGHTER",
+    "HELLION",
+    "HELLIONTANK",
+    "THOR",
+    "MEDIVAC",
+)
+UNIT_DIMS = len(SELF_UNIT_KINDS) + 1 + 2  # 8-way unit one-hot + is_flying + can_attack_air
 
 OBS_DIM = (
     SELF_DIMS
@@ -71,14 +81,16 @@ OBS_DIM = (
     + NUM_ENEMY_SLOTS * ENEMY_DIMS
     + GLOBAL_DIMS
     + TACTIC_DIMS
+    + UNIT_DIMS
 )
-assert OBS_DIM == 112, f"observation layout drifted: {OBS_DIM} != 112"
+assert OBS_DIM == 122, f"observation layout drifted: {OBS_DIM} != 122"
 
 SELF_SLICE = slice(0, SELF_DIMS)
 ALLY_SLICE = slice(SELF_DIMS, SELF_DIMS + NUM_ALLY_SLOTS * ALLY_DIMS)
 ENEMY_SLICE = slice(ALLY_SLICE.stop, ALLY_SLICE.stop + NUM_ENEMY_SLOTS * ENEMY_DIMS)
 GLOBAL_SLICE = slice(ENEMY_SLICE.stop, ENEMY_SLICE.stop + GLOBAL_DIMS)
-TACTIC_SLICE = slice(GLOBAL_SLICE.stop, OBS_DIM)
+TACTIC_SLICE = slice(GLOBAL_SLICE.stop, GLOBAL_SLICE.stop + TACTIC_DIMS)
+UNIT_SLICE = slice(TACTIC_SLICE.stop, OBS_DIM)
 
 # --- normalisation constants ---------------------------------------------
 VISION_RADIUS = 12.0
@@ -310,6 +322,22 @@ def encode_unit(
         spot = _pos(near_allies[0])
         out[base] = _clip((spot.x - origin.x) / CLOSE_RADIUS, -1.0, 1.0)
         out[base + 1] = _clip((spot.y - origin.y) / CLOSE_RADIUS, -1.0, 1.0)
+
+    # --- self unit identity block (112:122) for unified multi-unit micro ---
+    ubase = UNIT_SLICE.start
+    uname = unit_type_name(unit).upper()
+    if uname == "THORAP":
+        uname = "THOR"
+    try:
+        uidx = SELF_UNIT_KINDS.index(uname)
+    except ValueError:
+        uidx = len(SELF_UNIT_KINDS)  # OTHER slot
+    out[ubase + uidx] = 1.0
+    out[ubase + len(SELF_UNIT_KINDS) + 1] = 1.0 if bool(getattr(unit, "is_flying", False)) else 0.0
+    can_air = getattr(unit, "can_attack_air", None)
+    if can_air is None:
+        can_air = uname in ("MARINE", "VIKINGFIGHTER", "THOR")
+    out[ubase + len(SELF_UNIT_KINDS) + 2] = 1.0 if can_air else 0.0
     return out
 
 

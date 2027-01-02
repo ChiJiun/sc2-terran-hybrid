@@ -87,6 +87,10 @@ class MicroDispatcher:
         elif action == MicroAction.HOLD:
             unit.hold_position()
             self.orders_issued += 1
+        elif action == MicroAction.NO_OP:
+            # Continue current engine order untouched (preserves attack windup
+            # and movement momentum at 2-frame / 11.2 Hz decision rates).
+            self.orders_skipped += 1
         else:
             self.orders_skipped += 1
 
@@ -103,6 +107,12 @@ class MicroDispatcher:
         if target is None:
             # No visible enemy despite the mask permitting an attack. Move to
             # where we last expected one rather than standing idle.
+            self.orders_skipped += 1
+            return
+        target_tag = getattr(target, "tag", None)
+        if target_tag is not None and getattr(unit, "order_target", None) == target_tag:
+            # Already attacking this exact target: skip re-issuing to avoid
+            # resetting attack windup at high decision frequencies.
             self.orders_skipped += 1
             return
         unit.attack(target)
@@ -129,6 +139,15 @@ class MicroDispatcher:
     @staticmethod
     def _attackable(unit: Unit, enemies: Iterable[Unit]) -> list[Unit]:
         all_e = list(enemies)
+        uname = getattr(getattr(unit, "type_id", None), "name", "").upper()
+        if uname == "VIKINGFIGHTER":
+            air_or_col = [
+                e for e in all_e
+                if getattr(e, "is_flying", False)
+                or getattr(getattr(e, "type_id", None), "name", "").upper() == "COLOSSUS"
+            ]
+            if air_or_col:
+                return air_or_col
         if not getattr(unit, "can_attack_air", True):
             ground = [e for e in all_e if not getattr(e, "is_flying", False)]
             if ground:

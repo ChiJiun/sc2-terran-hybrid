@@ -99,6 +99,18 @@ class Intent(Enum):
     """Send one spare Marine to claim/hold an unheld Xel'Naga watch tower."""
     SCOUT_MAP = auto()
     """Send one spare Marine to patrol unseen expansion spots for map vision."""
+    # Full Terran tech tree (appended at end to preserve legacy tool ordering):
+    BUILD_FUSION_CORE = auto()
+    BUILD_GHOST_ACADEMY = auto()
+    BUILD_SENSOR_TOWER = auto()
+    UPGRADE_PLANETARY = auto()
+    TRAIN_REAPER = auto()
+    TRAIN_GHOST = auto()
+    TRAIN_WIDOWMINE = auto()
+    TRAIN_CYCLONE = auto()
+    TRAIN_LIBERATOR = auto()
+    TRAIN_BANSHEE = auto()
+    TRAIN_BATTLECRUISER = auto()
 
 
 STANCES = frozenset({Intent.ATTACK, Intent.DEFEND, Intent.RALLY})
@@ -162,6 +174,16 @@ class MacroState:
     starport_reactors_pending: int = 0
     ravens: int = 0
     vikings: int = 0
+    fusion_cores: int = 0
+    ghost_academies: int = 0
+    sensor_towers: int = 0
+    reapers: int = 0
+    ghosts: int = 0
+    widowmines: int = 0
+    cyclones: int = 0
+    liberators: int = 0
+    banshees: int = 0
+    battlecruisers: int = 0
     army_value_lost: float = 0.0
     """Minerals and gas of all army units lost so far, and of all we killed."""
     economy_value_lost: float = 0.0
@@ -310,6 +332,17 @@ DEFAULT_PRICES: dict[str, tuple[int, int]] = {
     "VEHICLEARMOR2": (175, 175),
     "VEHICLEARMOR3": (250, 250),
     "MULE": (0, 0),
+    "FUSIONCORE": (150, 150),
+    "GHOSTACADEMY": (150, 50),
+    "SENSORTOWER": (125, 100),
+    "PLANETARYFORTRESS": (150, 150),
+    "REAPER": (50, 50),
+    "GHOST": (150, 125),
+    "WIDOWMINE": (75, 25),
+    "CYCLONE": (150, 100),
+    "LIBERATOR": (150, 150),
+    "BANSHEE": (150, 100),
+    "BATTLECRUISER": (400, 300),
 }
 
 _PRICE_KEYS: dict[Intent, str] = {
@@ -346,6 +379,17 @@ _PRICE_KEYS: dict[Intent, str] = {
     Intent.TRAIN_TANK: "SIEGETANK",
     Intent.TRAIN_HELLION: "HELLION",
     Intent.TRAIN_THOR: "THOR",
+    Intent.BUILD_FUSION_CORE: "FUSIONCORE",
+    Intent.BUILD_GHOST_ACADEMY: "GHOSTACADEMY",
+    Intent.BUILD_SENSOR_TOWER: "SENSORTOWER",
+    Intent.UPGRADE_PLANETARY: "PLANETARYFORTRESS",
+    Intent.TRAIN_REAPER: "REAPER",
+    Intent.TRAIN_GHOST: "GHOST",
+    Intent.TRAIN_WIDOWMINE: "WIDOWMINE",
+    Intent.TRAIN_CYCLONE: "CYCLONE",
+    Intent.TRAIN_LIBERATOR: "LIBERATOR",
+    Intent.TRAIN_BANSHEE: "BANSHEE",
+    Intent.TRAIN_BATTLECRUISER: "BATTLECRUISER",
 }
 
 _LEVELS: dict[Intent, tuple[str, str]] = {
@@ -1532,7 +1576,10 @@ class MacroPlanner:
             return max(seen, SOME_VIKINGS)
         if self.orders.air == "fleet":
             return max(seen, 2 * SOME_VIKINGS)
-        mech_vision = 2 if (self.is_mech and s.starports >= 1) else 0
+        mech_vision = (
+            4 if (self.is_mech and s.starports >= 2)
+            else (2 if (self.is_mech and s.starports >= 1) else 0)
+        )
         unasked = max(self.cfg.min_vikings if s.factories >= 2 else 0, mech_vision)
         return max(seen, unasked, self.cfg.vikings_on_tech if s.enemy_viking_tech else 0)
 
@@ -1580,6 +1627,8 @@ class MacroPlanner:
             elif viking:
                 vikings += 1
                 want(Intent.TRAIN_VIKING)
+            elif self.is_mech and s.starports >= 2 and s.vikings >= 4 and s.liberators < 4:
+                want(Intent.TRAIN_LIBERATOR)
 
     def _plan_army(self, s: MacroState, want, *, bare_reserved: int) -> None:
         """Marauders from Tech Labs up to a ratio, Marines from everything else.
